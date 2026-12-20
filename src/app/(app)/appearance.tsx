@@ -32,7 +32,8 @@ export default function Appearance() {
           );
         })}
       </View>
-      <T v="small" muted style={{ marginTop: 8 }}>Changes big titles across SKY. Buttons, labels and messages stay in clear fonts. Pick a chat’s font in its personality.</T>
+      <Row label="Cursive everywhere" detail="Handwritten fonts for buttons, labels, messages and typing. Turn off for plain, extra-readable text." right={<Toggle label="Cursive everywhere" value={settings.cursive} onChange={(cursive) => a.updateSettings({ cursive })} />} />
+      <T v="small" muted style={{ marginTop: 8 }}>Pick a chat’s own font in its personality.</T>
       <SectionLabel n="02">Text size</SectionLabel>
       <View style={{ marginTop: 10 }}>
         <Segmented label="Text size" value={settings.textScale} onChange={(textScale) => a.updateSettings({ textScale })} options={[{ value: 0, label: 'Small' }, { value: 1, label: 'Default' }, { value: 2, label: 'Large' }, { value: 3, label: 'Huge' }]} />

@@ -22,8 +22,8 @@ import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
 import { useSheet } from '@/ui/components/PhaseSheet';
 import { useTheme } from '@/ui/theme/ThemeProvider';
-import { CHAT_FONTS, CHAT_TEXT_SIZES, personalityById } from '@/ui/theme/themes';
-import { fonts, palette } from '@/ui/theme/tokens';
+import { CHAT_FONTS, CHAT_TEXT_SIZES, effectiveChatFont, personalityById } from '@/ui/theme/themes';
+import { CURSIVE_INPUT, fonts, palette } from '@/ui/theme/tokens';
 import { useNow } from '@/ui/hooks';
 import { MINUTE } from '@/lib/time';
 
@@ -37,7 +37,7 @@ export default function ChatScreen() {
   const a = useActions();
   const nameOf = useContactName();
   const sheet = useSheet();
-  const { textScale, effects, reduceMotion } = useTheme();
+  const { textScale, effects, reduceMotion, cursive } = useTheme();
   const insets = useSafeAreaInsets();
   const now = useNow(1000);
   const chat = state.chats[id];
@@ -52,14 +52,15 @@ export default function ChatScreen() {
   useEffect(() => { if (chat?.unread) a.markRead(id); }, [id, chat?.unread, a]);
 
   const p = personalityById(chat?.personality ?? 'midnight');
+  const font = effectiveChatFont(chat?.font ?? 'inter', cursive);
   const isGroup = chat?.kind === 'group';
   const contact = chat && !isGroup ? state.contacts[chat.members[0]!] : undefined;
 
   const ctx: BubbleCtx = useMemo(() => ({
     p,
-    fontFamily: CHAT_FONTS[chat?.font ?? 'inter'].regular,
-    fontSize: Math.round(CHAT_TEXT_SIZES[chat?.textSize ?? 1] * textScale * CHAT_FONTS[chat?.font ?? 'inter'].scale),
-    lineHeightFactor: CHAT_FONTS[chat?.font ?? 'inter'].style === 'script' ? 1.5 : 1.38,
+    fontFamily: CHAT_FONTS[font].regular,
+    fontSize: Math.round(CHAT_TEXT_SIZES[chat?.textSize ?? 1] * textScale * CHAT_FONTS[font].scale),
+    lineHeightFactor: CHAT_FONTS[font].style === 'script' ? 1.5 : 1.38,
     now,
     isGroup,
     nameOf: (cid) => (cid === 'me' ? 'You' : nameOf(cid)),
@@ -74,7 +75,7 @@ export default function ChatScreen() {
     onReact: (m, e) => a.toggleReaction(id, m.id, e),
     onReplayVibe: (pat) => previewPattern(VIBE_PATTERNS.find((v) => v.id === pat)?.timings ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [p, chat?.font, chat?.textSize, chat?.members, textScale, now, isGroup, nameOf, state.contacts, messages, id, a]);
+  }), [p, font, chat?.textSize, chat?.members, textScale, now, isGroup, nameOf, state.contacts, messages, id, a]);
 
   const openActions = useCallback((m: Message) => {
     sheet.sheet({
@@ -129,7 +130,7 @@ export default function ChatScreen() {
     title: title,
     render: (close) => (
       <ScrollView style={{ maxHeight: 520 }}>
-        <Row label="Chat personality" detail={`${p.name} · ${CHAT_FONTS[chat.font].label} · fonts, symbols, effects`} onPress={() => { close(); router.push(`/personality/${id}`); }} />
+        <Row label="Chat personality" detail={`${p.name} · ${CHAT_FONTS[font].label} · fonts, symbols, effects`} onPress={() => { close(); router.push(`/personality/${id}`); }} />
         <Row label="Disappearing timer" detail={`${ttlLabel(chat.ttlMs)} from when each message is sent`} onPress={() => { close(); setTimeout(openTimer, 350); }} />
         {!isGroup && contact ? <Row label="Private alias" detail={contact.alias ? `You call them “${contact.alias}”` : 'Rename them just for you'} onPress={() => { close(); setTimeout(openAlias, 350); }} /> : null}
         {!isGroup ? <Row label="Send a VIBE" detail="A real buzz on their phone (Phase 8)" onPress={() => { close(); router.push(`/vibe/${id}`); }} /> : null}
@@ -263,7 +264,7 @@ export default function ChatScreen() {
             <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end', backgroundColor: p.theirs, borderRadius: 22, paddingLeft: 16, paddingRight: 4, minHeight: 44 }}>
               <TextInput ref={input} value={text} onChangeText={setText} placeholder={editing ? 'Edit message' : 'Say it before it fades'} placeholderTextColor={p.meta}
                 multiline maxLength={4000} accessibilityLabel="Message"
-                style={{ flex: 1, color: p.onTheirs, fontFamily: fonts.body, fontSize: 16 * textScale, paddingVertical: 11, maxHeight: 120 }} />
+                style={{ flex: 1, color: p.onTheirs, fontFamily: cursive ? CURSIVE_INPUT.fontFamily : fonts.body, fontSize: 16 * textScale * (cursive ? CURSIVE_INPUT.scale : 1), paddingVertical: 9, maxHeight: 120 }} />
               <IconButton name="sticker" label={tray === 'stickers' ? 'Close stickers' : 'Stickers'} size={40} color={tray === 'stickers' ? p.accent : p.meta} onPress={() => setTray(tray === 'stickers' ? 'none' : 'stickers')} />
             </View>
             <IconButton name={editing ? 'check' : 'send'} label={editing ? 'Save edit' : 'Send'} color={text.trim() ? '#0B0D17' : p.meta} bg={text.trim() ? p.accent : p.theirs} onPress={send} />

@@ -23,21 +23,21 @@ export default function QrProfile() {
   return (
     <Screen>
       <TopBar kicker="SKY QR profile" />
-      <View style={{ backgroundColor: palette.lime, borderRadius: radius.l, padding: 20, overflow: 'hidden' }}>
+      <View style={{ backgroundColor: t.accent, borderRadius: radius.l, padding: 20, overflow: 'hidden' }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
           <View style={{ flex: 1 }}>
-            <T v="label" color={palette.ink}>{me.skyId}</T>
-            <T v="h1" color={palette.ink} style={{ marginTop: 6, fontSize: me.username.length > 9 ? 30 : 42 }} numberOfLines={1} adjustsFontSizeToFit>@{me.username}</T>
-            {me.displayName ? <T color={palette.ink}>{me.displayName}</T> : null}
-            {me.status ? <View style={{ marginTop: 8, alignSelf: 'flex-start', backgroundColor: palette.ink, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}><T v="small" color={palette.lime}>{me.status}</T></View> : null}
+            <T v="label" color={t.onAccent}>{me.skyId}</T>
+            <T v="h1" color={t.onAccent} style={{ marginTop: 6, fontSize: me.username.length > 9 ? 30 : 42 }} numberOfLines={1} adjustsFontSizeToFit>@{me.username}</T>
+            {me.displayName ? <T color={t.onAccent}>{me.displayName}</T> : null}
+            {me.status ? <View style={{ marginTop: 8, alignSelf: 'flex-start', backgroundColor: t.onAccent, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}><T v="small" color={t.accent}>{me.status}</T></View> : null}
           </View>
           <View style={{ marginTop: -10, marginRight: -14 }}><SkySelf config={me.avatar} size={110} framing="head" /></View>
         </View>
-        {me.bio ? <T color={palette.ink} style={{ marginTop: 8 }}>{me.bio}</T> : null}
+        {me.bio ? <T color={t.onAccent} style={{ marginTop: 8 }}>{me.bio}</T> : null}
         <View style={{ alignItems: 'center', marginTop: 16, padding: 12, backgroundColor: palette.softWhite, borderRadius: radius.m, borderWidth: 3, borderColor: palette.ink }}>
           <QR value={payload} size={220} bg={palette.softWhite} />
         </View>
-        <T v="small" color={palette.ink} align="center" style={{ marginTop: 10 }}>Scanning sends a request. You approve before anything connects.</T>
+        <T v="small" color={t.onAccent} align="center" style={{ marginTop: 10 }}>Scanning sends a request. You approve before anything connects.</T>
       </View>
 
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 16, flexWrap: 'wrap' }}>

@@ -22,7 +22,7 @@ export default function Username() {
       <T v="label" muted>Your handle</T>
       <T v="h1" style={{ marginTop: 8, marginBottom: 28 }}>Pick a{'\n'}username.</T>
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 4 }}>
-        <T v="h1" color={t.accent2} style={{ marginBottom: 10 }}>@</T>
+        <T v="h1" color={t.accent} style={{ marginBottom: 10 }}>@</T>
         <Field big value={value} onChangeText={(v) => setValue(v.replace(/\s/g, '').toLowerCase())} placeholder="yourname" autoCapitalize="none"
           autoFocus maxLength={USERNAME_MAX + 1} style={{ flex: 1 }} accessibilityLabel="Username" textContentType="none" autoComplete="off" />
       </View>

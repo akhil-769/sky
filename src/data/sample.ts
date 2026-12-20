@@ -47,7 +47,7 @@ export function sampleChats(): Record<string, Chat> {
   const list: Chat[] = [
     baseChat({ id: 'ch_alex', kind: 'direct', members: ['c_alex'], personality: 'chaos', font: 'grotesk', unread: 2 }),
     baseChat({ id: 'ch_night', kind: 'group', members: ['c_mira', 'c_jun', 'c_noor', 'c_dev'], name: 'night shift ☾',
-      description: 'post-midnight food committee', personality: 'midnight', admins: ['me'], unread: 5 }),
+      description: 'post-midnight food committee', personality: 'nightbloom', admins: ['me'], unread: 5 }),
     baseChat({ id: 'ch_mira', kind: 'direct', members: ['c_mira'], personality: 'dreamy', font: 'dancing' }),
     baseChat({ id: 'ch_sam', kind: 'direct', members: ['c_sam'], personality: 'sunset', font: 'playfair', ttlMs: HOUR }),
     baseChat({ id: 'ch_jun', kind: 'direct', members: ['c_jun'], personality: 'cyber', locked: true }),

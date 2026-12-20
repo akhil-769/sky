@@ -113,7 +113,7 @@ export default function Chats() {
                   <T v="h3" numberOfLines={1} style={{ flexShrink: 1 }}>{title}</T>
                   <T v="small" muted numberOfLines={1} style={{ flexShrink: 2 }}>{sub}</T>
                 </View>
-                <T v="small" numberOfLines={1} muted={!chat.unread} style={chat.unread ? { fontFamily: 'Inter_500Medium' } : undefined}>{previewText(last, nameOf)}</T>
+                <T v={chat.unread ? 'bodyStrong' : 'small'} numberOfLines={1} muted={!chat.unread} >{previewText(last, nameOf)}</T>
               </View>
               <View style={{ alignItems: 'flex-end', gap: 6 }}>
                 {last ? (

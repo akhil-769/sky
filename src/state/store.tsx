@@ -26,7 +26,7 @@ function initialState(): State {
     onboarded: false,
     me: { username: '', displayName: '', skyId: '', avatar: DEFAULT_AVATAR, useAvatarAsPhoto: true, bio: '', status: '', qrToken: newQrToken() },
     settings: {
-      theme: 'midnight', displayFont: 'script', textScale: 1, reduceMotion: 'system', effects: true, discoverable: true,
+      theme: 'nightbloom', displayFont: 'script', cursive: true, textScale: 1, reduceMotion: 'system', effects: true, discoverable: true,
       groupInvitesFromStrangers: false, vibeAudience: 'friends', autoDelete: 'off',
       requestFilters: ['crypto', 'giveaway', '🚀'], strangersSee: { displayName: false, avatar: true, bio: false },
     },

@@ -17,6 +17,12 @@ export const palette = {
   softWhite: '#F4F2EC',
   ink: '#0B0D17',
   sunset: '#FF7A3D',
+  // Nightbloom palette
+  bloom: '#B8287A',
+  plum: '#5C2A3E',
+  teal: '#1D4E4F',
+  slate: '#22303A',
+  charcoal: '#2B2D33',
   danger: '#FF4D5E',
 } as const;
 
@@ -71,3 +77,18 @@ export const motion = {
   slow: 520,
   spring: { damping: 16, stiffness: 180, mass: 0.9 },
 } as const;
+
+/**
+ * "Cursive everywhere": every non-headline text style gets a handwritten face.
+ * Caveat has a small x-height, so it is scaled up; labels lose their uppercase
+ * tracking because script capitals in tracked caps are unreadable.
+ */
+export const CURSIVE_TYPE: Record<Exclude<TypeVariant, 'mega' | 'h1' | 'h2'>, { fontFamily: string; scale: number; line: number }> = {
+  h3: { fontFamily: 'DancingScript_600SemiBold', scale: 1.12, line: 1.22 },
+  body: { fontFamily: 'Caveat_500Medium', scale: 1.3, line: 1.22 },
+  bodyStrong: { fontFamily: 'Caveat_700Bold', scale: 1.3, line: 1.22 },
+  small: { fontFamily: 'Caveat_500Medium', scale: 1.32, line: 1.22 },
+  label: { fontFamily: 'Caveat_700Bold', scale: 1.45, line: 1.2 },
+  mono: { fontFamily: 'Caveat_700Bold', scale: 1.32, line: 1.2 },
+};
+export const CURSIVE_INPUT = { fontFamily: 'Caveat_500Medium', scale: 1.3 };

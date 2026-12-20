@@ -22,9 +22,15 @@ export type AppTheme = {
   danger: string;
 };
 
-export type AppThemeId = 'midnight' | 'voltage' | 'paper' | 'bubble';
+export type AppThemeId = 'nightbloom' | 'midnight' | 'voltage' | 'paper' | 'bubble';
 
 export const APP_THEMES: Record<AppThemeId, AppTheme> = {
+  nightbloom: {
+    id: 'nightbloom', name: 'Nightbloom', tagline: 'Magenta, teal, plum', dark: true,
+    bg: '#1B2328', surface: palette.slate, surfaceAlt: '#2A3940', line: '#304048',
+    text: '#F4EEF1', textMuted: '#9DB0B1',
+    accent: palette.bloom, onAccent: '#FFFFFF', accent2: palette.teal, onAccent2: '#F4EEF1', danger: '#FF6B86',
+  },
   midnight: {
     id: 'midnight', name: 'Midnight', tagline: 'Navy, lime, electric', dark: true,
     bg: palette.navy900, surface: palette.navy800, surfaceAlt: palette.navy700, line: '#232B57',
@@ -71,6 +77,8 @@ export type Personality = {
 };
 
 export const PERSONALITIES: Personality[] = [
+  { id: 'nightbloom', name: 'Nightbloom', dark: true, bg: '#1B2328', pattern: 'blooms', patternColor: '#26353B', mine: palette.bloom, onMine: '#FFFFFF', theirs: palette.teal, onTheirs: '#F4EEF1', meta: '#9DB0B1', accent: '#E85AA8', tail: 4, round: 22 },
+  { id: 'plum', name: 'Plum', dark: true, bg: palette.charcoal, pattern: 'cherries', patternColor: '#37333B', mine: palette.bloom, onMine: '#FFFFFF', theirs: palette.plum, onTheirs: '#F7E9F0', meta: '#B49CA9', accent: '#4FB3A9', tail: 22, round: 24 },
   { id: 'midnight', name: 'Midnight', dark: true, bg: '#070B1F', pattern: 'moons', patternColor: '#18214A', mine: palette.electric, onMine: '#FFFFFF', theirs: '#18204A', onTheirs: palette.softWhite, meta: '#8C93BD', accent: palette.lime, tail: 4, round: 22 },
   { id: 'bubblegum', name: 'Bubblegum', dark: false, bg: '#FFE3EF', pattern: 'hearts', patternColor: '#FFCBE1', mine: '#E0337E', onMine: '#FFFFFF', theirs: '#FFFFFF', onTheirs: '#3B1240', meta: '#9A5A7E', accent: palette.violet, tail: 22, round: 26 },
   { id: 'cyber', name: 'Cyber', dark: true, bg: '#05060A', pattern: 'grid', patternColor: '#11161F', mine: palette.lime, onMine: palette.ink, theirs: '#141A24', onTheirs: '#D8FFE0', meta: '#6D7F78', accent: '#00E5FF', tail: 0, round: 4 },
@@ -95,12 +103,19 @@ export const CHAT_FONTS = {
 } as const;
 export type ChatFontId = keyof typeof CHAT_FONTS;
 
+/** With "Cursive everywhere" on, the default chat font (Inter) is shown as Caveat. Explicit picks are respected. */
+export const effectiveChatFont = (font: ChatFontId, cursive: boolean): ChatFontId => (cursive && font === 'inter' ? 'caveat' : font);
+
 /** Chat wallpapers: simple textures plus drawn symbol patterns. */
 export const WALLPAPERS = [
   { id: 'hearts', label: 'Hearts' }, { id: 'stars', label: 'Stars' }, { id: 'moons', label: 'Moons' },
   { id: 'sparkles', label: 'Sparkles' }, { id: 'flowers', label: 'Flowers' }, { id: 'clouds', label: 'Clouds' },
   { id: 'bolts', label: 'Bolts' }, { id: 'notes', label: 'Music' }, { id: 'ghosts', label: 'Ghosts' },
-  { id: 'smileys', label: 'Smileys' }, { id: 'dots', label: 'Dots' }, { id: 'grid', label: 'Grid' },
+  { id: 'smileys', label: 'Smileys' },
+  { id: 'blooms', label: 'Blooms' }, { id: 'leaves', label: 'Leaves' }, { id: 'cherries', label: 'Cherries' },
+  { id: 'butterflies', label: 'Butterflies' }, { id: 'bugs', label: 'Bugs' }, { id: 'crowns', label: 'Crowns' },
+  { id: 'diamonds', label: 'Diamonds' }, { id: 'mushrooms', label: 'Mushrooms' }, { id: 'paws', label: 'Paws' },
+  { id: 'flames', label: 'Flames' }, { id: 'planets', label: 'Planets' }, { id: 'eyes', label: 'Eyes' }, { id: 'dots', label: 'Dots' }, { id: 'grid', label: 'Grid' },
   { id: 'stripes', label: 'Stripes' }, { id: 'rings', label: 'Rings' }, { id: 'none', label: 'Plain' },
 ] as const;
 export type WallpaperId = (typeof WALLPAPERS)[number]['id'];

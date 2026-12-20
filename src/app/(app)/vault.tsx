@@ -84,13 +84,13 @@ function VaultInside() {
           {shelf === 'Notes' ? (
             <>
               <TextInput value={q} onChangeText={setQ} placeholder="Search the Vault (on this phone)" placeholderTextColor={V.muted} accessibilityLabel="Search vault"
-                style={{ fontFamily: fonts.body, fontSize: 15, color: V.ink, borderBottomWidth: 1.5, borderColor: V.ink, paddingVertical: 8, marginBottom: 12 }} />
+                style={{ fontFamily: fonts.hand, fontSize: 20, color: V.ink, borderBottomWidth: 1.5, borderColor: V.ink, paddingVertical: 8, marginBottom: 12 }} />
               {composing ? (
                 <View style={{ gap: 8, marginBottom: 16 }}>
                   <TextInput value={title} onChangeText={setTitle} placeholder="Title" placeholderTextColor={V.muted} autoFocus accessibilityLabel="Note title"
-                    style={{ fontFamily: fonts.display, fontSize: 22, color: V.ink }} />
+                    style={{ fontFamily: fonts.script, fontSize: 22, color: V.ink }} />
                   <TextInput value={body} onChangeText={setBody} placeholder="Write something only you can see" placeholderTextColor={V.muted} multiline accessibilityLabel="Note body"
-                    style={{ fontFamily: fonts.body, fontSize: 15, color: V.ink, minHeight: 80, textAlignVertical: 'top' }} />
+                    style={{ fontFamily: fonts.hand, fontSize: 20, color: V.ink, minHeight: 80, textAlignVertical: 'top' }} />
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <Button label="Save note" size="s" colors={{ bg: V.ink, fg: V.bg }} disabled={!title.trim() && !body.trim()} onPress={() => { a.addNote(title.trim() || 'Untitled', body); setTitle(''); setBody(''); setComposing(false); }} />
                     <Button label="Cancel" size="s" colors={{ bg: 'transparent', fg: V.ink }} onPress={() => setComposing(false)} />

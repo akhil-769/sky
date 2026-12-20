@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { Pressable, TextInput, View, type TextInputProps } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
-import { fonts, radius } from '../theme/tokens';
+import { CURSIVE_INPUT, DISPLAY_FONTS, fonts, radius } from '../theme/tokens';
 import { useTheme } from '../theme/ThemeProvider';
 import { Icon } from './Icon';
 import { Press } from './Press';
@@ -38,8 +38,10 @@ export function Segmented<V extends string | number>({ options, value, onChange,
 }
 
 export function Field(props: TextInputProps & { big?: boolean }) {
-  const { t, textScale } = useTheme();
+  const { t, textScale, cursive, displayFont } = useTheme();
   const { big, style, ...rest } = props;
+  const bodyFont = cursive ? CURSIVE_INPUT.fontFamily : fonts.body;
+  const bodySize = 16 * textScale * (cursive ? CURSIVE_INPUT.scale : 1);
   return (
     <TextInput
       placeholderTextColor={t.textMuted}
@@ -47,8 +49,8 @@ export function Field(props: TextInputProps & { big?: boolean }) {
       autoCorrect={false}
       style={[{
         minWidth: 0,
-        color: t.text, fontFamily: big ? fonts.display : fonts.body, fontSize: big ? 34 : 16 * textScale,
-        letterSpacing: big ? -1 : 0, paddingVertical: big ? 8 : 12, paddingHorizontal: big ? 0 : 16,
+        color: t.text, fontFamily: big ? DISPLAY_FONTS[displayFont].family : bodyFont, fontSize: big ? 34 * DISPLAY_FONTS[displayFont].size : bodySize,
+        letterSpacing: big && displayFont === 'grotesk' ? -1 : 0, paddingVertical: big ? 8 : 12, paddingHorizontal: big ? 0 : 16,
         borderBottomWidth: big ? 2 : 0, borderColor: t.text, backgroundColor: big ? 'transparent' : t.surfaceAlt, borderRadius: big ? 0 : radius.m,
       }, style]}
       {...rest}

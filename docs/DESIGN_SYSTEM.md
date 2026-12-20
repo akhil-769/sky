@@ -20,6 +20,11 @@ purple gradients, no card-on-card dashboards.
 | Bubblegum pink | `#FF5FA2` |
 | Lavender | `#C9B8FF` |
 | Soft white | `#F4F2EC` |
+| Nightbloom magenta | `#B8287A` |
+| Plum | `#5C2A3E` |
+| Deep teal | `#1D4E4F` |
+| Slate | `#22303A` |
+| Charcoal | `#2B2D33` |
 | Ink | `#0B0D17` |
 
 Spacing: 2 · 4 · 8 · 12 · 16 · 24 · 32 · 48 · 72. Radii: 6 · 14 · 24 · pill.
@@ -36,25 +41,32 @@ Spacing: 2 · 4 · 8 · 12 · 16 · 24 · 32 · 48 · 72. Radii: 6 · 14 · 24 �
 | label | Space Grotesk Medium, uppercase, +1.6 tracking | 11/14 |
 | mono | Space Grotesk Medium, tabular numbers | 13/16 |
 
+**Cursive everywhere** (on by default): buttons, labels, body, messages and inputs use
+handwritten faces (Dancing Script for h3/buttons, Caveat for text, scaled up for its small
+x-height; labels drop uppercase tracking). It can be switched off in Settings → Appearance
+for plain, extra-readable text.
+
 **Headline style** (Settings → Appearance) restyles the big titles (mega, h1, h2):
 **Script** (Pacifico, default) · **Serif italic** (Playfair Display) · **Handwritten** (Caveat) · **Grotesk** (Space Grotesk).
-Buttons, labels, body and UI text stay in Space Grotesk / Inter so the app is always readable.
+With Cursive everywhere off, buttons, labels, body and UI text use Space Grotesk / Inter.
 
 Body sizes follow the in-app text size (4 steps) and the OS font scale (capped at 1.8×).
 Chat fonts per conversation: Inter, Space Grotesk, DM Sans, or the script faces Dancing Script, Caveat, Playfair Italic and Pacifico. Each font has a size scale and script fonts get taller lines, so every option reads at the same optical size.
 
 ## App themes (`themes.ts`)
-Four complete themes, each with a narrow palette:
-**Midnight** (navy, lime, electric) · **Voltage** (deep violet, pink, lime) ·
+Five complete themes, each with a narrow palette:
+**Nightbloom** (default: slate-teal night, magenta bloom, deep teal, plum) · **Midnight** (navy, lime, electric) · **Voltage** (deep violet, pink, lime) ·
 **Paper** (soft white, navy ink, electric) · **Bubble** (pink paper, plum, violet).
 
 ## Chat personalities
-Midnight · Bubblegum · Cyber · Minimal · Sunset · Dreamy · Chaos. Each defines
+Nightbloom · Plum · Midnight · Bubblegum · Cyber · Minimal · Sunset · Dreamy · Chaos. Each defines
 background, a default wallpaper, bubble colours, tail
 sharpness and roundness. Set per chat, visible only to you.
 
 **Background symbols** can be chosen per chat, independently of the personality:
 hearts, stars, moons, sparkles, flowers, clouds, bolts, music notes, ghosts, smileys,
+blooms, leaves, cherries, butterflies, bugs, crowns, diamonds, mushrooms, paws, flames,
+planets, eyes,
 plus dots, grid, stripes, rings and plain. All are drawn SVG patterns (two symbols per
 tile, different sizes and angles) in the personality's low-contrast pattern colour, so
 messages stay readable.

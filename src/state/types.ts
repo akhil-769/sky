@@ -35,6 +35,8 @@ export type AutoDelete = 'off' | '30d' | '90d' | '6m' | '1y';
 export type Settings = {
   theme: AppThemeId;
   displayFont: DisplayFontId;
+  /** Handwritten fonts for all text, not just headlines. On by default; off for plain, maximally readable text. */
+  cursive: boolean;
   textScale: 0 | 1 | 2 | 3;
   reduceMotion: 'system' | 'on' | 'off';
   effects: boolean;

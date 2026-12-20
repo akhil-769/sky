@@ -21,11 +21,11 @@ export default function GhostSettings() {
   return (
     <Screen>
       <TopBar kicker="Privacy" />
-      <View style={{ backgroundColor: palette.lime, borderRadius: radius.l, padding: 20, overflow: 'hidden' }}>
+      <View style={{ backgroundColor: t.accent, borderRadius: radius.l, padding: 20, overflow: 'hidden' }}>
         <View style={{ position: 'absolute', right: -6, bottom: -18 }}><GhostMark size={110} color={palette.softWhite} eye={palette.ink} /></View>
-        <T v="label" color={palette.ink}>Ghost Mode — active by default</T>
-        <T v="h1" color={palette.ink} style={{ marginTop: 10, maxWidth: 230 }}>Every user starts invisible.</T>
-        <T v="small" color={palette.ink} style={{ marginTop: 10, maxWidth: 220 }}>This is how SKY works for everyone. It’s not a setting you can lose.</T>
+        <T v="label" color={t.onAccent}>Ghost Mode — active by default</T>
+        <T v="h1" color={t.onAccent} style={{ marginTop: 10, maxWidth: 230 }}>Every user starts invisible.</T>
+        <T v="small" color={t.onAccent} style={{ marginTop: 10, maxWidth: 220 }}>This is how SKY works for everyone. It’s not a setting you can lose.</T>
       </View>
 
       <SectionLabel n="01">Always on</SectionLabel>

@@ -12,7 +12,7 @@ import { Segmented, SectionLabel } from '@/ui/components/Controls';
 import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
 import { useTheme } from '@/ui/theme/ThemeProvider';
-import { CHAT_FONTS, CHAT_TEXT_SIZES, PERSONALITIES, WALLPAPERS, personalityById, type ChatFontId } from '@/ui/theme/themes';
+import { CHAT_FONTS, CHAT_TEXT_SIZES, PERSONALITIES, WALLPAPERS, personalityById, effectiveChatFont, type ChatFontId } from '@/ui/theme/themes';
 import { radius } from '@/ui/theme/tokens';
 
 /** Live preview on top, controls below. Changes apply only when you press Save. */
@@ -21,7 +21,7 @@ export default function PersonalityEditor() {
   const { chats, contacts } = useAppState();
   const a = useActions();
   const nameOf = useContactName();
-  const { t, textScale } = useTheme();
+  const { t, textScale, cursive } = useTheme();
   const insets = useSafeAreaInsets();
   const chat = chats[id];
   const [mountedNow] = useState(() => Date.now());
@@ -29,6 +29,7 @@ export default function PersonalityEditor() {
     chat ? { personality: chat.personality, font: chat.font, textSize: chat.textSize, effect: chat.effect, wallpaper: chat.wallpaper } : { personality: 'midnight', font: 'inter', textSize: 1, effect: 'pop', wallpaper: 'default' });
   if (!chat) return null;
   const p = personalityById(draft.personality);
+  const shownFont = effectiveChatFont(draft.font, cursive);
   const other = chat.members[0]!;
   const now = mountedNow;
   const sample = [
@@ -36,8 +37,8 @@ export default function PersonalityEditor() {
     { id: 'p2', chatId: id, from: 'me', sentAt: now - 30_000, ttlMs: DEFAULT_TTL_MS, kind: 'text' as const, text: `it’s giving ${p.name.toLowerCase()}` },
   ];
   const ctx: BubbleCtx = {
-    p, fontFamily: CHAT_FONTS[draft.font].regular, fontSize: Math.round(CHAT_TEXT_SIZES[draft.textSize] * textScale * CHAT_FONTS[draft.font].scale),
-    lineHeightFactor: CHAT_FONTS[draft.font].style === 'script' ? 1.5 : 1.38, now, isGroup: false,
+    p, fontFamily: CHAT_FONTS[shownFont].regular, fontSize: Math.round(CHAT_TEXT_SIZES[draft.textSize] * textScale * CHAT_FONTS[shownFont].scale),
+    lineHeightFactor: CHAT_FONTS[shownFont].style === 'script' ? 1.5 : 1.38, now, isGroup: false,
     nameOf, nameColor: () => p.accent, avatarOf: (c) => contacts[c]?.avatar, findMessage: () => undefined,
     onLongPress: () => {}, onVote: () => {}, onReact: () => {}, onReplayVibe: () => {},
   };
@@ -90,13 +91,13 @@ export default function PersonalityEditor() {
         <SectionLabel n="03">Font</SectionLabel>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
           {(Object.keys(CHAT_FONTS) as ChatFontId[]).map((k) => {
-            const f = CHAT_FONTS[k];
+            const f = CHAT_FONTS[effectiveChatFont(k, cursive)];
             const on = k === draft.font;
             return (
               <Press key={k} onPress={() => setDraft({ ...draft, font: k })} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={`${f.label} font`}
                 style={{ width: '47%', flexGrow: 1, height: 76, borderRadius: 16, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: on ? t.text : t.surfaceAlt }}>
                 <Text style={{ fontFamily: f.regular, fontSize: 22 * f.scale, lineHeight: 30 * f.scale, color: on ? t.bg : t.text }} numberOfLines={1}>hey you ✦</Text>
-                <T v="label" color={on ? t.bg : t.textMuted} style={{ fontSize: 9.5 }}>{f.label}</T>
+                <T v="label" color={on ? t.bg : t.textMuted}>{k === 'inter' ? (cursive ? 'Default (Caveat)' : 'Default (Inter)') : f.label}</T>
               </Press>
             );
           })}

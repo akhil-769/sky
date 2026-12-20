@@ -24,23 +24,23 @@ function Drift({ size, color, top, left, delay, shape }: { size: number; color: 
 }
 
 export default function Welcome() {
-  const { reduceMotion } = useTheme();
+  const { t, reduceMotion } = useTheme();
   const { width } = useWindowDimensions();
   const enter = (i: number) => (reduceMotion ? undefined : FadeInDown.delay(150 + i * 120).duration(600));
   return (
-    <Screen scroll={false} bg={palette.navy900} dark>
+    <Screen scroll={false} bg={t.bg} dark>
       <View style={{ position: 'absolute', inset: 0 }} pointerEvents="none">
-        <Drift size={120} color={palette.violet} top={90} left={width - 110} delay={0} shape="circle" />
-        <Drift size={46} color={palette.lime} top={250} left={width - 170} delay={500} shape="pill" />
-        <Drift size={30} color={palette.pink} top={150} left={36} delay={900} shape="square" />
-        <Drift size={70} color={palette.electric} top={330} left={-20} delay={300} shape="circle" />
+        <Drift size={120} color={t.accent2} top={90} left={width - 110} delay={0} shape="circle" />
+        <Drift size={46} color={t.accent} top={250} left={width - 170} delay={500} shape="pill" />
+        <Drift size={30} color={palette.plum} top={150} left={36} delay={900} shape="square" />
+        <Drift size={70} color={'#4FB3A9'} top={330} left={-20} delay={300} shape="circle" />
       </View>
       <View style={{ flex: 1, justifyContent: 'flex-end', gap: 22 }}>
-        <Animated.View entering={enter(0)}><Wordmark size={112} color={palette.softWhite} dot={palette.lime} /></Animated.View>
+        <Animated.View entering={enter(0)}><Wordmark size={112} color={palette.softWhite} dot={t.accent} /></Animated.View>
         <Animated.View entering={enter(1)}>
-          <T v="h1" color={palette.softWhite} style={{ maxWidth: 330 }}>Say it.{'\n'}<T v="h1" color={palette.lime}>Let it go.</T></T>
+          <T v="h1" color={palette.softWhite} style={{ maxWidth: 330 }}>Say it.{'\n'}<T v="h1" color={t.accent}>Let it go.</T></T>
         </Animated.View>
-        <Animated.View entering={enter(2)} style={{ gap: 4, borderLeftWidth: 2, borderColor: palette.lime, paddingLeft: 12 }}>
+        <Animated.View entering={enter(2)} style={{ gap: 4, borderLeftWidth: 2, borderColor: t.accent, paddingLeft: 12 }}>
           <T color="#B9BEDD">No phone number. No email. No real name.</T>
           <T color="#B9BEDD">Messages fade in 24 hours. You start invisible.</T>
         </Animated.View>
