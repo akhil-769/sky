@@ -18,7 +18,7 @@ export default function Appearance() {
       <View style={{ marginTop: 10 }}>
         <Segmented label="Text size" value={settings.textScale} onChange={(textScale) => a.updateSettings({ textScale })} options={[{ value: 0, label: 'Small' }, { value: 1, label: 'Default' }, { value: 2, label: 'Large' }, { value: 3, label: 'Huge' }]} />
       </View>
-      <T v="small" muted style={{ marginTop: 8 }}>Your phone's own text size is also respected.</T>
+      <T v="small" muted style={{ marginTop: 8 }}>Your phone’s own text size is also respected.</T>
       <SectionLabel n="02">Motion</SectionLabel>
       <View style={{ marginTop: 10 }}>
         <Segmented label="Reduce motion" value={settings.reduceMotion} onChange={(reduceMotion) => a.updateSettings({ reduceMotion })} options={[{ value: 'system', label: 'Follow phone' }, { value: 'on', label: 'Reduce' }, { value: 'off', label: 'Full motion' }]} />

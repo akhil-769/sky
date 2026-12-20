@@ -46,7 +46,7 @@ export default function Pairing() {
         </View>
       </View>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' }}>
-        <Tag kind="live" text="Real" /><T v="small" muted style={{ flex: 1 }}>40-bit code from your phone's secure random generator.</T>
+        <Tag kind="live" text="Real" /><T v="small" muted style={{ flex: 1 }}>40-bit code from your phone’s secure random generator.</T>
       </View>
 
       <SectionLabel n="01">Enter their code</SectionLabel>

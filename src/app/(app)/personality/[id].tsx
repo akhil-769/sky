@@ -24,12 +24,13 @@ export default function PersonalityEditor() {
   const { t, textScale } = useTheme();
   const insets = useSafeAreaInsets();
   const chat = chats[id];
+  const [mountedNow] = useState(() => Date.now());
   const [draft, setDraft] = useState<Pick<Chat, 'personality' | 'font' | 'textSize' | 'effect'>>(
     chat ? { personality: chat.personality, font: chat.font, textSize: chat.textSize, effect: chat.effect } : { personality: 'midnight', font: 'inter', textSize: 1, effect: 'pop' });
   if (!chat) return null;
   const p = personalityById(draft.personality);
   const other = chat.members[0]!;
-  const now = Date.now();
+  const now = mountedNow;
   const sample = [
     { id: 'p1', chatId: id, from: other, sentAt: now - 60_000, ttlMs: DEFAULT_TTL_MS, kind: 'text' as const, text: 'is this the new look??', reactions: { '🔥': ['me' as const] } },
     { id: 'p2', chatId: id, from: 'me', sentAt: now - 30_000, ttlMs: DEFAULT_TTL_MS, kind: 'text' as const, text: `it’s giving ${p.name.toLowerCase()}` },
@@ -76,7 +77,7 @@ export default function PersonalityEditor() {
         <View style={{ marginTop: 8 }}><Segmented label="Text size" value={draft.textSize} onChange={(textSize) => setDraft({ ...draft, textSize })} options={[{ value: 0, label: 'S' }, { value: 1, label: 'M' }, { value: 2, label: 'L' }, { value: 3, label: 'XL' }]} /></View>
         <SectionLabel n="04">Message animation</SectionLabel>
         <View style={{ marginTop: 8 }}><Segmented label="Message animation" value={draft.effect} onChange={(effect) => setDraft({ ...draft, effect })} options={[{ value: 'none', label: 'None' }, { value: 'pop', label: 'Pop' }, { value: 'bounce', label: 'Bounce' }]} /></View>
-        <T v="small" muted style={{ marginTop: 10 }}>Animations switch off automatically when Reduce Motion is on. Only you see this personality; it doesn't change the chat for anyone else.</T>
+        <T v="small" muted style={{ marginTop: 10 }}>Animations switch off automatically when Reduce Motion is on. Only you see this personality; it doesn’t change the chat for anyone else.</T>
         <Button label="Save personality" full icon="check" style={{ marginTop: 28 }} onPress={() => { a.patchChat(id, draft); router.back(); }} />
       </ScrollView>
     </View>

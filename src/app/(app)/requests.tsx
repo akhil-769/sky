@@ -14,6 +14,7 @@ import { useActions, useAppState } from '@/state/store';
 import type { MessageRequest } from '@/state/types';
 import { matchesFilter } from '@/features/safety/filters';
 import { formatAgo } from '@/lib/time';
+import { useNow } from '@/ui/hooks';
 
 export default function Requests() {
   const { t } = useTheme();
@@ -28,7 +29,7 @@ export default function Requests() {
     <Screen>
       <TopBar kicker="Message requests" />
       <T v="h1">Requests</T>
-      <T muted style={{ marginTop: 6 }}>From people you haven't added. They can't see whether you've read anything, and images stay blurred until you tap.</T>
+      <T muted style={{ marginTop: 6 }}>From people you haven’t added. They can’t see whether you’ve read anything, and images stay blurred until you tap.</T>
 
       {clean.length === 0 && filtered.length === 0 ? <T v="h3" style={{ marginTop: 40 }}>All clear.</T> : null}
       {clean.map((r) => <RequestCard key={r.id} r={r} />)}
@@ -43,7 +44,7 @@ export default function Requests() {
       ) : null}
 
       <SectionLabel n="01">Keyword & emoji filters</SectionLabel>
-      <T v="small" muted style={{ marginTop: 8 }}>Filters run on your phone. Matching requests are tucked away here, and the sender isn't told.</T>
+      <T v="small" muted style={{ marginTop: 8 }}>Filters run on your phone. Matching requests are tucked away here, and the sender isn’t told.</T>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
         {settings.requestFilters.map((f) => (
           <Press key={f} onPress={() => a.updateSettings({ requestFilters: settings.requestFilters.filter((x) => x !== f) })} accessibilityLabel={`Remove filter ${f}`}
@@ -69,13 +70,14 @@ function RequestCard({ r, filteredBy }: { r: MessageRequest; filteredBy?: string
   const a = useActions();
   const sheet = useSheet();
   const [revealed, setRevealed] = useState(false);
+  const now = useNow(60_000);
   return (
     <View style={{ marginTop: 18, padding: 16, borderRadius: radius.l, backgroundColor: t.surface, gap: 12 }}>
       <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
         <ContactAvatar avatar={r.from.avatar} size={44} />
         <View style={{ flex: 1 }}>
           <T v="bodyStrong">@{r.from.username}</T>
-          <T v="small" muted>{formatAgo(Date.now() - r.receivedAt)}{filteredBy ? ` · matched “${filteredBy}”` : ''}</T>
+          <T v="small" muted>{formatAgo(now - r.receivedAt)}{filteredBy ? ` · matched “${filteredBy}”` : ''}</T>
         </View>
       </View>
       <T>{r.text}</T>

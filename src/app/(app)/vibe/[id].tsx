@@ -54,7 +54,7 @@ export default function VibeComposer() {
           <T v="mega" color={palette.lime} style={{ fontSize: 96, lineHeight: 90, letterSpacing: -4 }}>VIBE</T>
           <ContactAvatar avatar={contact.avatar} size={58} bg="#1A1F2B" />
         </View>
-        <T color="#FFFFFFB3" style={{ marginTop: 6 }}>A real buzz on {nameOf(contact.id)}'s phone, even when SKY is closed.</T>
+        <T color="#FFFFFFB3" style={{ marginTop: 6 }}>A real buzz on {nameOf(contact.id)}’s phone, even when SKY is closed.</T>
 
         <View style={{ marginTop: 26, height: 110, borderRadius: radius.l, backgroundColor: '#11141C', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#FFFFFF14' }}>
           {timings.length ? <VibeWave timings={timings} color={palette.lime} height={64} bars={30} /> : <T color="#FFFFFF66">Tap a rhythm below</T>}
@@ -110,7 +110,7 @@ export default function VibeComposer() {
           onPress={() => { a.recordVibe(id, contact.id, pattern); setSentNote(true); setTimeout(() => router.back(), 600); }} />
 
         <View style={{ marginTop: 18, gap: 6 }}>
-          <T v="small" color="#FFFFFF80">PROTOTYPE: nothing is delivered yet. The bubble in your chat will say “Not sent”. In Phase 8 Vibes go out as real push notifications (FCM on Android, APNs on iPhone). The status then shows “Sent” and “Delivered to device”, never “vibrated”, because SKY can't know that.</T>
+          <T v="small" color="#FFFFFF80">PROTOTYPE: nothing is delivered yet. The bubble in your chat will say “Not sent”. In Phase 8 Vibes go out as real push notifications (FCM on Android, APNs on iPhone). The status then shows “Sent” and “Delivered to device”, never “vibrated”, because SKY can’t know that.</T>
           <T v="small" color="#FFFFFF80">Vibes never bypass Do Not Disturb or silent mode. Blocked people can never send them. A 30-second cooldown and server-side flood limits apply.{Platform.OS === 'ios' ? ' Custom patterns are Android-only.' : ''}</T>
         </View>
       </ScrollView>

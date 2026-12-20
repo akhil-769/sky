@@ -70,7 +70,7 @@ export default function Chats() {
       <Press onPress={() => router.push('/ghost')} accessibilityLabel="Ghost Mode is active. Open Ghost Mode settings" scaleTo={0.98}
         style={{ marginTop: space.l, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: t.accent, borderRadius: radius.pill, paddingVertical: 10, paddingHorizontal: 14, alignSelf: 'flex-start' }}>
         <Icon name="ghost" size={18} color={t.onAccent} />
-        <T v="label" color={t.onAccent}>Ghost Mode · you're invisible</T>
+        <T v="label" color={t.onAccent}>Ghost Mode · you’re invisible</T>
       </Press>
 
       {searching ? <Field value={query} onChangeText={setQuery} placeholder="Search names & messages on this phone" autoFocus style={{ marginTop: space.l }} accessibilityLabel="Search chats" /> : null}
@@ -80,7 +80,7 @@ export default function Chats() {
           style={{ marginTop: space.l, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1.5, borderStyle: 'dashed', borderColor: t.textMuted, borderRadius: radius.m, padding: 14 }}>
           <View>
             <T v="bodyStrong">{state.requests.length} message request{state.requests.length > 1 ? 's' : ''}</T>
-            <T v="small" muted>From people you haven't added. Images stay blurred.</T>
+            <T v="small" muted>From people you haven’t added. Images stay blurred.</T>
           </View>
           <Icon name="chevron" color={t.textMuted} size={18} />
         </Press>
@@ -134,7 +134,7 @@ export default function Chats() {
       })}
 
       <View style={{ marginTop: space.xl, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <T v="small" muted style={{ flex: 1 }}>Messages vanish 24 h after they're sent, unless a chat says otherwise.</T>
+        <T v="small" muted style={{ flex: 1 }}>Messages vanish 24 h after they’re sent, unless a chat says otherwise.</T>
         {/* Always shown, so its presence never reveals whether locked chats exist. */}
         <Press onPress={() => router.push('/locked')} accessibilityLabel="Locked chats" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', padding: 8 }}>
             <Icon name="lock" size={16} color={t.textMuted} />

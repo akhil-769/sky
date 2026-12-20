@@ -25,7 +25,7 @@ export default function GhostSettings() {
         <View style={{ position: 'absolute', right: -6, bottom: -18 }}><GhostMark size={110} color={palette.softWhite} eye={palette.ink} /></View>
         <T v="label" color={palette.ink}>Ghost Mode — active by default</T>
         <T v="h1" color={palette.ink} style={{ marginTop: 10, maxWidth: 230 }}>Every user starts invisible.</T>
-        <T v="small" color={palette.ink} style={{ marginTop: 10, maxWidth: 220 }}>This is how SKY works for everyone. It's not a setting you can lose.</T>
+        <T v="small" color={palette.ink} style={{ marginTop: 10, maxWidth: 220 }}>This is how SKY works for everyone. It’s not a setting you can lose.</T>
       </View>
 
       <SectionLabel n="01">Always on</SectionLabel>
@@ -38,14 +38,14 @@ export default function GhostSettings() {
       ))}
 
       <SectionLabel n="02">Deliberate visibility</SectionLabel>
-      <T v="small" muted style={{ marginTop: 8 }}>Optional, one feature at a time. Read receipts and typing are reciprocal: you only see someone's if you also share yours with them.</T>
+      <T v="small" muted style={{ marginTop: 8 }}>Optional, one feature at a time. Read receipts and typing are reciprocal: you only see someone’s if you also share yours with them.</T>
       <Row label="Read receipts" detail={g.readReceipts.global ? 'On for everyone who also turns them on for you' : 'Off for everyone'}
         right={<Toggle label="Read receipts for everyone" value={g.readReceipts.global} onChange={(v) => a.updateGhost((x) => ({ ...x, readReceipts: { ...x.readReceipts, global: v } }))} />} />
       <Row label="Typing indicators" detail={g.typing.global ? 'On, reciprocal' : 'Off for everyone'}
         right={<Toggle label="Typing indicators for everyone" value={g.typing.global} onChange={(v) => a.updateGhost((x) => ({ ...x, typing: { ...x.typing, global: v } }))} />} />
 
       <SectionLabel n="03">Per person</SectionLabel>
-      <T v="small" muted style={{ marginTop: 8 }}>A per-person choice overrides the global one. The tag shows what you'd actually see from them right now (prototype data).</T>
+      <T v="small" muted style={{ marginTop: 8 }}>A per-person choice overrides the global one. The tag shows what you’d actually see from them right now (prototype data).</T>
       {friends.map((c) => {
         const mine = enabledFor(g.readReceipts, c.id);
         // Sample counterpart preferences: in Phase 3 the server shares only the reciprocal result, never their raw settings.
@@ -65,7 +65,7 @@ export default function GhostSettings() {
       })}
 
       <SectionLabel n="04">Close Circle</SectionLabel>
-      <T v="small" muted style={{ marginTop: 8 }}>People you add here may see that you're active right now. Never “last seen”, and no history is stored. Add people from their card in People.</T>
+      <T v="small" muted style={{ marginTop: 8 }}>People you add here may see that you’re active right now. Never “last seen”, and no history is stored. Add people from their card in People.</T>
       <T v="h3" style={{ marginTop: 10 }}>{g.closeCircle.length ? g.closeCircle.map(nameOf).join(', ') : 'Nobody. You’re fully invisible.'}</T>
     </Screen>
   );

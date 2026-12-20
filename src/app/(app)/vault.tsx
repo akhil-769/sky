@@ -65,7 +65,7 @@ function VaultInside() {
             <T v="label" color={V.stamp}>Not encrypted yet</T>
           </View>
         </View>
-        <T color={V.muted}>Prototype: these items live in app memory and vanish when SKY closes. Don't keep real secrets here yet.</T>
+        <T color={V.muted}>Prototype: these items live in app memory and vanish when SKY closes. Don’t keep real secrets here yet.</T>
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 20 }}>
           {SHELVES.map((s, i) => {

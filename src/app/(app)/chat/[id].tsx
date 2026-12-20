@@ -46,7 +46,7 @@ export default function ChatScreen() {
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
   const [tray, setTray] = useState<'none' | 'attach' | 'stickers'>('none');
-  const mountedAt = useRef(Date.now());
+  const [mountedAt] = useState(() => Date.now());
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => { if (chat?.unread) a.markRead(id); }, [id, chat?.unread, a]);
@@ -161,7 +161,7 @@ export default function ChatScreen() {
   };
 
   const enter = (m: Message) => {
-    if (!effects || reduceMotion || m.sentAt < mountedAt.current || m.from !== 'me') return undefined;
+    if (!effects || reduceMotion || m.sentAt < mountedAt || m.from !== 'me') return undefined;
     return chat.effect === 'bounce' ? BounceIn.duration(500) : chat.effect === 'pop' ? ZoomIn.springify().damping(14) : FadeIn;
   };
 
@@ -197,7 +197,7 @@ export default function ChatScreen() {
               <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: p.meta, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}>
                 <T v="label" color={p.meta}>Prototype</T>
               </View>
-              <T v="small" color={p.meta} align="center">Messages here live only in this phone's memory. They aren't encrypted or sent anywhere yet. That arrives in Phases 3 and 4.</T>
+              <T v="small" color={p.meta} align="center">Messages here live only in this phone’s memory. They aren’t encrypted or sent anywhere yet. That arrives in Phases 3 and 4.</T>
               <T v="small" color={p.meta} align="center">Disappearing messages can still be screenshotted or photographed before they go.</T>
             </View>
           }
@@ -303,7 +303,7 @@ function AliasEditor({ initial, username, onSave }: { initial: string; username:
   const [v, setV] = useState(initial);
   return (
     <View style={{ gap: 12 }}>
-      <T v="small" muted>Only you see this. @{username} isn't told and their profile doesn't change.</T>
+      <T v="small" muted>Only you see this. @{username} isn’t told and their profile doesn’t change.</T>
       <Field value={v} onChangeText={setV} placeholder={`e.g. chaos, mystery…`} autoFocus maxLength={24} accessibilityLabel="Alias" />
       <Button label={v.trim() ? 'Save alias' : 'Remove alias'} variant="accent" full onPress={() => onSave(v)} />
     </View>

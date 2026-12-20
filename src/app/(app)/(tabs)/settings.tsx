@@ -45,7 +45,7 @@ export default function Settings() {
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}><T v="bodyStrong">Delete account if inactive</T><Tag kind="planned" text="Server · Phase 7" /></View>
         <Segmented<AutoDelete> label="Auto-delete after inactivity" value={s.settings.autoDelete} onChange={(autoDelete) => a.updateSettings({ autoDelete })}
           options={[{ value: 'off', label: 'Off' }, { value: '30d', label: '30 d' }, { value: '90d', label: '90 d' }, { value: '6m', label: '6 mo' }, { value: '1y', label: '1 yr' }]} />
-        <T v="small" muted>Saved on this phone for now. Once enforced by the server, you'll get reminders 7 days and 1 day before. Contacts only ever see “deleted”, never why.</T>
+        <T v="small" muted>Saved on this phone for now. Once enforced by the server, you’ll get reminders 7 days and 1 day before. Contacts only ever see “deleted”, never why.</T>
       </View>
 
       <SectionLabel n="02">Privacy</SectionLabel>
@@ -84,7 +84,7 @@ export default function Settings() {
 
       <View style={{ marginTop: 30, gap: 4 }}>
         <T v="label" muted>SKY · v0.1.0 · Phase 1 prototype</T>
-        <T v="small" muted>Interface preview. Messages aren't encrypted or sent yet. See docs/PHASES.md for the roadmap.</T>
+        <T v="small" muted>Interface preview. Messages aren’t encrypted or sent yet. See docs/PHASES.md for the roadmap.</T>
       </View>
     </Screen>
   );

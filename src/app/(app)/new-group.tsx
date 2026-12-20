@@ -40,7 +40,7 @@ export default function NewGroup() {
           </Press>
         );
       })}
-      <T v="small" muted style={{ marginTop: 14 }}>You'll be admin. Only friends can be added directly; others get an invite they can decline. Group creation is rate-limited on the server.</T>
+      <T v="small" muted style={{ marginTop: 14 }}>You’ll be admin. Only friends can be added directly; others get an invite they can decline. Group creation is rate-limited on the server.</T>
       <Button label="Create group" full icon="chevron" disabled={!name.trim() || picked.length === 0} style={{ marginTop: 24 }}
         onPress={() => { const id = a.createGroup(name.trim(), picked); router.replace(`/chat/${id}`); }} />
     </Screen>

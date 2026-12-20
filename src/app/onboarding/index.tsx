@@ -24,7 +24,7 @@ function Drift({ size, color, top, left, delay, shape }: { size: number; color: 
 }
 
 export default function Welcome() {
-  const { t, reduceMotion } = useTheme();
+  const { reduceMotion } = useTheme();
   const { width } = useWindowDimensions();
   const enter = (i: number) => (reduceMotion ? undefined : FadeInDown.delay(150 + i * 120).duration(600));
   return (

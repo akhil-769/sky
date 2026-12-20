@@ -37,12 +37,12 @@ export default function Identity() {
 
       <View style={{ marginTop: 14, padding: 16, borderRadius: 14, backgroundColor: t.surface, gap: 8 }}>
         <Tag kind="prototype" />
-        <T v="small" muted>From Phase 2, your phone creates an identity key pair in its secure hardware right here, and your SKY ID becomes that key's fingerprint. For now the ID is random, made with your phone's secure random generator, and no keys exist yet.</T>
+        <T v="small" muted>From Phase 2, your phone creates an identity key pair in its secure hardware right here, and your SKY ID becomes that key’s fingerprint. For now the ID is random, made with your phone’s secure random generator, and no keys exist yet.</T>
       </View>
 
       <T v="label" muted style={{ marginTop: 32, marginBottom: 6 }}>Display name · optional</T>
       <Field value={draft.displayName} onChangeText={(v) => set({ displayName: v.slice(0, 32) })} placeholder="Anything. Or nothing." accessibilityLabel="Display name" />
-      <T v="small" muted style={{ marginTop: 6 }}>Doesn't have to be your real name. Strangers don't see it unless you allow it.</T>
+      <T v="small" muted style={{ marginTop: 6 }}>Doesn’t have to be your real name. Strangers don’t see it unless you allow it.</T>
 
       <T v="label" muted style={{ marginTop: 28, marginBottom: 8 }}>Profile picture · optional</T>
       <View style={{ flexDirection: 'row', gap: 10 }}>

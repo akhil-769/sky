@@ -16,6 +16,7 @@ import { useSheet } from '@/ui/components/PhaseSheet';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { radius, space } from '@/ui/theme/tokens';
 import { formatDuration } from '@/lib/time';
+import { useNow } from '@/ui/hooks';
 
 export default function People() {
   const { t } = useTheme();
@@ -23,6 +24,7 @@ export default function People() {
   const a = useActions();
   const nameOf = useContactName();
   const sheet = useSheet();
+  const now = useNow(30_000);
   const [q, setQ] = useState('');
   const [result, setResult] = useState<null | { kind: 'found'; username: string } | { kind: 'none' } | { kind: 'invalid'; reason: string }>(null);
 
@@ -115,7 +117,7 @@ export default function People() {
             <View key={g.id} style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
               <View>
                 <T v="h3">{g.groupName}</T>
-                <T v="small" muted>{nameOf(g.invitedBy)} invited you · {g.members} members · expires in {formatDuration(g.expiresAt - Date.now())}</T>
+                <T v="small" muted>{nameOf(g.invitedBy)} invited you · {g.members} members · expires in {formatDuration(g.expiresAt - now)}</T>
               </View>
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <Button label="Join" size="s" onPress={() => a.answerInvite(g.id, true)} />
@@ -162,7 +164,7 @@ function FriendSheet({ id, chatId, username, close }: { id: string; chatId?: str
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <View style={{ flex: 1 }}>
           <T v="bodyStrong">Close Circle</T>
-          <T v="small" muted>Lets them see when you're active. Never “last seen”, never history.</T>
+          <T v="small" muted>Lets them see when you’re active. Never “last seen”, never history.</T>
         </View>
         <Toggle label="Close Circle" value={inCircle} onChange={(v) => a.updateGhost((g) => ({ ...g, closeCircle: v ? [...g.closeCircle, id] : g.closeCircle.filter((x) => x !== id) }))} />
       </View>

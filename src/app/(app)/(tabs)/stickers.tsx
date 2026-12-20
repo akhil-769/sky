@@ -83,7 +83,7 @@ export default function Stickers() {
           <View style={{ marginTop: 24, padding: 18, borderRadius: radius.l, borderWidth: 1.5, borderStyle: 'dashed', borderColor: t.textMuted, gap: 8 }}>
             <Tag kind="planned" text="Phase 6" />
             <T v="h3">No GIF provider connected yet.</T>
-            <T v="small" muted>We won't fake search results. Use SKY packs and your SKY Self for now.</T>
+            <T v="small" muted>We won’t fake search results. Use SKY packs and your SKY Self for now.</T>
           </View>
         </>
       )}

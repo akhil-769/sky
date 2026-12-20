@@ -32,7 +32,7 @@ export default function GhostStep() {
           </View>
         ))}
       </View>
-      <T v="small" color={palette.ink} style={{ marginTop: 16, opacity: 0.75 }}>Want a friend to see when you've read something? Turn it on for them. They see it only if they turn it on for you too. Nothing changes unless you choose it.</T>
+      <T v="small" color={palette.ink} style={{ marginTop: 16, opacity: 0.75 }}>Want a friend to see when you’ve read something? Turn it on for them. They see it only if they turn it on for you too. Nothing changes unless you choose it.</T>
       <Button label="Stay invisible" icon="chevron" full colors={{ bg: palette.ink, fg: palette.lime }} onPress={() => router.push('/onboarding/theme')} style={{ marginTop: 26 }} />
     </Screen>
   );

@@ -36,12 +36,12 @@ export default function Recovery() {
 
       <View style={{ marginTop: 18, borderLeftWidth: 3, borderColor: t.danger, paddingLeft: 14, gap: 6 }}>
         <T v="bodyStrong">If you lose your phone and this key, your account is gone for good.</T>
-        <T v="small" muted>SKY can't reset it for you. We never hold a copy, so there's nothing to recover from us.</T>
+        <T v="small" muted>SKY can’t reset it for you. We never hold a copy, so there’s nothing to recover from us.</T>
       </View>
 
       <View style={{ marginTop: 18, padding: 16, borderRadius: 14, backgroundColor: t.surface, gap: 8 }}>
         <Tag kind="prototype" />
-        <T v="small" muted>This key is real randomness from your phone's secure generator, but it isn't linked to an account yet. Recovery arrives in Phase 2.</T>
+        <T v="small" muted>This key is real randomness from your phone’s secure generator, but it isn’t linked to an account yet. Recovery arrives in Phase 2.</T>
       </View>
 
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 26, gap: 16 }}>

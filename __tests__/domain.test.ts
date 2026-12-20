@@ -15,6 +15,7 @@ import { HOUR, SECOND } from '@/lib/time';
 
 const rng = (n: number) => new Uint8Array(randomBytes(n));
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- jest.mock factories can't use imports
 jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(require('crypto').randomBytes(n)) }));
 
 describe('base32', () => {

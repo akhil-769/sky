@@ -15,13 +15,13 @@ export function Press({ style, children, scaleTo = 0.96, ...rest }: PressablePro
     <AP
       accessibilityRole={rest.accessibilityRole ?? 'button'}
       onPressIn={(e) => {
-        if (reduceMotion) o.value = withTiming(0.7, { duration: 80 });
-        else s.value = withSpring(scaleTo, { damping: 20, stiffness: 400 });
+        if (reduceMotion) o.set(withTiming(0.7, { duration: 80 }));
+        else s.set(withSpring(scaleTo, { damping: 20, stiffness: 400 }));
         rest.onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        s.value = withSpring(1, { damping: 14, stiffness: 260 });
-        o.value = withTiming(1, { duration: 120 });
+        s.set(withSpring(1, { damping: 14, stiffness: 260 }));
+        o.set(withTiming(1, { duration: 120 }));
         rest.onPressOut?.(e);
       }}
       {...rest}
