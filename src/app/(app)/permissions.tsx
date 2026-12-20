@@ -1,0 +1,45 @@
+import React from 'react';
+import { Linking, Platform, View } from 'react-native';
+import { Screen, TopBar } from '@/ui/components/Screen';
+import { T } from '@/ui/components/T';
+import { Button } from '@/ui/components/Button';
+import { SectionLabel, Tag } from '@/ui/components/Controls';
+import { useTheme } from '@/ui/theme/ThemeProvider';
+
+const ASKED = [
+  { name: 'Notifications', when: 'Only when you turn on notifications or Remote Vibe', why: 'Content-free wake-ups so SKY can fetch and decrypt new messages' },
+  { name: 'Camera', when: 'Only when you tap SKY Camera or live QR scan', why: 'Taking photos and scanning codes. Never in the background' },
+  { name: 'Microphone', when: 'Only when you tap record on a voice note', why: 'Recording voice notes. Never in the background' },
+];
+const NEVER = ['Contacts', 'Location', 'Your whole photo library or storage', 'Phone number or SIM', 'Advertising ID'];
+
+export default function Permissions() {
+  const { t } = useTheme();
+  return (
+    <Screen>
+      <TopBar kicker="Permissions" />
+      <T v="h1">Camera and mic{'\n'}only when you{'\n'}choose.</T>
+      <T muted style={{ marginTop: 10 }}>SKY asked for nothing when you installed or set it up. Before any system prompt, SKY explains why first. If you say no, everything else keeps working, and SKY never asks again on its own.</T>
+      <SectionLabel n="01">Asked only on demand</SectionLabel>
+      {ASKED.map((p) => (
+        <View key={p.name} style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 4 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <T v="h3">{p.name}</T>
+            <Tag kind="live" text="Never requested" />
+          </View>
+          <T v="small"><T v="small" muted>When · </T>{p.when}</T>
+          <T v="small"><T v="small" muted>Why · </T>{p.why}</T>
+        </View>
+      ))}
+      <SectionLabel n="02">Never requested</SectionLabel>
+      {NEVER.map((n) => (
+        <View key={n} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 12, borderBottomWidth: 1, borderColor: t.line }}>
+          <T v="bodyStrong" style={{ textDecorationLine: 'line-through' }}>{n}</T>
+          <T v="label" muted>Never</T>
+        </View>
+      ))}
+      {Platform.OS !== 'web' ? <Button label="Open system settings" variant="ghost" full icon="chevron" style={{ marginTop: 20 }} onPress={() => { Linking.openSettings().catch(() => {}); }} /> : null}
+      <T v="small" muted style={{ marginTop: 14 }}>The phase 1 build declares only the Vibration permission on Android, and Android backups are disabled.</T>
+    </Screen>
+  );
+}

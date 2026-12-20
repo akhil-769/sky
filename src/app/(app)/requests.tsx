@@ -1,0 +1,104 @@
+import React, { useState } from 'react';
+import { View } from 'react-native';
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { Screen, TopBar } from '@/ui/components/Screen';
+import { T } from '@/ui/components/T';
+import { Button } from '@/ui/components/Button';
+import { Field, SectionLabel } from '@/ui/components/Controls';
+import { Press } from '@/ui/components/Press';
+import { ContactAvatar } from '@/ui/components/People';
+import { useSheet } from '@/ui/components/PhaseSheet';
+import { useTheme } from '@/ui/theme/ThemeProvider';
+import { radius } from '@/ui/theme/tokens';
+import { useActions, useAppState } from '@/state/store';
+import type { MessageRequest } from '@/state/types';
+import { matchesFilter } from '@/features/safety/filters';
+import { formatAgo } from '@/lib/time';
+
+export default function Requests() {
+  const { t } = useTheme();
+  const { requests, settings } = useAppState();
+  const a = useActions();
+  const [newFilter, setNewFilter] = useState('');
+  const [showFiltered, setShowFiltered] = useState(false);
+  const clean = requests.filter((r) => !matchesFilter(r, settings.requestFilters));
+  const filtered = requests.filter((r) => matchesFilter(r, settings.requestFilters));
+
+  return (
+    <Screen>
+      <TopBar kicker="Message requests" />
+      <T v="h1">Requests</T>
+      <T muted style={{ marginTop: 6 }}>From people you haven't added. They can't see whether you've read anything, and images stay blurred until you tap.</T>
+
+      {clean.length === 0 && filtered.length === 0 ? <T v="h3" style={{ marginTop: 40 }}>All clear.</T> : null}
+      {clean.map((r) => <RequestCard key={r.id} r={r} />)}
+
+      {filtered.length ? (
+        <>
+          <SectionLabel n="⌀">{`Filtered · ${filtered.length}`}</SectionLabel>
+          {showFiltered ? filtered.map((r) => <RequestCard key={r.id} r={r} filteredBy={matchesFilter(r, settings.requestFilters) ?? undefined} />) : (
+            <Button label={`Show ${filtered.length} filtered`} size="s" variant="ghost" onPress={() => setShowFiltered(true)} style={{ marginTop: 10 }} />
+          )}
+        </>
+      ) : null}
+
+      <SectionLabel n="01">Keyword & emoji filters</SectionLabel>
+      <T v="small" muted style={{ marginTop: 8 }}>Filters run on your phone. Matching requests are tucked away here, and the sender isn't told.</T>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+        {settings.requestFilters.map((f) => (
+          <Press key={f} onPress={() => a.updateSettings({ requestFilters: settings.requestFilters.filter((x) => x !== f) })} accessibilityLabel={`Remove filter ${f}`}
+            style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 12, height: 34, borderRadius: 17, backgroundColor: t.surfaceAlt }}>
+            <T v="mono">{f}</T><T v="mono" muted>×</T>
+          </Press>
+        ))}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+        <Field value={newFilter} onChangeText={setNewFilter} placeholder="add a word or emoji" style={{ flex: 1 }} accessibilityLabel="New filter" maxLength={30} />
+        <Button label="Add" size="m" variant="ink" disabled={!newFilter.trim()} onPress={() => {
+          const v = newFilter.trim();
+          if (!settings.requestFilters.includes(v)) a.updateSettings({ requestFilters: [...settings.requestFilters, v] });
+          setNewFilter('');
+        }} />
+      </View>
+    </Screen>
+  );
+}
+
+function RequestCard({ r, filteredBy }: { r: MessageRequest; filteredBy?: string }) {
+  const { t } = useTheme();
+  const a = useActions();
+  const sheet = useSheet();
+  const [revealed, setRevealed] = useState(false);
+  return (
+    <View style={{ marginTop: 18, padding: 16, borderRadius: radius.l, backgroundColor: t.surface, gap: 12 }}>
+      <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+        <ContactAvatar avatar={r.from.avatar} size={44} />
+        <View style={{ flex: 1 }}>
+          <T v="bodyStrong">@{r.from.username}</T>
+          <T v="small" muted>{formatAgo(Date.now() - r.receivedAt)}{filteredBy ? ` · matched “${filteredBy}”` : ''}</T>
+        </View>
+      </View>
+      <T>{r.text}</T>
+      {r.hasImage ? (
+        <Press onPress={() => setRevealed(true)} accessibilityLabel={revealed ? 'Image from request' : 'Blurred image. Tap to view'} scaleTo={0.98}
+          style={{ height: 160, borderRadius: radius.m, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
+          <Svg width="100%" height="100%" style={{ position: 'absolute' }}>
+            <Defs><LinearGradient id="g" x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor="#FF7A3D" /><Stop offset="1" stopColor="#5B2BD9" /></LinearGradient></Defs>
+            <Rect width="100%" height="100%" fill="url(#g)" />
+            {revealed ? <><Circle cx="30%" cy="55%" r={34} fill="#C8FF2E" /><Circle cx="62%" cy="40%" r={22} fill="#FF5FA2" /></> : null}
+          </Svg>
+          {!revealed ? <View style={{ position: 'absolute', inset: 0, backgroundColor: '#0B0D17CC', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+            <T v="label" color="#FFF">Blurred · from a non-friend</T>
+            <T v="small" color="#FFFFFFAA">Tap to view</T>
+          </View> : null}
+        </Press>
+      ) : null}
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        <Button label="Accept" size="s" onPress={() => a.acceptRequest(r.id)} />
+        <Button label="Delete" size="s" variant="ghost" onPress={() => a.rejectRequest(r.id)} />
+        <Button label="Block" size="s" variant="danger" onPress={() => a.blockRequest(r.id)} />
+        <Button label="Report" size="s" variant="outline" onPress={() => sheet.show({ title: 'Report a request', phase: 3, body: 'You choose which messages to include. They are decrypted on your phone and sent to SKY’s safety team. Nothing else is shared.' })} />
+      </View>
+    </View>
+  );
+}

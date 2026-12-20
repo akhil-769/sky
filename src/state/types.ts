@@ -1,0 +1,75 @@
+import type { AvatarConfig } from '@/features/avatar/config';
+import type { GhostPrefs } from '@/features/ghost/policy';
+import type { Chat, ContactId, Message } from '@/features/messaging/types';
+import type { VibeAudience } from '@/features/vibe/patterns';
+import type { PairingCode } from '@/features/identity/codes';
+import type { AppThemeId } from '@/ui/theme/themes';
+
+export type Contact = {
+  id: ContactId;
+  username: string;
+  displayName: string;
+  /** Alias Mode: a private name only I can see. Never sent to them. */
+  alias?: string;
+  avatar: AvatarConfig;
+  bio?: string;
+  relationship: 'friend' | 'requested' | 'none';
+  vibe: { enabledByMe: boolean; enabledByThem: boolean; theirAudience: VibeAudience; mutedByThem: boolean };
+};
+
+export type MessageRequest = {
+  id: string;
+  from: Omit<Contact, 'relationship' | 'vibe'>;
+  text: string;
+  hasImage: boolean;
+  receivedAt: number;
+};
+
+export type GroupInvite = { id: string; groupName: string; invitedBy: ContactId; members: number; expiresAt: number };
+
+export type VaultNote = { id: string; title: string; body: string; createdAt: number };
+
+export type AutoDelete = 'off' | '30d' | '90d' | '6m' | '1y';
+
+export type Settings = {
+  theme: AppThemeId;
+  textScale: 0 | 1 | 2 | 3;
+  reduceMotion: 'system' | 'on' | 'off';
+  effects: boolean;
+  discoverable: boolean;
+  groupInvitesFromStrangers: boolean;
+  vibeAudience: VibeAudience;
+  autoDelete: AutoDelete;
+  requestFilters: string[];
+  strangersSee: { displayName: boolean; avatar: boolean; bio: boolean };
+};
+
+export type Me = {
+  username: string;
+  displayName: string;
+  skyId: string;
+  avatar: AvatarConfig;
+  useAvatarAsPhoto: boolean;
+  bio: string;
+  status: string;
+  qrToken: string;
+};
+
+export type State = {
+  onboarded: boolean;
+  me: Me;
+  settings: Settings;
+  ghost: GhostPrefs;
+  contacts: Record<ContactId, Contact>;
+  chats: Record<string, Chat>;
+  messages: Record<string, Message[]>;
+  requests: MessageRequest[];
+  groupInvites: GroupInvite[];
+  blocked: { id: string; username: string }[];
+  vault: { notes: VaultNote[] };
+  savedLooks: AvatarConfig[];
+  lastVibeAt: Record<ContactId, number>;
+  /** PROTOTYPE session flags for the UI-only lock screens. Phase 7 replaces these with real key unlocks. */
+  unlocked: { lockedChats: boolean; vault: boolean };
+  pairing: PairingCode | null;
+};

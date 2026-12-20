@@ -45,6 +45,7 @@ export type AvatarConfig = { [K in AvatarOptionKey]: Opt<K> } & {
   skin: number; // index into SKIN_TONES
   hairColor: number;
   outfitColor: number;
+  headwearColor: number; // index into OUTFIT_COLORS
   accessories: { hearingAid: boolean; bindi: boolean; earrings: boolean; freckles: boolean };
   wheelchair: boolean;
 };
@@ -54,7 +55,7 @@ export const DEFAULT_AVATAR: AvatarConfig = {
   face: 'round', eyes: 'bright', brows: 'straight', nose: 'line', expression: 'happy',
   hair: 'crop', facialHair: 'none', glasses: 'none', body: 'mid', outfit: 'hoodie',
   headwear: 'none', age: 'adult', pose: 'front',
-  skin: 4, hairColor: 1, outfitColor: 0,
+  skin: 4, hairColor: 1, outfitColor: 0, headwearColor: 1,
   accessories: { hearingAid: false, bindi: false, earrings: false, freckles: false },
   wheelchair: false,
 };
@@ -81,6 +82,7 @@ export function randomizeAvatar(current: AvatarConfig, rng: RandomBytes): Avatar
     skin: randomInt(SKIN_TONES.length, rng),
     hairColor: randomInt(HAIR_COLORS.length, rng),
     outfitColor: randomInt(OUTFIT_COLORS.length, rng),
+    headwearColor: randomInt(OUTFIT_COLORS.length, rng),
     accessories: { ...current.accessories, earrings: randomInt(2, rng) === 1, freckles: randomInt(3, rng) === 0 },
   };
 }
@@ -105,6 +107,7 @@ export function sanitizeAvatar(input: unknown): AvatarConfig {
   out.skin = index(o.skin, SKIN_TONES.length, DEFAULT_AVATAR.skin);
   out.hairColor = index(o.hairColor, HAIR_COLORS.length, DEFAULT_AVATAR.hairColor);
   out.outfitColor = index(o.outfitColor, OUTFIT_COLORS.length, DEFAULT_AVATAR.outfitColor);
+  out.headwearColor = index(o.headwearColor, OUTFIT_COLORS.length, DEFAULT_AVATAR.headwearColor);
   out.accessories = {
     hearingAid: bool(acc.hearingAid), bindi: bool(acc.bindi), earrings: bool(acc.earrings), freckles: bool(acc.freckles),
   };

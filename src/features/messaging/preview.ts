@@ -1,0 +1,15 @@
+import type { Message } from './types';
+import { stickerById } from '@/features/stickers/stickers';
+
+export function previewText(m: Message | undefined, nameOf: (id: string) => string): string {
+  if (!m) return 'No messages. Everything here has faded.';
+  const who = m.from === 'me' ? 'you: ' : '';
+  switch (m.kind) {
+    case 'text': return who + m.text;
+    case 'sticker': return `${who}sticker · ${stickerById(m.stickerId)?.text.replace('\n', ' ') ?? ''}`;
+    case 'avatarSticker': return `${who}SKY Self · ${m.caption}`;
+    case 'poll': return `poll · ${m.question}`;
+    case 'vibe': return `${who}VIBE · ${m.pattern}`;
+    case 'event': return m.text.replace(/^chaos/, nameOf(m.from));
+  }
+}

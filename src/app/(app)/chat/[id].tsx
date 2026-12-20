@@ -1,0 +1,311 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, KeyboardAvoidingView, Platform, ScrollView, TextInput, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { BounceIn, FadeIn, ZoomIn } from 'react-native-reanimated';
+import { StatusBar } from 'expo-status-bar';
+import { useActions, useAppState, useContactName } from '@/state/store';
+import type { Message } from '@/features/messaging/types';
+import { CUSTOM_TTL_MAX_MS, EXPIRY_PRESETS, clampCustomTtl, ttlLabel } from '@/features/messaging/expiry';
+import { MessageBubble, type BubbleCtx } from '@/features/messaging/components/MessageBubble';
+import { STICKERS, StickerArt } from '@/features/stickers/stickers';
+import { SkySelf } from '@/features/avatar/SkySelf';
+import { AVATAR_OPTIONS } from '@/features/avatar/config';
+import { VIBE_PATTERNS } from '@/features/vibe/patterns';
+import { previewPattern } from '@/features/vibe/preview';
+import { Backdrop } from '@/ui/components/Backdrop';
+import { Button, IconButton } from '@/ui/components/Button';
+import { Field, Row, Tag } from '@/ui/components/Controls';
+import { Icon } from '@/ui/components/Icon';
+import { ContactAvatar, GroupAvatar } from '@/ui/components/People';
+import { Press } from '@/ui/components/Press';
+import { T } from '@/ui/components/T';
+import { useSheet } from '@/ui/components/PhaseSheet';
+import { useTheme } from '@/ui/theme/ThemeProvider';
+import { CHAT_FONTS, CHAT_TEXT_SIZES, personalityById } from '@/ui/theme/themes';
+import { fonts, palette } from '@/ui/theme/tokens';
+import { useNow } from '@/ui/hooks';
+import { MINUTE } from '@/lib/time';
+
+const QUICK_REACTIONS = ['❤️', '😂', '💀', '🔥', '😭', '👀'];
+const NAME_COLORS_DARK = [palette.lime, palette.pink, palette.lavender, '#00E5FF', palette.sunset];
+const NAME_COLORS_LIGHT = [palette.violet, '#C2185B', palette.electric, '#0F7B5F', '#B4480F'];
+
+export default function ChatScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const state = useAppState();
+  const a = useActions();
+  const nameOf = useContactName();
+  const sheet = useSheet();
+  const { textScale, effects, reduceMotion } = useTheme();
+  const insets = useSafeAreaInsets();
+  const now = useNow(1000);
+  const chat = state.chats[id];
+  const messages = state.messages[id] ?? [];
+  const [text, setText] = useState('');
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [editing, setEditing] = useState<Message | null>(null);
+  const [tray, setTray] = useState<'none' | 'attach' | 'stickers'>('none');
+  const mountedAt = useRef(Date.now());
+  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
+
+  useEffect(() => { if (chat?.unread) a.markRead(id); }, [id, chat?.unread, a]);
+
+  const p = personalityById(chat?.personality ?? 'midnight');
+  const isGroup = chat?.kind === 'group';
+  const contact = chat && !isGroup ? state.contacts[chat.members[0]!] : undefined;
+
+  const ctx: BubbleCtx = useMemo(() => ({
+    p,
+    fontFamily: CHAT_FONTS[chat?.font ?? 'inter'].regular,
+    fontSize: Math.round(CHAT_TEXT_SIZES[chat?.textSize ?? 1] * textScale),
+    now,
+    isGroup,
+    nameOf: (cid) => (cid === 'me' ? 'You' : nameOf(cid)),
+    nameColor: (cid) => {
+      const list = p.dark ? NAME_COLORS_DARK : NAME_COLORS_LIGHT;
+      return list[Math.max(0, chat?.members.indexOf(cid) ?? 0) % list.length]!;
+    },
+    avatarOf: (cid) => state.contacts[cid]?.avatar,
+    findMessage: (mid) => messages.find((x) => x.id === mid),
+    onLongPress: (m) => openActions(m),
+    onVote: (m, o) => a.vote(id, m.id, o),
+    onReact: (m, e) => a.toggleReaction(id, m.id, e),
+    onReplayVibe: (pat) => previewPattern(VIBE_PATTERNS.find((v) => v.id === pat)?.timings ?? []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [p, chat?.font, chat?.textSize, chat?.members, textScale, now, isGroup, nameOf, state.contacts, messages, id, a]);
+
+  const openActions = useCallback((m: Message) => {
+    sheet.sheet({
+      title: m.from === 'me' ? 'Your message' : `From ${nameOf(m.from)}`,
+      render: (close) => (
+        <View style={{ gap: 14 }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            {QUICK_REACTIONS.map((e) => (
+              <Press key={e} onPress={() => { a.toggleReaction(id, m.id, e); close(); }} accessibilityLabel={`React ${e}`}
+                style={{ width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF14' }}>
+                <T style={{ fontSize: 24, lineHeight: 30 }}>{e}</T>
+              </Press>
+            ))}
+          </View>
+          {m.kind !== 'event' ? <Button label="Reply" variant="ghost" icon="reply" full onPress={() => { setReplyTo(m); setEditing(null); close(); input.current?.focus(); }} /> : null}
+          {m.from === 'me' && m.kind === 'text' ? <Button label="Edit" variant="ghost" icon="edit" full onPress={() => { setEditing(m); setReplyTo(null); setText(m.text); close(); input.current?.focus(); }} /> : null}
+          {m.from === 'me' ? <Button label="Delete" variant="danger" icon="trash" full onPress={() => { a.deleteMessage(id, m.id); close(); }} /> : null}
+          <T v="small" muted>Forwarding is off for disappearing chats. Edits and deletes will sync to everyone in Phase 3.</T>
+        </View>
+      ),
+    });
+  }, [a, id, nameOf, sheet]);
+
+  if (!chat) {
+    return (
+      <View style={{ flex: 1, padding: 24, paddingTop: insets.top + 24, backgroundColor: palette.navy900, gap: 16 }}>
+        <T v="h2" color={palette.softWhite}>This chat is gone.</T>
+        <T color="#8C93BD">It was left or deleted. Nothing remains on this phone.</T>
+        <Button label="Back to chats" onPress={() => router.replace('/chats')} />
+      </View>
+    );
+  }
+
+  const title = isGroup ? chat.name! : nameOf(chat.members[0]!);
+  const subtitle = isGroup ? chat.members.map((m) => nameOf(m)).join(', ') + ', you' : contact?.alias ? `your alias for @${contact.username}` : `@${contact?.username}`;
+  const reversed = [...messages].reverse();
+
+  const send = () => {
+    const v = text.trim();
+    if (!v) return;
+    if (editing) { a.editMessage(id, editing.id, v); setEditing(null); }
+    else { a.send(id, { kind: 'text', text: v, replyTo: replyTo?.id }); setReplyTo(null); }
+    setText('');
+  };
+
+  const openTimer = () => sheet.sheet({
+    title: 'Disappearing timer',
+    render: (close) => <TimerPicker current={chat.ttlMs} onPick={(ms) => { a.setTimer(id, ms); close(); }} />,
+  });
+
+  const openMenu = () => sheet.sheet({
+    title: title,
+    render: (close) => (
+      <ScrollView style={{ maxHeight: 520 }}>
+        <Row label="Chat personality" detail={`${p.name} · font, size, colours, effects`} onPress={() => { close(); router.push(`/personality/${id}`); }} />
+        <Row label="Disappearing timer" detail={`${ttlLabel(chat.ttlMs)} from when each message is sent`} onPress={() => { close(); setTimeout(openTimer, 350); }} />
+        {!isGroup && contact ? <Row label="Private alias" detail={contact.alias ? `You call them “${contact.alias}”` : 'Rename them just for you'} onPress={() => { close(); setTimeout(openAlias, 350); }} /> : null}
+        {!isGroup ? <Row label="Send a VIBE" detail="A real buzz on their phone (Phase 8)" onPress={() => { close(); router.push(`/vibe/${id}`); }} /> : null}
+        <Row label={chat.locked ? 'Unlock chat' : 'Lock chat'} detail={chat.locked ? 'Show in your inbox again' : 'Hide from inbox; open with PIN'} onPress={() => {
+          a.patchChat(id, { locked: !chat.locked }); close(); if (!chat.locked) router.replace('/chats');
+        }} />
+        <Row label={chat.muted ? 'Unmute' : 'Mute'} onPress={() => { a.patchChat(id, { muted: !chat.muted }); close(); }} detail={chat.muted ? 'Muted: no alerts from this chat' : 'Alerts on'} right={<Tag kind={chat.muted ? 'prototype' : 'live'} text={chat.muted ? 'Muted' : 'Alerts on'} />} />
+        <Row label="Verify safety number" detail="Compare keys in person" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Safety numbers', phase: 4, body: 'Compare a 60-digit number or scan each other’s code to confirm no one is in the middle. If their key ever changes, SKY shows a warning you can’t dismiss without looking.' }), 350); }} />
+        {isGroup ? <Row label="Invite link & QR" detail="Expiring, revocable invites" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Group invites', phase: 9, body: 'Invite links and QR invites with expiry, revocation and optional admin approval. Group encryption uses MLS (RFC 9420): people who are removed can’t read anything new.' }), 350); }} /> : null}
+        <Row label={isGroup ? 'Leave group' : 'Delete chat'} danger onPress={() => { a.leaveChat(id); close(); router.replace('/chats'); }} />
+        <Row label="Report" danger detail="You choose which messages to include" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Reporting', phase: 3, body: 'Reports include only the specific messages you pick, decrypted on your phone and sent to SKY’s safety team. Nothing else in the chat is shared.' }), 350); }} />
+      </ScrollView>
+    ),
+  });
+
+  const openAlias = () => sheet.sheet({
+    title: 'Private alias',
+    render: (close) => <AliasEditor initial={contact?.alias ?? ''} username={contact?.username ?? ''} onSave={(v) => { a.setAlias(contact!.id, v); close(); }} />,
+  });
+
+  const attach = (kind: 'photo' | 'camera' | 'voice' | 'file') => {
+    setTray('none');
+    const info = {
+      photo: { title: 'Send a photo', phase: 5, body: 'Opens the system photo picker. No permission needed: you pick one image, SKY never sees your library.', points: ['Location and camera details (EXIF) stripped before sending', 'View once, twice, three or five times, or until it expires', 'Each file gets its own key; access links expire'] },
+      camera: { title: 'SKY Camera', phase: 6, body: 'Camera permission is asked only when you tap this, with an explanation first. Say no and everything else still works.', points: ['Drop your SKY Self into the photo as a sticker layer', 'Text, doodles and stickers'] },
+      voice: { title: 'Voice notes', phase: 3, body: 'Microphone permission is asked the first time you tap record, never before.', points: ['Playback at 1×, 1.5×, 2×', 'Optional “listen once”, enforced by the server', 'Transcription only on your phone, and only if you turn it on'] },
+      file: { title: 'Files', phase: 7, body: 'PDFs and documents, end-to-end encrypted with expiring or one-time access. No permanent public links.', points: ['Anyone you send a file to can keep a copy they download. SKY can’t take it back.'] },
+    }[kind];
+    sheet.show(info);
+  };
+
+  const enter = (m: Message) => {
+    if (!effects || reduceMotion || m.sentAt < mountedAt.current || m.from !== 'me') return undefined;
+    return chat.effect === 'bounce' ? BounceIn.duration(500) : chat.effect === 'pop' ? ZoomIn.springify().damping(14) : FadeIn;
+  };
+
+  return (
+    <View style={{ flex: 1 }}>
+      <StatusBar style={p.dark ? 'light' : 'dark'} />
+      <Backdrop p={p} />
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {/* header */}
+        <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 8, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: p.bg + 'EE', borderBottomWidth: 1, borderColor: p.meta + '22' }}>
+          <IconButton name="back" label="Back" color={p.dark ? '#FFFFFF' : '#0B0D17'} onPress={() => (router.canGoBack() ? router.back() : router.replace('/chats'))} />
+          {isGroup ? <GroupAvatar avatars={chat.members.map((m) => state.contacts[m]?.avatar).filter((x): x is NonNullable<typeof x> => !!x)} size={40} /> : contact ? <ContactAvatar avatar={contact.avatar} size={40} bg={p.theirs} /> : null}
+          <Press onPress={openMenu} style={{ flex: 1 }} scaleTo={0.98} accessibilityLabel={`${title}. Chat options`}>
+            <T v="h3" color={p.dark ? '#FFFFFF' : '#0B0D17'} numberOfLines={1}>{title}</T>
+            <T v="small" color={p.meta} numberOfLines={1}>{subtitle}</T>
+          </Press>
+          <Press onPress={openTimer} accessibilityLabel={`Disappearing timer ${ttlLabel(chat.ttlMs)}. Change`}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, height: 34, borderRadius: 17, backgroundColor: p.accent }}>
+            <Icon name="timer" size={15} color="#0B0D17" />
+            <T v="mono" color="#0B0D17" style={{ fontSize: 12 }}>{ttlLabel(chat.ttlMs)}</T>
+          </Press>
+          <IconButton name="more" label="Chat options" color={p.dark ? '#FFFFFF' : '#0B0D17'} onPress={openMenu} />
+        </View>
+
+        <FlatList
+          inverted
+          data={reversed}
+          keyExtractor={(m) => m.id}
+          contentContainerStyle={{ paddingVertical: 12 }}
+          keyboardShouldPersistTaps="handled"
+          ListFooterComponent={
+            <View style={{ alignItems: 'center', paddingHorizontal: 30, paddingVertical: 20, gap: 8 }}>
+              <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: p.meta, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}>
+                <T v="label" color={p.meta}>Prototype</T>
+              </View>
+              <T v="small" color={p.meta} align="center">Messages here live only in this phone's memory. They aren't encrypted or sent anywhere yet. That arrives in Phases 3 and 4.</T>
+              <T v="small" color={p.meta} align="center">Disappearing messages can still be screenshotted or photographed before they go.</T>
+            </View>
+          }
+          ListEmptyComponent={<View style={{ padding: 40, alignItems: 'center' }}><T v="h3" color={p.meta}>Clean slate.</T><T v="small" color={p.meta}>Everything here has disappeared.</T></View>}
+          renderItem={({ item, index }) => {
+            const older = reversed[index + 1];
+            const firstInRun = !older || older.from !== item.from || item.sentAt - older.sentAt > 5 * MINUTE;
+            return (
+              <Animated.View entering={enter(item)}>
+                <MessageBubble m={item} ctx={ctx} firstInRun={firstInRun} />
+              </Animated.View>
+            );
+          }}
+        />
+
+        {/* composer */}
+        <View style={{ paddingBottom: insets.bottom + 8, paddingTop: 8, paddingHorizontal: 10, backgroundColor: p.bg + 'F2', borderTopWidth: 1, borderColor: p.meta + '22', gap: 8 }}>
+          {replyTo || editing ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8 }}>
+              <View style={{ width: 3, alignSelf: 'stretch', backgroundColor: p.accent, borderRadius: 2 }} />
+              <View style={{ flex: 1 }}>
+                <T v="label" color={p.accent}>{editing ? 'Editing' : `Replying to ${replyTo!.from === 'me' ? 'yourself' : nameOf(replyTo!.from)}`}</T>
+                <T v="small" color={p.meta} numberOfLines={1}>{(editing ?? replyTo)!.kind === 'text' ? ((editing ?? replyTo) as Extract<Message, { kind: 'text' }>).text : (editing ?? replyTo)!.kind}</T>
+              </View>
+              <IconButton name="close" label="Cancel" size={34} color={p.meta} onPress={() => { setReplyTo(null); if (editing) setText(''); setEditing(null); }} />
+            </View>
+          ) : null}
+
+          {tray === 'attach' ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 4 }}>
+              {([['photo', 'Photo', 'image'], ['camera', 'SKY Camera', 'camera'], ['voice', 'Voice', 'mic'], ['file', 'File', 'file']] as const).map(([k, label, icon]) => (
+                <Press key={k} onPress={() => attach(k)} accessibilityLabel={label} style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
+                  <Icon name={icon} size={17} color={p.onTheirs} /><T v="mono" color={p.onTheirs}>{label}</T>
+                </Press>
+              ))}
+              {!isGroup ? (
+                <Press onPress={() => { setTray('none'); router.push(`/vibe/${id}`); }} accessibilityLabel="VIBE" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.accent }}>
+                  <Icon name="vibe" size={17} color="#0B0D17" /><T v="mono" color="#0B0D17">VIBE</T>
+                </Press>
+              ) : null}
+            </ScrollView>
+          ) : null}
+
+          {tray === 'stickers' ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, alignItems: 'center' }} style={{ maxHeight: 120 }}>
+              {AVATAR_OPTIONS.expression.map((e) => (
+                <Press key={e} onPress={() => { a.send(id, { kind: 'avatarSticker', expression: e, caption: { happy: 'heyyy', chill: 'ok.', smirk: 'sure jan', shocked: 'WAIT', laugh: 'LMAO', wink: 'ur welcome' }[e] }); setTray('none'); }}
+                  accessibilityLabel={`Send SKY Self sticker, ${e}`} style={{ alignItems: 'center' }}>
+                  <SkySelf config={state.me.avatar} size={84} framing="head" expressionOverride={e} shadow="rgba(0,0,0,0.3)" />
+                </Press>
+              ))}
+              {STICKERS.map((s) => (
+                <Press key={s.id} onPress={() => { a.send(id, { kind: 'sticker', stickerId: s.id }); setTray('none'); }} accessibilityLabel={`Send sticker ${s.text}`}>
+                  <StickerArt id={s.id} size={104} />
+                </Press>
+              ))}
+            </ScrollView>
+          ) : null}
+
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
+            <IconButton name={tray === 'attach' ? 'close' : 'plus'} label={tray === 'attach' ? 'Close attachments' : 'Attach'} color={p.onTheirs} bg={p.theirs} onPress={() => setTray(tray === 'attach' ? 'none' : 'attach')} />
+            <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end', backgroundColor: p.theirs, borderRadius: 22, paddingLeft: 16, paddingRight: 4, minHeight: 44 }}>
+              <TextInput ref={input} value={text} onChangeText={setText} placeholder={editing ? 'Edit message' : 'Say it before it fades'} placeholderTextColor={p.meta}
+                multiline maxLength={4000} accessibilityLabel="Message"
+                style={{ flex: 1, color: p.onTheirs, fontFamily: fonts.body, fontSize: 16 * textScale, paddingVertical: 11, maxHeight: 120 }} />
+              <IconButton name="sticker" label={tray === 'stickers' ? 'Close stickers' : 'Stickers'} size={40} color={tray === 'stickers' ? p.accent : p.meta} onPress={() => setTray(tray === 'stickers' ? 'none' : 'stickers')} />
+            </View>
+            <IconButton name={editing ? 'check' : 'send'} label={editing ? 'Save edit' : 'Send'} color={text.trim() ? '#0B0D17' : p.meta} bg={text.trim() ? p.accent : p.theirs} onPress={send} />
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </View>
+  );
+}
+
+function TimerPicker({ current, onPick }: { current: number; onPick: (ms: number) => void }) {
+  const { t } = useTheme();
+  const [mins, setMins] = useState('');
+  return (
+    <View style={{ gap: 14 }}>
+      <T v="small" muted>Counts from when each message is sent. Reading it never resets the clock. Applies to new messages.</T>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {EXPIRY_PRESETS.map((o) => {
+          const on = o.ms === current;
+          return (
+            <Press key={o.ms} onPress={() => onPick(o.ms)} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={o.label}
+              style={{ paddingHorizontal: 16, height: 44, justifyContent: 'center', borderRadius: 22, backgroundColor: on ? t.accent : t.surfaceAlt }}>
+              <T v="h3" color={on ? t.onAccent : t.text} style={{ fontSize: 16 }}>{o.label}</T>
+            </Press>
+          );
+        })}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+        <Field value={mins} onChangeText={(v) => setMins(v.replace(/[^0-9]/g, ''))} placeholder="Custom, in minutes" keyboardType="number-pad" style={{ flex: 1 }} accessibilityLabel="Custom timer in minutes" />
+        <Button label="Set" size="m" variant="ink" disabled={!mins} onPress={() => onPick(clampCustomTtl(Number(mins) * MINUTE))} />
+      </View>
+      <T v="small" muted>Custom: 5 seconds to {Math.round(CUSTOM_TTL_MAX_MS / 86_400_000)} days.</T>
+    </View>
+  );
+}
+
+function AliasEditor({ initial, username, onSave }: { initial: string; username: string; onSave: (v: string) => void }) {
+  const [v, setV] = useState(initial);
+  return (
+    <View style={{ gap: 12 }}>
+      <T v="small" muted>Only you see this. @{username} isn't told and their profile doesn't change.</T>
+      <Field value={v} onChangeText={setV} placeholder={`e.g. chaos, mystery…`} autoFocus maxLength={24} accessibilityLabel="Alias" />
+      <Button label={v.trim() ? 'Save alias' : 'Remove alias'} variant="accent" full onPress={() => onSave(v)} />
+    </View>
+  );
+}

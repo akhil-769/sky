@@ -1,3 +1,4 @@
+/// <reference types="jest" />
 import { randomBytes } from 'crypto';
 import { encodeCrockford, normalizeCrockford } from '@/lib/base32';
 import { randomInt } from '@/lib/random';

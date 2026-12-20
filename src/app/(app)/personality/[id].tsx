@@ -1,0 +1,84 @@
+import React, { useState } from 'react';
+import { ScrollView, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useActions, useAppState, useContactName } from '@/state/store';
+import type { Chat } from '@/features/messaging/types';
+import { MessageBubble, type BubbleCtx } from '@/features/messaging/components/MessageBubble';
+import { DEFAULT_TTL_MS } from '@/features/messaging/expiry';
+import { Backdrop } from '@/ui/components/Backdrop';
+import { Button, IconButton } from '@/ui/components/Button';
+import { Segmented, SectionLabel } from '@/ui/components/Controls';
+import { Press } from '@/ui/components/Press';
+import { T } from '@/ui/components/T';
+import { useTheme } from '@/ui/theme/ThemeProvider';
+import { CHAT_FONTS, CHAT_TEXT_SIZES, PERSONALITIES, personalityById } from '@/ui/theme/themes';
+import { radius } from '@/ui/theme/tokens';
+
+/** Live preview on top, controls below. Changes apply only when you press Save. */
+export default function PersonalityEditor() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { chats, contacts } = useAppState();
+  const a = useActions();
+  const nameOf = useContactName();
+  const { t, textScale } = useTheme();
+  const insets = useSafeAreaInsets();
+  const chat = chats[id];
+  const [draft, setDraft] = useState<Pick<Chat, 'personality' | 'font' | 'textSize' | 'effect'>>(
+    chat ? { personality: chat.personality, font: chat.font, textSize: chat.textSize, effect: chat.effect } : { personality: 'midnight', font: 'inter', textSize: 1, effect: 'pop' });
+  if (!chat) return null;
+  const p = personalityById(draft.personality);
+  const other = chat.members[0]!;
+  const now = Date.now();
+  const sample = [
+    { id: 'p1', chatId: id, from: other, sentAt: now - 60_000, ttlMs: DEFAULT_TTL_MS, kind: 'text' as const, text: 'is this the new look??', reactions: { '🔥': ['me' as const] } },
+    { id: 'p2', chatId: id, from: 'me', sentAt: now - 30_000, ttlMs: DEFAULT_TTL_MS, kind: 'text' as const, text: `it’s giving ${p.name.toLowerCase()}` },
+  ];
+  const ctx: BubbleCtx = {
+    p, fontFamily: CHAT_FONTS[draft.font].regular, fontSize: Math.round(CHAT_TEXT_SIZES[draft.textSize] * textScale), now, isGroup: false,
+    nameOf, nameColor: () => p.accent, avatarOf: (c) => contacts[c]?.avatar, findMessage: () => undefined,
+    onLongPress: () => {}, onVote: () => {}, onReact: () => {}, onReplayVibe: () => {},
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: t.bg }}>
+      <View style={{ height: 300, overflow: 'hidden', borderBottomLeftRadius: radius.l, borderBottomRightRadius: radius.l }}>
+        <Backdrop p={p} />
+        <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center' }}>
+          <IconButton name="back" label="Back" color={p.dark ? '#FFF' : '#0B0D17'} onPress={() => router.back()} />
+          <T v="label" color={p.meta}>Personality · {chat.kind === 'group' ? chat.name : nameOf(other)}</T>
+        </View>
+        <View style={{ flex: 1, justifyContent: 'flex-end', paddingBottom: 16 }}>
+          {sample.map((m, i) => <MessageBubble key={m.id} m={m} ctx={ctx} firstInRun={i === 0 || true} />)}
+        </View>
+      </View>
+      <ScrollView contentContainerStyle={{ padding: 24, paddingBottom: insets.bottom + 40 }}>
+        <T v="h1" style={{ fontSize: 50, lineHeight: 50 }}>{p.name}.</T>
+        <SectionLabel n="01">Personality</SectionLabel>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 8 }}>
+          {PERSONALITIES.map((x) => {
+            const on = x.id === draft.personality;
+            return (
+              <Press key={x.id} onPress={() => setDraft({ ...draft, personality: x.id })} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={x.name}
+                style={{ width: '30%', flexGrow: 1, height: 96, borderRadius: 18, backgroundColor: x.bg, padding: 10, justifyContent: 'space-between', borderWidth: 3, borderColor: on ? t.accent : t.line }}>
+                <View style={{ flexDirection: 'row', gap: 4 }}>
+                  <View style={{ width: 22, height: 14, borderRadius: 6, backgroundColor: x.theirs }} />
+                  <View style={{ width: 30, height: 14, borderRadius: 6, backgroundColor: x.mine }} />
+                </View>
+                <T v="mono" color={x.dark ? '#FFF' : '#111'}>{x.name}</T>
+              </Press>
+            );
+          })}
+        </View>
+        <SectionLabel n="02">Font</SectionLabel>
+        <View style={{ marginTop: 8 }}><Segmented label="Chat font" value={draft.font} onChange={(font) => setDraft({ ...draft, font })} options={(Object.keys(CHAT_FONTS) as (keyof typeof CHAT_FONTS)[]).map((k) => ({ value: k, label: CHAT_FONTS[k].label }))} /></View>
+        <SectionLabel n="03">Text size</SectionLabel>
+        <View style={{ marginTop: 8 }}><Segmented label="Text size" value={draft.textSize} onChange={(textSize) => setDraft({ ...draft, textSize })} options={[{ value: 0, label: 'S' }, { value: 1, label: 'M' }, { value: 2, label: 'L' }, { value: 3, label: 'XL' }]} /></View>
+        <SectionLabel n="04">Message animation</SectionLabel>
+        <View style={{ marginTop: 8 }}><Segmented label="Message animation" value={draft.effect} onChange={(effect) => setDraft({ ...draft, effect })} options={[{ value: 'none', label: 'None' }, { value: 'pop', label: 'Pop' }, { value: 'bounce', label: 'Bounce' }]} /></View>
+        <T v="small" muted style={{ marginTop: 10 }}>Animations switch off automatically when Reduce Motion is on. Only you see this personality; it doesn't change the chat for anyone else.</T>
+        <Button label="Save personality" full icon="check" style={{ marginTop: 28 }} onPress={() => { a.patchChat(id, draft); router.back(); }} />
+      </ScrollView>
+    </View>
+  );
+}

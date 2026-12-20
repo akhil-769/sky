@@ -1,0 +1,91 @@
+import React from 'react';
+import { View } from 'react-native';
+import { router } from 'expo-router';
+import { Screen } from '@/ui/components/Screen';
+import { T } from '@/ui/components/T';
+import { Row, SectionLabel, Segmented, Tag, Toggle } from '@/ui/components/Controls';
+import { Press } from '@/ui/components/Press';
+import { useSheet } from '@/ui/components/PhaseSheet';
+import { SkySelf } from '@/features/avatar/SkySelf';
+import { useTheme } from '@/ui/theme/ThemeProvider';
+import { APP_THEMES } from '@/ui/theme/themes';
+import { radius } from '@/ui/theme/tokens';
+import { useActions, useAppState } from '@/state/store';
+import type { AutoDelete } from '@/state/types';
+
+export default function Settings() {
+  const { t } = useTheme();
+  const s = useAppState();
+  const a = useActions();
+  const sheet = useSheet();
+  const planned = (title: string, phase: number, body: string, points?: string[]) => () => sheet.show({ title, phase, body, points });
+
+  return (
+    <Screen bottomInset={90}>
+      <T v="mega" style={{ marginTop: 8 }}>Settings</T>
+
+      <Press onPress={() => router.push('/qr')} accessibilityLabel="Your profile and QR" scaleTo={0.98}
+        style={{ marginTop: 18, flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: radius.l, backgroundColor: t.accent2 }}>
+        <View style={{ width: 74, height: 74, borderRadius: 24, backgroundColor: t.accent, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
+          <SkySelf config={s.me.avatar} size={84} framing="head" shadow="transparent" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <T v="h2" color={t.onAccent2} numberOfLines={1}>@{s.me.username}</T>
+          <T v="mono" color={t.onAccent2} style={{ opacity: 0.8 }}>{s.me.skyId}</T>
+          <T v="small" color={t.onAccent2} style={{ opacity: 0.8 }}>Profile · QR · what strangers see</T>
+        </View>
+      </Press>
+
+      <SectionLabel n="01">Account</SectionLabel>
+      <Row label="SKY Self" detail="Your avatar, stickers, saved looks" onPress={() => router.push('/self')} />
+      <Row label="Recovery key" detail="The only way back on a new phone" onPress={planned('Recovery key', 2, 'View or rotate your recovery key after confirming with your PIN or device authentication. Recovery attempts are rate-limited with growing delays.')} />
+      <Row label="Registration Lock" detail="PIN-protect your username" onPress={planned('Registration Lock', 2, 'Stops anyone registering @' + s.me.username + ' on a new phone without your PIN. The server stores only an Argon2id-derived verifier.')} />
+      <Row label="Transfer to a new phone" onPress={planned('Device transfer', 4, 'Moves chats, aliases, themes, stickers, your avatar and the Vault. Uses a direct local link or an encrypted blob the server can’t read, confirmed on both phones with a verification code.', ['Expired messages are never transferred', 'Offers to wipe the old phone afterwards'])} />
+      <View style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}><T v="bodyStrong">Delete account if inactive</T><Tag kind="planned" text="Server · Phase 7" /></View>
+        <Segmented<AutoDelete> label="Auto-delete after inactivity" value={s.settings.autoDelete} onChange={(autoDelete) => a.updateSettings({ autoDelete })}
+          options={[{ value: 'off', label: 'Off' }, { value: '30d', label: '30 d' }, { value: '90d', label: '90 d' }, { value: '6m', label: '6 mo' }, { value: '1y', label: '1 yr' }]} />
+        <T v="small" muted>Saved on this phone for now. Once enforced by the server, you'll get reminders 7 days and 1 day before. Contacts only ever see “deleted”, never why.</T>
+      </View>
+
+      <SectionLabel n="02">Privacy</SectionLabel>
+      <Row label="Ghost Mode" detail="Active by default. Read receipts, typing, Close Circle" tag={<Tag kind="live" text="On" />} onPress={() => router.push('/ghost')} />
+      <Row label="Privacy dashboard" detail="What’s stored, where and for how long" onPress={() => router.push('/privacy')} />
+      <Row label="Discoverable by username" detail="Exact-match search only" right={<Toggle label="Discoverable by username" value={s.settings.discoverable} onChange={(discoverable) => a.updateSettings({ discoverable })} />} />
+      <Row label="Message requests & filters" detail={`${s.settings.requestFilters.length} filters`} onPress={() => router.push('/requests')} />
+      <Row label="Group invites from non-friends" right={<Toggle label="Group invites from non-friends" value={s.settings.groupInvitesFromStrangers} onChange={(groupInvitesFromStrangers) => a.updateSettings({ groupInvitesFromStrangers })} />} />
+      <View style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
+        <T v="bodyStrong">Who can send you Vibes</T>
+        <Segmented label="Who can send you Vibes" value={s.settings.vibeAudience} onChange={(vibeAudience) => a.updateSettings({ vibeAudience })}
+          options={[{ value: 'everyone', label: 'Everyone' }, { value: 'friends', label: 'Friends only' }, { value: 'nobody', label: 'Nobody' }]} />
+        <T v="small" muted>Even then, both of you must allow Vibes for each other.</T>
+      </View>
+      <Row label="Blocked" detail={s.blocked.length ? s.blocked.map((b) => '@' + b.username).join(', ') : 'Nobody'} onPress={() => sheet.sheet({
+        title: 'Blocked', render: (close) => s.blocked.length ? <View>{s.blocked.map((b) => <Row key={b.id} label={'@' + b.username} right={<T v="label" accessibilityRole="button" onPress={() => { a.unblock(b.id); close(); }}>Unblock</T>} />)}</View> : <T muted>Nobody is blocked.</T>,
+      })} />
+      <Row label="Network Protection" detail="Tor or a proxy · off by default" onPress={planned('Network Protection', 7, 'Route SKY through Tor (Arti/Orbot on Android) or your own SOCKS5/HTTPS proxy. It hides your IP address from SKY’s servers.', ['Slower delivery and delayed push notifications', 'iOS has limits on system-wide Tor', 'Not complete anonymity. Nothing is.'])} />
+
+      <SectionLabel n="03">Security</SectionLabel>
+      <Row label="Locked chats" detail="PIN or biometrics" onPress={() => router.push('/locked')} />
+      <Row label="Decoy PIN" detail="Opens a harmless decoy inbox" onPress={planned('Decoy PIN', 7, 'A second PIN opens a believable decoy inbox and Vault. Your real data stays encrypted under keys the decoy PIN can’t unlock.', ['Protects you socially, not against forensic analysis of the phone'])} />
+      <Row label="Linked devices" detail="This phone only" onPress={planned('Linked devices', 4, 'Link a tablet or desktop by scanning its QR with this phone. Each device has its own keys; contacts see a security notice. Remove any device instantly.')} />
+      <Row label="Safety numbers" detail="Verify contacts’ keys" onPress={planned('Safety numbers', 4, 'Compare numbers or scan codes in person. A key change shows a warning you can’t dismiss without looking. Backed by a key transparency log (Phase 10).')} />
+      <Row label="Security alerts" detail="New device, recovery, revocation" onPress={planned('Security alerts', 4, 'Every linked device is alerted when a device is added, a session is revoked, or the account is recovered.')} />
+
+      <SectionLabel n="04">Appearance</SectionLabel>
+      <Row label="Theme, text size, motion" detail={`${APP_THEMES[s.settings.theme].name} · ${s.settings.reduceMotion === 'system' ? 'motion follows phone' : s.settings.reduceMotion === 'on' ? 'reduced motion' : 'full motion'}`} onPress={() => router.push('/appearance')} />
+
+      <SectionLabel n="05">Storage</SectionLabel>
+      <Row label="SKY Vault" detail="Notes, images, documents" onPress={() => router.push('/vault')} />
+      <Row label="Notifications" detail="Off. Asked only when you turn them on" onPress={planned('Notifications', 8, 'Push notifications contain no message text or sender names. They only wake SKY to fetch and decrypt on your phone. Previews are hidden for locked chats.')} />
+
+      <SectionLabel n="06">Permissions</SectionLabel>
+      <Row label="Every permission, explained" detail="Nothing granted. Nothing requested." onPress={() => router.push('/permissions')} />
+
+      <View style={{ marginTop: 30, gap: 4 }}>
+        <T v="label" muted>SKY · v0.1.0 · Phase 1 prototype</T>
+        <T v="small" muted>Interface preview. Messages aren't encrypted or sent yet. See docs/PHASES.md for the roadmap.</T>
+      </View>
+    </Screen>
+  );
+}

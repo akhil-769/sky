@@ -1,0 +1,151 @@
+import React from 'react';
+import { View } from 'react-native';
+import type { Message } from '@/features/messaging/types';
+import { remainingFraction, remainingMs } from '@/features/messaging/expiry';
+import { StickerArt } from '@/features/stickers/stickers';
+import { SkySelf } from '@/features/avatar/SkySelf';
+import type { AvatarConfig } from '@/features/avatar/config';
+import { VIBE_PATTERNS } from '@/features/vibe/patterns';
+import { formatDuration } from '@/lib/time';
+import { T } from '@/ui/components/T';
+import { Press } from '@/ui/components/Press';
+import { ExpiryRing } from '@/ui/components/ExpiryRing';
+import type { Personality } from '@/ui/theme/themes';
+import { VibeWave } from './VibeWave';
+
+export type BubbleCtx = {
+  p: Personality;
+  fontFamily: string;
+  fontSize: number;
+  now: number;
+  isGroup: boolean;
+  nameOf: (id: string) => string;
+  nameColor: (id: string) => string;
+  avatarOf: (id: string) => AvatarConfig | undefined;
+  findMessage: (id: string) => Message | undefined;
+  onLongPress: (m: Message) => void;
+  onVote: (m: Message, optionId: string) => void;
+  onReact: (m: Message, emoji: string) => void;
+  onReplayVibe: (pattern: string) => void;
+};
+
+export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleCtx; firstInRun: boolean }) {
+  const { p } = ctx;
+  const mine = m.from === 'me';
+
+  if (m.kind === 'event') {
+    return (
+      <View style={{ alignSelf: 'center', marginVertical: 10, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: p.meta + '66', flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+        {m.event === 'screenshot' ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.accent }} /> : null}
+        <T v="label" color={p.meta} style={{ letterSpacing: 0.8 }}>{m.event === 'screenshot' ? m.text.replace(/^chaos/, ctx.nameOf(m.from)) : m.text}</T>
+      </View>
+    );
+  }
+
+  const align = mine ? 'flex-end' : 'flex-start';
+  const radius = { borderRadius: p.round, [mine ? 'borderBottomRightRadius' : 'borderBottomLeftRadius']: p.tail };
+  const quoted = m.replyTo ? ctx.findMessage(m.replyTo) : undefined;
+  const ink = mine ? p.onMine : p.onTheirs;
+  const text = { fontFamily: ctx.fontFamily, fontSize: ctx.fontSize, lineHeight: Math.round(ctx.fontSize * 1.38), color: ink };
+
+  let body: React.ReactNode;
+  switch (m.kind) {
+    case 'text':
+      body = (
+        <View style={[{ backgroundColor: mine ? p.mine : p.theirs, paddingHorizontal: 15, paddingVertical: 10, maxWidth: '100%' }, radius]}>
+          {quoted ? (
+            <View style={{ borderLeftWidth: 3, borderColor: mine ? p.onMine + '88' : p.accent, paddingLeft: 8, marginBottom: 6, opacity: 0.85 }}>
+              <T v="label" color={ink} style={{ letterSpacing: 0.6 }}>{quoted.from === 'me' ? 'You' : ctx.nameOf(quoted.from)}</T>
+              <T v="small" color={ink} numberOfLines={2}>{quoted.kind === 'text' ? quoted.text : quoted.kind}</T>
+            </View>
+          ) : m.replyTo ? <T v="small" color={ink} style={{ opacity: 0.6, marginBottom: 4 }}>↳ replied to an expired message</T> : null}
+          <T style={text} selectable>{m.text}</T>
+        </View>
+      );
+      break;
+    case 'sticker':
+      body = <StickerArt id={m.stickerId} size={150} />;
+      break;
+    case 'avatarSticker': {
+      const a = mine ? undefined : ctx.avatarOf(m.from);
+      body = (
+        <View style={{ alignItems: 'center' }}>
+          {a ? <SkySelf config={a} size={130} expressionOverride={m.expression as AvatarConfig['expression']} framing="head" shadow="rgba(0,0,0,0.35)" /> : null}
+          <View style={{ backgroundColor: p.accent, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 8, marginTop: -14, transform: [{ rotate: '-4deg' }], borderWidth: 2.5, borderColor: '#0B0D17' }}>
+            <T v="h3" color="#0B0D17" style={{ fontSize: 17 }}>{m.caption}</T>
+          </View>
+        </View>
+      );
+      break;
+    }
+    case 'poll': {
+      const total = m.options.reduce((s, o) => s + o.votes.length, 0) || 1;
+      body = (
+        <View style={[{ backgroundColor: p.theirs, padding: 16, width: 270, gap: 10 }, radius]}>
+          <T v="label" color={p.meta}>Poll</T>
+          <T v="h3" color={p.onTheirs}>{m.question}</T>
+          {m.options.map((o) => {
+            const voted = o.votes.includes('me');
+            return (
+              <Press key={o.id} onPress={() => ctx.onVote(m, o.id)} accessibilityRole="radio" accessibilityState={{ selected: voted }} accessibilityLabel={`${o.label}, ${o.votes.length} votes`}
+                style={{ height: 42, borderRadius: 10, overflow: 'hidden', justifyContent: 'center', borderWidth: 1.5, borderColor: voted ? p.accent : p.meta + '44' }}>
+                <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${(o.votes.length / total) * 100}%`, backgroundColor: voted ? p.accent + '55' : p.meta + '22' }} />
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12 }}>
+                  <T v="bodyStrong" color={p.onTheirs}>{o.label}</T>
+                  <T v="mono" color={p.onTheirs}>{o.votes.length}</T>
+                </View>
+              </Press>
+            );
+          })}
+        </View>
+      );
+      break;
+    }
+    case 'vibe': {
+      const pat = VIBE_PATTERNS.find((v) => v.id === m.pattern);
+      body = (
+        <View style={[{ backgroundColor: '#0B0D17', padding: 14, width: 236, gap: 10, borderWidth: 2, borderColor: p.accent }, radius]}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <T v="h3" color={p.accent} style={{ letterSpacing: 2 }}>VIBE</T>
+            <T v="label" color="#FFFFFF99">{pat?.label ?? 'Custom'}</T>
+          </View>
+          <VibeWave timings={pat?.timings.length ? pat.timings : [0, 120, 120, 200]} color={p.accent} />
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <T v="small" color="#FFFFFFAA" style={{ flex: 1 }}>Not sent · prototype</T>
+            <T v="label" color={p.accent} accessibilityRole="button" onPress={() => ctx.onReplayVibe(m.pattern)} style={{ padding: 4 }}>Replay</T>
+          </View>
+        </View>
+      );
+      break;
+    }
+  }
+
+  const reactions = Object.entries(m.reactions ?? {});
+  const frac = remainingFraction(m, ctx.now);
+
+  return (
+    <View style={{ alignItems: align, marginTop: firstInRun ? 12 : 3, paddingHorizontal: 14 }}>
+      {ctx.isGroup && !mine && firstInRun ? <T v="label" color={ctx.nameColor(m.from)} style={{ marginBottom: 4, marginLeft: 6, letterSpacing: 0.6 }}>{ctx.nameOf(m.from)}</T> : null}
+      <Press onLongPress={() => ctx.onLongPress(m)} delayLongPress={280} scaleTo={0.98} style={{ maxWidth: '82%' }}
+        accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' ? 'none' : 'button'}
+        accessibilityLabel={`${mine ? 'You' : ctx.nameOf(m.from)}: ${m.kind === 'text' ? m.text : m.kind}. ${formatDuration(remainingMs(m, ctx.now))} left. Long press for options.`}>
+        {body}
+      </Press>
+      {reactions.length ? (
+        <View style={{ flexDirection: 'row', gap: 4, marginTop: -6, [mine ? 'marginRight' : 'marginLeft']: 10 }}>
+          {reactions.map(([e, who]) => (
+            <Press key={e} onPress={() => ctx.onReact(m, e)} accessibilityLabel={`${e} reaction, ${who.length}`}
+              style={{ flexDirection: 'row', gap: 3, alignItems: 'center', backgroundColor: p.dark ? '#000000AA' : '#FFFFFFEE', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, borderWidth: who.includes('me') ? 1.5 : 0, borderColor: p.accent }}>
+              <T style={{ fontSize: 13 }}>{e}</T>
+              {who.length > 1 ? <T v="label" color={p.meta} style={{ letterSpacing: 0 }}>{who.length}</T> : null}
+            </Press>
+          ))}
+        </View>
+      ) : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, marginHorizontal: 6 }}>
+        <ExpiryRing fraction={frac} size={11} color={p.meta} track={p.meta + '33'} />
+        <T v="mono" color={p.meta} style={{ fontSize: 11 }}>{formatDuration(remainingMs(m, ctx.now))}{m.editedAt ? ' · edited' : ''}</T>
+      </View>
+    </View>
+  );
+}

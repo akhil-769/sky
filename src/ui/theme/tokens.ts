@@ -1,0 +1,57 @@
+/**
+ * SKY design tokens. Raw palette is never used directly in screens:
+ * screens read semantic roles from the active theme.
+ */
+export const palette = {
+  navy900: '#070B1F',
+  navy800: '#0E1433',
+  navy700: '#18204A',
+  navy600: '#262F63',
+  electric: '#2E5BFF',
+  electricSoft: '#8AA2FF',
+  violet: '#5B2BD9',
+  violetDeep: '#1A0E3D',
+  lime: '#C8FF2E',
+  pink: '#FF5FA2',
+  lavender: '#C9B8FF',
+  softWhite: '#F4F2EC',
+  ink: '#0B0D17',
+  sunset: '#FF7A3D',
+  danger: '#FF4D5E',
+} as const;
+
+export const space = { xxs: 2, xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 32, xxxl: 48, huge: 72 } as const;
+
+/** Few radii on purpose: sharp editorial corners, plus one pill. */
+export const radius = { s: 6, m: 14, l: 24, pill: 999 } as const;
+
+export const fonts = {
+  display: 'SpaceGrotesk_700Bold',
+  displayMedium: 'SpaceGrotesk_500Medium',
+  body: 'Inter_400Regular',
+  bodyMedium: 'Inter_500Medium',
+  bodySemi: 'Inter_600SemiBold',
+  alt: 'DMSans_400Regular',
+  altMedium: 'DMSans_500Medium',
+} as const;
+
+export type TypeVariant = 'mega' | 'h1' | 'h2' | 'h3' | 'body' | 'bodyStrong' | 'small' | 'label' | 'mono';
+
+export const typeScale: Record<TypeVariant, { fontFamily: string; fontSize: number; lineHeight: number; letterSpacing?: number; textTransform?: 'uppercase' }> = {
+  mega: { fontFamily: fonts.display, fontSize: 68, lineHeight: 64, letterSpacing: -3 },
+  h1: { fontFamily: fonts.display, fontSize: 42, lineHeight: 42, letterSpacing: -1.6 },
+  h2: { fontFamily: fonts.display, fontSize: 28, lineHeight: 30, letterSpacing: -0.8 },
+  h3: { fontFamily: fonts.displayMedium, fontSize: 20, lineHeight: 24, letterSpacing: -0.3 },
+  body: { fontFamily: fonts.body, fontSize: 16, lineHeight: 23 },
+  bodyStrong: { fontFamily: fonts.bodySemi, fontSize: 16, lineHeight: 23 },
+  small: { fontFamily: fonts.body, fontSize: 13, lineHeight: 18 },
+  label: { fontFamily: fonts.displayMedium, fontSize: 11, lineHeight: 14, letterSpacing: 1.6, textTransform: 'uppercase' },
+  mono: { fontFamily: fonts.displayMedium, fontSize: 13, lineHeight: 16, letterSpacing: 0.4 },
+};
+
+export const motion = {
+  fast: 160,
+  base: 260,
+  slow: 520,
+  spring: { damping: 16, stiffness: 180, mass: 0.9 },
+} as const;
