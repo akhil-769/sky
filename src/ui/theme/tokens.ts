@@ -33,7 +33,23 @@ export const fonts = {
   bodySemi: 'Inter_600SemiBold',
   alt: 'DMSans_400Regular',
   altMedium: 'DMSans_500Medium',
+  script: 'Pacifico_400Regular',
+  serifItalic: 'PlayfairDisplay_700Bold_Italic',
+  hand: 'Caveat_700Bold',
 } as const;
+
+/**
+ * Headline styles (big titles only: mega, h1, h2). Labels, buttons and body text
+ * stay in Space Grotesk / Inter so the app is always readable.
+ * Script faces need looser tracking and taller lines than the grotesk.
+ */
+export type DisplayFontId = 'script' | 'serif' | 'hand' | 'grotesk';
+export const DISPLAY_FONTS: Record<DisplayFontId, { label: string; family: string; size: number; line: number; tracking: number }> = {
+  script: { label: 'Script', family: 'Pacifico_400Regular', size: 0.82, line: 1.32, tracking: 0 },
+  serif: { label: 'Serif italic', family: 'PlayfairDisplay_700Bold_Italic', size: 0.98, line: 1.08, tracking: -0.5 },
+  hand: { label: 'Handwritten', family: 'Caveat_700Bold', size: 1.18, line: 0.98, tracking: 0 },
+  grotesk: { label: 'Grotesk', family: 'SpaceGrotesk_700Bold', size: 1, line: 1, tracking: 1 },
+};
 
 export type TypeVariant = 'mega' | 'h1' | 'h2' | 'h3' | 'body' | 'bodyStrong' | 'small' | 'label' | 'mono';
 

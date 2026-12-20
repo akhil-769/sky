@@ -57,7 +57,7 @@ export type Personality = {
   name: string;
   dark: boolean;
   bg: string;
-  pattern: 'none' | 'grid' | 'dots' | 'stripes' | 'rings';
+  pattern: WallpaperId;
   patternColor: string;
   mine: string;
   onMine: string;
@@ -71,22 +71,38 @@ export type Personality = {
 };
 
 export const PERSONALITIES: Personality[] = [
-  { id: 'midnight', name: 'Midnight', dark: true, bg: '#070B1F', pattern: 'dots', patternColor: '#151C40', mine: palette.electric, onMine: '#FFFFFF', theirs: '#18204A', onTheirs: palette.softWhite, meta: '#8C93BD', accent: palette.lime, tail: 4, round: 22 },
-  { id: 'bubblegum', name: 'Bubblegum', dark: false, bg: '#FFE3EF', pattern: 'rings', patternColor: '#FFD0E4', mine: '#E0337E', onMine: '#FFFFFF', theirs: '#FFFFFF', onTheirs: '#3B1240', meta: '#9A5A7E', accent: palette.violet, tail: 22, round: 26 },
+  { id: 'midnight', name: 'Midnight', dark: true, bg: '#070B1F', pattern: 'moons', patternColor: '#18214A', mine: palette.electric, onMine: '#FFFFFF', theirs: '#18204A', onTheirs: palette.softWhite, meta: '#8C93BD', accent: palette.lime, tail: 4, round: 22 },
+  { id: 'bubblegum', name: 'Bubblegum', dark: false, bg: '#FFE3EF', pattern: 'hearts', patternColor: '#FFCBE1', mine: '#E0337E', onMine: '#FFFFFF', theirs: '#FFFFFF', onTheirs: '#3B1240', meta: '#9A5A7E', accent: palette.violet, tail: 22, round: 26 },
   { id: 'cyber', name: 'Cyber', dark: true, bg: '#05060A', pattern: 'grid', patternColor: '#11161F', mine: palette.lime, onMine: palette.ink, theirs: '#141A24', onTheirs: '#D8FFE0', meta: '#6D7F78', accent: '#00E5FF', tail: 0, round: 4 },
   { id: 'minimal', name: 'Minimal', dark: false, bg: '#F7F6F2', pattern: 'none', patternColor: '#F7F6F2', mine: '#111318', onMine: '#FFFFFF', theirs: '#E9E7E0', onTheirs: '#111318', meta: '#77756E', accent: '#111318', tail: 8, round: 14 },
-  { id: 'sunset', name: 'Sunset', dark: true, bg: '#2A0F1F', pattern: 'stripes', patternColor: '#341427', mine: '#FF7A3D', onMine: '#1A0710', theirs: '#4A1B33', onTheirs: '#FFE6D6', meta: '#C48A93', accent: '#FFC53D', tail: 4, round: 20 },
-  { id: 'dreamy', name: 'Dreamy', dark: false, bg: '#EAE4FF', pattern: 'dots', patternColor: '#DCD3FF', mine: palette.violet, onMine: '#FFFFFF', theirs: '#FFFFFF', onTheirs: '#2A1466', meta: '#7C70A8', accent: palette.pink, tail: 22, round: 28 },
-  { id: 'chaos', name: 'Chaos', dark: true, bg: '#12002E', pattern: 'stripes', patternColor: '#1F0A45', mine: palette.pink, onMine: palette.ink, theirs: palette.lime, onTheirs: palette.ink, meta: '#B49CFF', accent: '#00E5FF', tail: 0, round: 18 },
+  { id: 'sunset', name: 'Sunset', dark: true, bg: '#2A0F1F', pattern: 'stars', patternColor: '#3B1630', mine: '#FF7A3D', onMine: '#1A0710', theirs: '#4A1B33', onTheirs: '#FFE6D6', meta: '#C48A93', accent: '#FFC53D', tail: 4, round: 20 },
+  { id: 'dreamy', name: 'Dreamy', dark: false, bg: '#EAE4FF', pattern: 'clouds', patternColor: '#D8CEFF', mine: palette.violet, onMine: '#FFFFFF', theirs: '#FFFFFF', onTheirs: '#2A1466', meta: '#7C70A8', accent: palette.pink, tail: 22, round: 28 },
+  { id: 'chaos', name: 'Chaos', dark: true, bg: '#12002E', pattern: 'bolts', patternColor: '#260D52', mine: palette.pink, onMine: palette.ink, theirs: palette.lime, onTheirs: palette.ink, meta: '#B49CFF', accent: '#00E5FF', tail: 0, round: 18 },
 ];
 
 export const personalityById = (id: string): Personality =>
   PERSONALITIES.find((p) => p.id === id) ?? PERSONALITIES[0]!;
 
+/** Chat fonts. `scale` evens out optical size: Caveat runs small, Pacifico runs large. */
 export const CHAT_FONTS = {
-  grotesk: { label: 'Space Grotesk', regular: 'SpaceGrotesk_500Medium' },
-  inter: { label: 'Inter', regular: 'Inter_400Regular' },
-  dmsans: { label: 'DM Sans', regular: 'DMSans_400Regular' },
+  inter: { label: 'Inter', regular: 'Inter_400Regular', scale: 1, style: 'clean' },
+  grotesk: { label: 'Space Grotesk', regular: 'SpaceGrotesk_500Medium', scale: 1, style: 'clean' },
+  dmsans: { label: 'DM Sans', regular: 'DMSans_400Regular', scale: 1, style: 'clean' },
+  dancing: { label: 'Dancing Script', regular: 'DancingScript_600SemiBold', scale: 1.18, style: 'script' },
+  caveat: { label: 'Caveat', regular: 'Caveat_500Medium', scale: 1.3, style: 'script' },
+  playfair: { label: 'Playfair Italic', regular: 'PlayfairDisplay_400Regular_Italic', scale: 1.04, style: 'script' },
+  pacifico: { label: 'Pacifico', regular: 'Pacifico_400Regular', scale: 0.92, style: 'script' },
 } as const;
+export type ChatFontId = keyof typeof CHAT_FONTS;
+
+/** Chat wallpapers: simple textures plus drawn symbol patterns. */
+export const WALLPAPERS = [
+  { id: 'hearts', label: 'Hearts' }, { id: 'stars', label: 'Stars' }, { id: 'moons', label: 'Moons' },
+  { id: 'sparkles', label: 'Sparkles' }, { id: 'flowers', label: 'Flowers' }, { id: 'clouds', label: 'Clouds' },
+  { id: 'bolts', label: 'Bolts' }, { id: 'notes', label: 'Music' }, { id: 'ghosts', label: 'Ghosts' },
+  { id: 'smileys', label: 'Smileys' }, { id: 'dots', label: 'Dots' }, { id: 'grid', label: 'Grid' },
+  { id: 'stripes', label: 'Stripes' }, { id: 'rings', label: 'Rings' }, { id: 'none', label: 'Plain' },
+] as const;
+export type WallpaperId = (typeof WALLPAPERS)[number]['id'];
 
 export const CHAT_TEXT_SIZES = [14, 16, 18, 21] as const;

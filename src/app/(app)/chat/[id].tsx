@@ -58,7 +58,8 @@ export default function ChatScreen() {
   const ctx: BubbleCtx = useMemo(() => ({
     p,
     fontFamily: CHAT_FONTS[chat?.font ?? 'inter'].regular,
-    fontSize: Math.round(CHAT_TEXT_SIZES[chat?.textSize ?? 1] * textScale),
+    fontSize: Math.round(CHAT_TEXT_SIZES[chat?.textSize ?? 1] * textScale * CHAT_FONTS[chat?.font ?? 'inter'].scale),
+    lineHeightFactor: CHAT_FONTS[chat?.font ?? 'inter'].style === 'script' ? 1.5 : 1.38,
     now,
     isGroup,
     nameOf: (cid) => (cid === 'me' ? 'You' : nameOf(cid)),
@@ -128,7 +129,7 @@ export default function ChatScreen() {
     title: title,
     render: (close) => (
       <ScrollView style={{ maxHeight: 520 }}>
-        <Row label="Chat personality" detail={`${p.name} · font, size, colours, effects`} onPress={() => { close(); router.push(`/personality/${id}`); }} />
+        <Row label="Chat personality" detail={`${p.name} · ${CHAT_FONTS[chat.font].label} · fonts, symbols, effects`} onPress={() => { close(); router.push(`/personality/${id}`); }} />
         <Row label="Disappearing timer" detail={`${ttlLabel(chat.ttlMs)} from when each message is sent`} onPress={() => { close(); setTimeout(openTimer, 350); }} />
         {!isGroup && contact ? <Row label="Private alias" detail={contact.alias ? `You call them “${contact.alias}”` : 'Rename them just for you'} onPress={() => { close(); setTimeout(openAlias, 350); }} /> : null}
         {!isGroup ? <Row label="Send a VIBE" detail="A real buzz on their phone (Phase 8)" onPress={() => { close(); router.push(`/vibe/${id}`); }} /> : null}
@@ -168,7 +169,7 @@ export default function ChatScreen() {
   return (
     <View style={{ flex: 1 }}>
       <StatusBar style={p.dark ? 'light' : 'dark'} />
-      <Backdrop p={p} />
+      <Backdrop p={p} wallpaper={chat.wallpaper} />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {/* header */}
         <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 8, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: p.bg + 'EE', borderBottomWidth: 1, borderColor: p.meta + '22' }}>

@@ -11,6 +11,12 @@ import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
 import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
 import { DMSans_400Regular } from '@expo-google-fonts/dm-sans/400Regular';
 import { DMSans_500Medium } from '@expo-google-fonts/dm-sans/500Medium';
+import { Pacifico_400Regular } from '@expo-google-fonts/pacifico/400Regular';
+import { DancingScript_600SemiBold } from '@expo-google-fonts/dancing-script/600SemiBold';
+import { Caveat_500Medium } from '@expo-google-fonts/caveat/500Medium';
+import { Caveat_700Bold } from '@expo-google-fonts/caveat/700Bold';
+import { PlayfairDisplay_700Bold_Italic } from '@expo-google-fonts/playfair-display/700Bold_Italic';
+import { PlayfairDisplay_400Regular_Italic } from '@expo-google-fonts/playfair-display/400Regular_Italic';
 import { StoreProvider, useAppState } from '@/state/store';
 import { ThemeProvider, useTheme } from '@/ui/theme/ThemeProvider';
 import { SheetProvider } from '@/ui/components/PhaseSheet';
@@ -20,6 +26,7 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 export default function RootLayout() {
   const [loaded, error] = useFonts({
     SpaceGrotesk_500Medium, SpaceGrotesk_700Bold, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, DMSans_400Regular, DMSans_500Medium,
+    Pacifico_400Regular, DancingScript_600SemiBold, Caveat_500Medium, Caveat_700Bold, PlayfairDisplay_700Bold_Italic, PlayfairDisplay_400Regular_Italic,
   });
   useEffect(() => { if (loaded || error) SplashScreen.hideAsync().catch(() => {}); }, [loaded, error]);
   if (!loaded && !error) return null;

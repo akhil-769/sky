@@ -4,6 +4,7 @@ import type { Chat, ContactId, Message } from '@/features/messaging/types';
 import type { VibeAudience } from '@/features/vibe/patterns';
 import type { PairingCode } from '@/features/identity/codes';
 import type { AppThemeId } from '@/ui/theme/themes';
+import type { DisplayFontId } from '@/ui/theme/tokens';
 
 export type Contact = {
   id: ContactId;
@@ -33,6 +34,7 @@ export type AutoDelete = 'off' | '30d' | '90d' | '6m' | '1y';
 
 export type Settings = {
   theme: AppThemeId;
+  displayFont: DisplayFontId;
   textScale: 0 | 1 | 2 | 3;
   reduceMotion: 'system' | 'on' | 'off';
   effects: boolean;

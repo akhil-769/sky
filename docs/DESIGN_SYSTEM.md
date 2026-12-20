@@ -36,8 +36,12 @@ Spacing: 2 · 4 · 8 · 12 · 16 · 24 · 32 · 48 · 72. Radii: 6 · 14 · 24 �
 | label | Space Grotesk Medium, uppercase, +1.6 tracking | 11/14 |
 | mono | Space Grotesk Medium, tabular numbers | 13/16 |
 
+**Headline style** (Settings → Appearance) restyles the big titles (mega, h1, h2):
+**Script** (Pacifico, default) · **Serif italic** (Playfair Display) · **Handwritten** (Caveat) · **Grotesk** (Space Grotesk).
+Buttons, labels, body and UI text stay in Space Grotesk / Inter so the app is always readable.
+
 Body sizes follow the in-app text size (4 steps) and the OS font scale (capped at 1.8×).
-Chat fonts per conversation: Space Grotesk, Inter or DM Sans.
+Chat fonts per conversation: Inter, Space Grotesk, DM Sans, or the script faces Dancing Script, Caveat, Playfair Italic and Pacifico. Each font has a size scale and script fonts get taller lines, so every option reads at the same optical size.
 
 ## App themes (`themes.ts`)
 Four complete themes, each with a narrow palette:
@@ -46,8 +50,14 @@ Four complete themes, each with a narrow palette:
 
 ## Chat personalities
 Midnight · Bubblegum · Cyber · Minimal · Sunset · Dreamy · Chaos. Each defines
-background, drawn wallpaper pattern (dots, grid, stripes, rings), bubble colours, tail
+background, a default wallpaper, bubble colours, tail
 sharpness and roundness. Set per chat, visible only to you.
+
+**Background symbols** can be chosen per chat, independently of the personality:
+hearts, stars, moons, sparkles, flowers, clouds, bolts, music notes, ghosts, smileys,
+plus dots, grid, stripes, rings and plain. All are drawn SVG patterns (two symbols per
+tile, different sizes and angles) in the personality's low-contrast pattern colour, so
+messages stay readable.
 
 ## Screen characters
 | Screen | Character |

@@ -17,6 +17,7 @@ export type BubbleCtx = {
   p: Personality;
   fontFamily: string;
   fontSize: number;
+  lineHeightFactor: number;
   now: number;
   isGroup: boolean;
   nameOf: (id: string) => string;
@@ -46,7 +47,7 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
   const radius = { borderRadius: p.round, [mine ? 'borderBottomRightRadius' : 'borderBottomLeftRadius']: p.tail };
   const quoted = m.replyTo ? ctx.findMessage(m.replyTo) : undefined;
   const ink = mine ? p.onMine : p.onTheirs;
-  const text = { fontFamily: ctx.fontFamily, fontSize: ctx.fontSize, lineHeight: Math.round(ctx.fontSize * 1.38), color: ink };
+  const text = { fontFamily: ctx.fontFamily, fontSize: ctx.fontSize, lineHeight: Math.round(ctx.fontSize * ctx.lineHeightFactor), color: ink };
 
   let body: React.ReactNode;
   switch (m.kind) {

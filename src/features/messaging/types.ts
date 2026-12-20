@@ -1,3 +1,5 @@
+import type { ChatFontId, WallpaperId } from '@/ui/theme/themes';
+
 export type ContactId = string;
 export type Sender = 'me' | ContactId;
 
@@ -32,7 +34,9 @@ export type Chat = {
   description?: string;
   ttlMs: number;
   personality: string;
-  font: 'grotesk' | 'inter' | 'dmsans';
+  font: ChatFontId;
+  /** Background symbols. 'default' uses the personality's own wallpaper. */
+  wallpaper: WallpaperId | 'default';
   textSize: 0 | 1 | 2 | 3;
   effect: 'none' | 'pop' | 'bounce';
   mineColor?: string;

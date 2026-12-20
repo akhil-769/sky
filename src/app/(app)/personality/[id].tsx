@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActions, useAppState, useContactName } from '@/state/store';
@@ -12,7 +12,7 @@ import { Segmented, SectionLabel } from '@/ui/components/Controls';
 import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
 import { useTheme } from '@/ui/theme/ThemeProvider';
-import { CHAT_FONTS, CHAT_TEXT_SIZES, PERSONALITIES, personalityById } from '@/ui/theme/themes';
+import { CHAT_FONTS, CHAT_TEXT_SIZES, PERSONALITIES, WALLPAPERS, personalityById, type ChatFontId } from '@/ui/theme/themes';
 import { radius } from '@/ui/theme/tokens';
 
 /** Live preview on top, controls below. Changes apply only when you press Save. */
@@ -25,8 +25,8 @@ export default function PersonalityEditor() {
   const insets = useSafeAreaInsets();
   const chat = chats[id];
   const [mountedNow] = useState(() => Date.now());
-  const [draft, setDraft] = useState<Pick<Chat, 'personality' | 'font' | 'textSize' | 'effect'>>(
-    chat ? { personality: chat.personality, font: chat.font, textSize: chat.textSize, effect: chat.effect } : { personality: 'midnight', font: 'inter', textSize: 1, effect: 'pop' });
+  const [draft, setDraft] = useState<Pick<Chat, 'personality' | 'font' | 'textSize' | 'effect' | 'wallpaper'>>(
+    chat ? { personality: chat.personality, font: chat.font, textSize: chat.textSize, effect: chat.effect, wallpaper: chat.wallpaper } : { personality: 'midnight', font: 'inter', textSize: 1, effect: 'pop', wallpaper: 'default' });
   if (!chat) return null;
   const p = personalityById(draft.personality);
   const other = chat.members[0]!;
@@ -36,7 +36,8 @@ export default function PersonalityEditor() {
     { id: 'p2', chatId: id, from: 'me', sentAt: now - 30_000, ttlMs: DEFAULT_TTL_MS, kind: 'text' as const, text: `it’s giving ${p.name.toLowerCase()}` },
   ];
   const ctx: BubbleCtx = {
-    p, fontFamily: CHAT_FONTS[draft.font].regular, fontSize: Math.round(CHAT_TEXT_SIZES[draft.textSize] * textScale), now, isGroup: false,
+    p, fontFamily: CHAT_FONTS[draft.font].regular, fontSize: Math.round(CHAT_TEXT_SIZES[draft.textSize] * textScale * CHAT_FONTS[draft.font].scale),
+    lineHeightFactor: CHAT_FONTS[draft.font].style === 'script' ? 1.5 : 1.38, now, isGroup: false,
     nameOf, nameColor: () => p.accent, avatarOf: (c) => contacts[c]?.avatar, findMessage: () => undefined,
     onLongPress: () => {}, onVote: () => {}, onReact: () => {}, onReplayVibe: () => {},
   };
@@ -44,7 +45,7 @@ export default function PersonalityEditor() {
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <View style={{ height: 300, overflow: 'hidden', borderBottomLeftRadius: radius.l, borderBottomRightRadius: radius.l }}>
-        <Backdrop p={p} />
+        <Backdrop p={p} wallpaper={draft.wallpaper} />
         <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center' }}>
           <IconButton name="back" label="Back" color={p.dark ? '#FFF' : '#0B0D17'} onPress={() => router.back()} />
           <T v="label" color={p.meta}>Personality · {chat.kind === 'group' ? chat.name : nameOf(other)}</T>
@@ -71,11 +72,38 @@ export default function PersonalityEditor() {
             );
           })}
         </View>
-        <SectionLabel n="02">Font</SectionLabel>
-        <View style={{ marginTop: 8 }}><Segmented label="Chat font" value={draft.font} onChange={(font) => setDraft({ ...draft, font })} options={(Object.keys(CHAT_FONTS) as (keyof typeof CHAT_FONTS)[]).map((k) => ({ value: k, label: CHAT_FONTS[k].label }))} /></View>
-        <SectionLabel n="03">Text size</SectionLabel>
+        <SectionLabel n="02">Background symbols</SectionLabel>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+          {[{ id: 'default' as const, label: `${personalityById(draft.personality).name} default` }, ...WALLPAPERS].map((w) => {
+            const on = w.id === draft.wallpaper;
+            return (
+              <Press key={w.id} onPress={() => setDraft({ ...draft, wallpaper: w.id })} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={`${w.label} background`}
+                style={{ width: '30%', flexGrow: 1, height: 82, borderRadius: 16, overflow: 'hidden', borderWidth: 3, borderColor: on ? t.accent : t.line, justifyContent: 'flex-end' }}>
+                <Backdrop p={{ ...p, patternColor: p.dark ? p.meta + '66' : p.meta + '55' }} wallpaper={w.id} />
+                <View style={{ backgroundColor: p.dark ? '#000000AA' : '#FFFFFFCC', paddingHorizontal: 8, paddingVertical: 4 }}>
+                  <T v="mono" color={p.dark ? '#FFF' : '#111'} numberOfLines={1} style={{ fontSize: 11.5 }}>{w.label}</T>
+                </View>
+              </Press>
+            );
+          })}
+        </View>
+        <SectionLabel n="03">Font</SectionLabel>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+          {(Object.keys(CHAT_FONTS) as ChatFontId[]).map((k) => {
+            const f = CHAT_FONTS[k];
+            const on = k === draft.font;
+            return (
+              <Press key={k} onPress={() => setDraft({ ...draft, font: k })} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={`${f.label} font`}
+                style={{ width: '47%', flexGrow: 1, height: 76, borderRadius: 16, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: on ? t.text : t.surfaceAlt }}>
+                <Text style={{ fontFamily: f.regular, fontSize: 22 * f.scale, lineHeight: 30 * f.scale, color: on ? t.bg : t.text }} numberOfLines={1}>hey you ✦</Text>
+                <T v="label" color={on ? t.bg : t.textMuted} style={{ fontSize: 9.5 }}>{f.label}</T>
+              </Press>
+            );
+          })}
+        </View>
+        <SectionLabel n="04">Text size</SectionLabel>
         <View style={{ marginTop: 8 }}><Segmented label="Text size" value={draft.textSize} onChange={(textSize) => setDraft({ ...draft, textSize })} options={[{ value: 0, label: 'S' }, { value: 1, label: 'M' }, { value: 2, label: 'L' }, { value: 3, label: 'XL' }]} /></View>
-        <SectionLabel n="04">Message animation</SectionLabel>
+        <SectionLabel n="05">Message animation</SectionLabel>
         <View style={{ marginTop: 8 }}><Segmented label="Message animation" value={draft.effect} onChange={(effect) => setDraft({ ...draft, effect })} options={[{ value: 'none', label: 'None' }, { value: 'pop', label: 'Pop' }, { value: 'bounce', label: 'Bounce' }]} /></View>
         <T v="small" muted style={{ marginTop: 10 }}>Animations switch off automatically when Reduce Motion is on. Only you see this personality; it doesn’t change the chat for anyone else.</T>
         <Button label="Save personality" full icon="check" style={{ marginTop: 28 }} onPress={() => { a.patchChat(id, draft); router.back(); }} />

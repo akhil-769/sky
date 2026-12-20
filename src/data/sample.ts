@@ -39,7 +39,7 @@ export function sampleContacts(): Record<string, Contact> {
 export const SAMPLE_DIRECTORY = ['rin.rin', 'tofu.dreams', 'kai_m'];
 
 const baseChat = (p: Partial<Chat> & Pick<Chat, 'id' | 'kind' | 'members'>): Chat => ({
-  ttlMs: DEFAULT_TTL_MS, personality: 'midnight', font: 'inter', textSize: 1, effect: 'pop',
+  ttlMs: DEFAULT_TTL_MS, personality: 'midnight', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop',
   locked: false, muted: false, unread: 0, ...p,
 });
 
@@ -48,8 +48,8 @@ export function sampleChats(): Record<string, Chat> {
     baseChat({ id: 'ch_alex', kind: 'direct', members: ['c_alex'], personality: 'chaos', font: 'grotesk', unread: 2 }),
     baseChat({ id: 'ch_night', kind: 'group', members: ['c_mira', 'c_jun', 'c_noor', 'c_dev'], name: 'night shift ☾',
       description: 'post-midnight food committee', personality: 'midnight', admins: ['me'], unread: 5 }),
-    baseChat({ id: 'ch_mira', kind: 'direct', members: ['c_mira'], personality: 'dreamy', font: 'dmsans' }),
-    baseChat({ id: 'ch_sam', kind: 'direct', members: ['c_sam'], personality: 'sunset', ttlMs: HOUR }),
+    baseChat({ id: 'ch_mira', kind: 'direct', members: ['c_mira'], personality: 'dreamy', font: 'dancing' }),
+    baseChat({ id: 'ch_sam', kind: 'direct', members: ['c_sam'], personality: 'sunset', font: 'playfair', ttlMs: HOUR }),
     baseChat({ id: 'ch_jun', kind: 'direct', members: ['c_jun'], personality: 'cyber', locked: true }),
   ];
   return Object.fromEntries(list.map((c) => [c.id, c]));

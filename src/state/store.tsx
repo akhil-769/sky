@@ -26,7 +26,7 @@ function initialState(): State {
     onboarded: false,
     me: { username: '', displayName: '', skyId: '', avatar: DEFAULT_AVATAR, useAvatarAsPhoto: true, bio: '', status: '', qrToken: newQrToken() },
     settings: {
-      theme: 'midnight', textScale: 1, reduceMotion: 'system', effects: true, discoverable: true,
+      theme: 'midnight', displayFont: 'script', textScale: 1, reduceMotion: 'system', effects: true, discoverable: true,
       groupInvitesFromStrangers: false, vibeAudience: 'friends', autoDelete: 'off',
       requestFilters: ['crypto', 'giveaway', '🚀'], strangersSee: { displayName: false, avatar: true, bio: false },
     },
@@ -101,7 +101,7 @@ function makeActions(set: Set) {
       const id = localId('g');
       set((s) => ({
         ...s,
-        chats: { ...s.chats, [id]: { id, kind: 'group', name, members, ttlMs: DEFAULT_TTL_MS, personality: 'midnight', font: 'inter', textSize: 1, effect: 'pop', locked: false, muted: false, admins: ['me'], unread: 0 } },
+        chats: { ...s.chats, [id]: { id, kind: 'group', name, members, ttlMs: DEFAULT_TTL_MS, personality: 'midnight', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop', locked: false, muted: false, admins: ['me'], unread: 0 } },
         messages: { ...s.messages, [id]: [{ id: localId('e'), chatId: id, from: 'me', sentAt: Date.now(), ttlMs: DEFAULT_TTL_MS, kind: 'event', event: 'joined', text: `You created “${name}”. Timer: 24 h` }] },
       }));
       return id;
@@ -135,7 +135,7 @@ function makeActions(set: Set) {
           ...s,
           requests: s.requests.filter((x) => x.id !== requestId),
           contacts: { ...s.contacts, [contact.id]: contact },
-          chats: { ...s.chats, [chatId]: { id: chatId, kind: 'direct', members: [contact.id], ttlMs: DEFAULT_TTL_MS, personality: 'midnight', font: 'inter', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 1 } },
+          chats: { ...s.chats, [chatId]: { id: chatId, kind: 'direct', members: [contact.id], ttlMs: DEFAULT_TTL_MS, personality: 'midnight', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 1 } },
           messages: { ...s.messages, [chatId]: [msg] },
         };
       }),
@@ -155,7 +155,7 @@ function makeActions(set: Set) {
         const id = localId('g');
         return {
           ...rest,
-          chats: { ...s.chats, [id]: { id, kind: 'group', name: inv.groupName, members: [inv.invitedBy], ttlMs: DEFAULT_TTL_MS, personality: 'dreamy', font: 'inter', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 0 } },
+          chats: { ...s.chats, [id]: { id, kind: 'group', name: inv.groupName, members: [inv.invitedBy], ttlMs: DEFAULT_TTL_MS, personality: 'dreamy', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 0 } },
           messages: { ...s.messages, [id]: [{ id: localId('e'), chatId: id, from: 'me', sentAt: Date.now(), ttlMs: DEFAULT_TTL_MS, kind: 'event', event: 'joined', text: 'You joined. New members can’t read earlier messages.' }] },
         };
       }),
