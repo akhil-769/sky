@@ -1,25 +1,41 @@
 {
   "expo": {
-    "name": "sky",
+    "name": "SKY",
     "slug": "sky",
-    "version": "1.0.0",
+    "scheme": "sky",
+    "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#070B1F",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "app.sky.messenger",
+      "config": { "usesNonExemptEncryption": true }
     },
     "android": {
+      "package": "app.sky.messenger",
+      "allowBackup": false,
+      "permissions": ["VIBRATE"],
+      "blockedPermissions": [
+        "android.permission.READ_CONTACTS",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#070B1F",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    }
+    "web": { "favicon": "./assets/favicon.png", "output": "single" },
+    "plugins": ["expo-router", "expo-font", "expo-splash-screen"],
+    "updates": { "enabled": false },
+    "experiments": { "typedRoutes": true }
   }
 }
