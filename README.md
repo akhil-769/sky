@@ -21,6 +21,8 @@ modules need a development build (`npx expo run:android` / `run:ios`, or EAS).
 
 App state lives in memory, so onboarding starts fresh on every launch (ADR-003).
 
+![Phase 1 screens](docs/screens/phase1-overview.png)
+
 ## Docs
 - [Architecture](docs/ARCHITECTURE.md)
 - [Design system](docs/DESIGN_SYSTEM.md)
