@@ -3,7 +3,7 @@ import { SentLog } from '@/features/messaging/sentLog';
 import { decodeWire, encodeWire } from '@/features/messaging/protocol';
 import { b64url } from '@/lib/b64';
 
-jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(require('crypto').randomBytes(n)) }));
+jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(jest.requireActual('crypto').randomBytes(n)) }));
 
 const root = new Uint8Array(33).fill(7); root[0] = 5;
 function setup(pinned: Uint8Array | null, dev: boolean) {

@@ -39,6 +39,18 @@ It is safe to re-run. It never shows or replaces the generated server secret
 (`/etc/sky/sky.env`, readable only by root and the `sky` user). If no SSH key is
 installed it leaves password login alone instead of locking you out.
 
+### Sealed-sender keys (once)
+On your own computer, not the VM, with a `sky-server` binary from the release artifact:
+```bash
+./sky-server sealed-keys
+```
+- Keep `TRUST_ROOT_PRIVATE_KEY` offline (a password manager or paper). Never put it on
+  the server; you need it only to issue a new server certificate.
+- Add the three `SKY_SEALED_SENDER_*` lines to `/etc/sky/sky.env` and restart.
+- Build the app with `EXPO_PUBLIC_SKY_TRUST_ROOT=…`. Release builds without it never use
+  sealed sender. Without the server lines, the server makes a throwaway root at every
+  start (development only).
+
 ## Deploy or upgrade the server
 1. On GitHub: **Actions → server-release → Run workflow**. Download the artifact; it
    contains `sky-server` and `sky-server.sha256`.

@@ -228,3 +228,65 @@ so they're compatible.
 **Supersedes:** ADR-014 (interim NaCl box), now removed. Voice-note blobs keep a
 per-file NaCl `secretbox` key carried inside the Signal message.
 
+
+## ADR-018 — Sealed sender, linked devices, retry receipts
+**Decision (Phase 4, part 2):** the remaining Signal features, all built on libsignal
+rather than our own crypto.
+
+**Sealed sender.** A sealed message hides its sender from the relay.
+- The server issues 24-hour sender certificates (`GET /v1/certificate`): username,
+  Signal device id, identity key. They are signed by a server certificate, which is
+  signed by an offline trust root (`sky-server sealed-keys`). The app pins the root
+  (`EXPO_PUBLIC_SKY_TRUST_ROOT`). Development builds without a pin accept the server's
+  root; release builds without one never seal and refuse sealed messages.
+- The server uses `libsignal-protocol` v0.110.0, newer than the apps' 0.86 line (Maven
+  Central stops at 0.86.5). The certificate format is the same protobuf. The integration
+  test checks that a server-issued certificate verifies in libsignal 0.86.
+- Abuse control is the recipient's **access key**: 16 random bytes, shared only with
+  connections inside E2EE messages; the server stores a SHA-256. Sealed sends
+  (`POST /v1/messages/sealed`) are anonymous. They need the key, are rate limited per IP
+  and per recipient, carry only `message` envelopes, and store no sender. When someone
+  holding the key stops being a connection (removed or blocked), the key is rotated.
+- Receipts and typing stay identified, so the server can keep enforcing Ghost Mode.
+  Sealed messages are confirmed end to end (`dlv`) instead of by the relay.
+- On receipt, libsignal checks the certificate against the root and its expiry, and that
+  its key sealed the message. The app also checks that it matches the session's identity,
+  that the relay's claimed sender (if any) matches, and that the sender is a connection.
+- **Not hidden:** the recipient, timing, sizes (padded) and the sender's IP address.
+
+**Linked devices** (up to 5), as in Signal: every device of an account shares its Signal
+identity key, so contacts see no safety-number change.
+- The new device makes its own SKY device key and a one-off provisioning key, and shows a
+  QR: `sky://link/<id>?d=<device key>#<provisioning key>`.
+- The existing device signs `link|<id>|<device key>`. The server adds exactly that key
+  and nothing else. The existing device then seals the identity, known and verified keys,
+  and a key to an encrypted history blob (10 minutes) to the provisioning key with
+  libsignal's HPKE. The server can't open it and hands it over once.
+- The server refuses a linked device with a different identity (`identity_mismatch`).
+  The app refuses one too, and never offers to approve it.
+- Envelopes are delivered per device (`envelope_deliveries`). An envelope is deleted only
+  when every device has acked it.
+- What a device sends is copied to my other devices (`sync`). A sync is accepted only
+  from my own identity.
+- Removing a device needs a fresh signed challenge. Signing out removes the device.
+  Linked, removed and restored events are recorded for 90 days and pushed to every live
+  device.
+
+**Retry receipts.** If a message fails to decrypt (and is not a duplicate), the device
+resets that session and asks for the envelope again (`retry`, at most 5 an hour per
+person). The sender resends each envelope at most once, from an in-memory log kept for a
+day.
+
+**Testing:**
+- The contract tests cover sealed sender (expired, wrong root, wrong recipient and forged
+  certificates are all refused) and HPKE, on Node, through the bridge, and on Kotlin
+  (including a replay of the JS transcript).
+- Server integration tests: sealed sends, certificates, linking, per-device delivery,
+  revocation, at most 5 devices.
+- The two-client integration test runs sealed sender with a server certificate, then
+  links a laptop, which gets every message and the phone's sync copies.
+
+**Dependency note:** libsignal 0.86's Rust tree includes `hpke-rs` 0.3 and `libcrux-sha3`
+0.0.2–0.0.3, which have advisories. SKY uses single-shot HPKE only (a fresh context per
+message, no export API, no incremental SHAKE). The server is on v0.110.0, which is clean.
+The apps move when Signal publishes a newer Android artifact SKY can fetch.

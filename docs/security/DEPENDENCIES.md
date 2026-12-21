@@ -22,6 +22,7 @@ CI runs four dependency and secret gates on every push (`.github/workflows/ci.ym
 | Client (Android) | `org.signal:libsignal-android` 0.86.5 | Signal protocol: PQXDH, Double Ratchet, safety numbers. ADR-017 |
 | Client (iOS, untested) | `LibSignalClient` v0.86.5 (Signal's repository, pinned tag) | Same, iOS. ADR-017 |
 | Tests only | `@signalapp/libsignal-client` 0.86.6 (exact) | Same library on Node for tests and interop |
+| Server | `libsignal-protocol` v0.110.0 (Signal's repository, pinned git tag) | Sealed-sender server and sender certificates only. ADR-018. Needs `protoc` to build |
 | Client | `expo-sqlite` with SQLCipher | Encrypted on-device database |
 | Client | `tweetnacl` 1.0.3 | Attachment blobs only: per-file `secretbox` key carried inside the Signal message |
 | Client | `expo-audio`, `expo-file-system` | Voice note recording and playback (no crypto) |

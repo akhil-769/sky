@@ -14,7 +14,7 @@ import { b64url, fromB64url } from '@/lib/b64';
 import { decodeEnvelope } from '@/features/security/signal/wire';
 import { testTrustRoot } from '../testsupport/senderCert';
 
-jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(require('crypto').randomBytes(n)) }));
+jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(jest.requireActual('crypto').randomBytes(n)) }));
 
 type Stored = { reg: number; ik: string; sig: string; deviceKey: string; uuid: string; signed?: BundleDevice['signed_prekey']; last?: BundleDevice['kyber_prekey']; ec: { id: number; public_key: string }[]; ky: BundleDevice['kyber_prekey'][] };
 class Directory {

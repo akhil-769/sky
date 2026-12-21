@@ -13,7 +13,10 @@
  * Android: network_security_config.xml pin-set (OkHttp, used by fetch and
  * WebSocket), with cleartext refused for the host. The pins stop being
  * enforced after an expiry date, so an old build can't be locked out forever.
- * iOS: NSPinnedDomains (ATS) for URLSession traffic.
+ * iOS: NSPinnedDomains (ATS) for URLSession traffic. React Native's fetch uses
+ * URLSession; whether its WebSocket (SocketRocket/NSStream) honours ATS pinning has
+ * not been verified on a device yet (THREAT_MODEL §6). Message content is end-to-end
+ * encrypted either way; pinning protects tokens and metadata.
  */
 const fs = require('fs');
 const path = require('path');

@@ -23,7 +23,9 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
     { what: 'Vault', where: 'Separate encrypted store', kept: 'Until you delete items', status: 'planned', phase: 7 },
   ] },
   { n: '02', title: 'On SKY servers', intro: 'The server relays encrypted data it can’t read. It is built on the assumption it could be compromised.', items: [
-    { what: 'Encrypted messages waiting for delivery', where: 'Relay queue (PostgreSQL), with sender, recipient and times', kept: 'Deleted when your phone confirms delivery, or at expiry, whichever comes first', status: 'live' },
+    { what: 'Encrypted messages waiting for delivery', where: 'Relay queue (PostgreSQL), with recipient and times. Sealed messages carry no sender', kept: 'Deleted when every one of your devices confirms delivery, or at expiry, whichever comes first', status: 'live' },
+    { what: 'Your access key (for sealed messages)', where: 'Relay holds a one-way fingerprint; the key itself goes only to your connections, end to end', kept: 'Replaced when someone who had it is no longer a connection', status: 'live' },
+    { what: 'Your linked devices and security alerts', where: 'Identity server: device name, when it was linked or removed, account restores', kept: 'Devices while linked; alerts 90 days', status: 'live' },
     { what: 'Encrypted voice notes', where: 'Relay storage, readable only by sender and recipient accounts', kept: 'Until the chat timer expires them. The key travels only inside the encrypted message', status: 'live' },
     { what: 'Your Ghost Mode choices per connection', where: 'Relay (receipts, typing, Close Circle on/off only)', kept: 'Until you change them or the connection ends', status: 'live' },
     { what: 'Username, SKY ID, public device key', where: 'Identity server (PostgreSQL, row-level security)', kept: 'While your account exists. Deleting the account erases it', status: 'live' },
@@ -31,7 +33,7 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
     { what: 'Connections, requests and blocks', where: 'Identity server', kept: 'Until you remove them or delete the account', status: 'live' },
     { what: 'Recovery key and PIN', where: 'Identity server holds one-way fingerprints only', kept: 'Never the key or PIN themselves', status: 'live' },
     { what: 'Your Signal public keys (identity, signed and one-time prekeys)', where: 'Key directory, shown only to your connections', kept: 'One-time keys are deleted when handed out; the rest while this device is signed in', status: 'live' },
-    { what: 'Key transparency log', where: 'Directory', kept: 'While your account exists', status: 'planned', phase: 4 },
+    { what: 'Key transparency log', where: 'Directory', kept: 'While your account exists', status: 'planned', phase: 10 },
     { what: 'Encrypted media & files', where: 'Encrypted object storage, signed short-lived links', kept: 'Until expiry or view limit', status: 'planned', phase: 5 },
     { what: 'Push tokens', where: 'Push service', kept: 'While the device is linked', status: 'planned', phase: 8 },
     { what: 'Presence, last seen, read history', where: 'Nowhere', kept: 'Never stored', status: 'live' },
@@ -42,7 +44,7 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
   ] },
   { n: '04', title: 'What we can’t hide', intro: 'Honest limits. No messenger can fully hide these.', items: [
     { what: 'That your device talks to SKY', where: 'Your network / ISP', kept: 'Network Protection (Tor or proxy) can mask this; off by default', status: 'planned', phase: 7 },
-    { what: 'Who messages whom, when, and roughly how much', where: 'Server relay', kept: 'Only on queued messages until delivery or expiry; not logged. Sealed sender (Phase 4) will hide the sender', status: 'live' },
+    { what: 'Who messages whom, when, and roughly how much', where: 'Server relay', kept: 'The relay sees recipients, times and sizes on queued messages, and your IP address. Sealed sender hides who sent a message once you’ve both swapped access keys; receipts and typing still show who sent them. Not logged', status: 'live' },
     { what: 'Screenshots and photos of your screen', where: 'Their device', kept: 'Out of SKY’s control. Alerts where the phone supports them', status: 'planned', phase: 5 },
   ] },
 ];
@@ -55,7 +57,7 @@ export default function PrivacyDashboard() {
       <T v="mega" style={{ fontSize: 56, lineHeight: 54 }}>Where your{'\n'}stuff lives.</T>
       <View style={{ marginTop: 16, padding: 16, borderRadius: radius.m, backgroundColor: t.surface, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}><Tag kind="live" /><Tag kind="prototype" /><Tag kind="planned" /></View>
-        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 4: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy and safety numbers). The Android build is tested; the iPhone build hasn’t been tested yet. Nothing here is claimed before it’s built and tested.</T>
+        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 4: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy, safety numbers and sealed sender), on up to five linked devices. The Android build is tested; the iPhone build hasn’t been tested yet. Nothing here is claimed before it’s built and tested.</T>
       </View>
       {SECTIONS.map((s) => (
         <View key={s.n}>

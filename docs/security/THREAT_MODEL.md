@@ -134,19 +134,28 @@ check for receipts and typing, and the Close Circle check for "active".
 | Message length | Padded to 256-byte buckets before encryption. |
 | Signal state on the phone | Session and prekey records in SQLCipher (refuses to run unencrypted); identity key in the OS keystore. Both wiped on sign-out. |
 | Native bridge leaks keys in errors | Only the exception's type crosses to JS; no messages or key data are logged. |
+| Relay learns who messages whom | Sealed sender (ADR-018): sealed envelopes store no sender. The certificate chains to a pinned root, and libsignal binds it to the sealing key. Still visible: recipient, time, size and IP address. |
+| Strangers spam via anonymous sends | Sealed sends need the recipient's access key (shared only with connections, rotated when one leaves), plus IP and per-recipient rate limits, and are message-only. |
+| Rogue linked device | Linking needs a signature from an existing device over the exact new device key, and the HPKE payload opens only with the QR's key (camera only). At most 5 devices; same identity required by server and app. Removal needs a fresh signature. |
+| Silent device added | Security events (linked, removed, restored) are recorded for 90 days and pushed live to every device; shown under Linked devices. |
+| Broken session loses messages | Retry receipts: reset and re-request once; the sender resends once (rate limited, in-memory, 24 h). |
+| Forged "sync" from someone else | Sync copies are accepted only from my own identity (checked by the session, not the relay's label). |
 
 ## 6. Known gaps (tracked)
 - **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
   never compiled. Android is built in CI; neither has run on a physical phone yet.
-- **A message that fails to decrypt is dropped**, without asking the sender to resend
-  (Signal's retry receipts aren't built).
-- **The relay sees metadata:** who messages whom, when, envelope sizes (padded to 256 B)
-  and whether it's a receipt. Sealed sender arrives in Phase 4.
-- **Messages are memory-only on the phone** until SQLCipher (Phase 4): once acked they
-  exist nowhere, and closing the app loses them. Stated in each real chat.
+- ~~Undecryptable messages are dropped~~: retry receipts re-request them once (ADR-018).
+- **The relay still sees some metadata:** recipients, timing, sizes (padded to 256 B),
+  IP addresses, and the sender of receipts and typing (kept identified for Ghost Mode).
+  First messages before access keys are exchanged go identified.
+- ~~Messages are memory-only~~: kept in SQLCipher since Phase 4 part 1.
 - **One relay process:** the socket hub and limits are in memory. Several instances
   would need a shared bus (Phase 10).
-- **One device per account:** envelopes go to the account; multi-device is Phase 4.
+- ~~One device per account~~: up to 5 linked devices (ADR-018). Linking and history
+  transfer are tested end to end in Node, but not yet on two physical phones.
+- **Sealed-sender keys:** the trust root's private key must stay offline. Whoever holds
+  it (or the server's certificate key) can mint certificates. These only label who sent
+  a message: the inner Signal session still authenticates the sender's identity key.
 - No reporting flow for real messages yet (Phase 4/5).
 - Lock screens and Vault are UI-only and accept any PIN (labelled).
 - ~~libsignal licensing~~: compatible, both AGPL-3.0 (ADR-017).
@@ -159,13 +168,16 @@ check for receipts and typing, and the Close Circle check for "active".
 - ~~Client IP behind a proxy~~: fixed. `SKY_TRUSTED_PROXIES` takes the client address
   from Caddy's `X-Forwarded-For` only; anyone else's is ignored (tested, ADR-016).
 - **Transport:** TLS 1.3 only at the edge (Caddy, ADR-016). The dev server still speaks
-  plain HTTP on localhost. Certificate pinning is Phase 4.
+  plain HTTP on localhost. Certificate pinning (ISRG roots) is in the app builds; on iOS,
+  ATS pinning covers URLSession, and whether React Native's WebSocket honours it is not
+  yet verified on a device.
 - **Staging is one VM:** whoever controls that machine (or the hosting provider) sees
   metadata and could serve a modified server. Message content stays encrypted, and
   backups are encrypted to a key held elsewhere.
 - Access tokens are bearer tokens, not bound to the device key, so they are usable
   for ≤ 15 min if stolen. Refresh needs the key.
-- No security alerts to other devices yet (only the restored-away phone is told). Phase 4.
+- ~~No security alerts to other devices~~: done (ADR-018). They are shown only while the
+  app is open (no push until Phase 8).
 - iOS Keychain items can survive an app uninstall, so a reinstall may find the old
   identity. This is acceptable for now; a first-launch marker that clears stale items is
   planned with SQLCipher (Phase 4).

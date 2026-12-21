@@ -7,7 +7,7 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 1 | Product design: brand, design system, navigation, onboarding, all main screens, interactive prototype | Done, reviewed |
 | 2 | Identity: device keys, username service, SKY ID, QR, pairing, requests, CI security pipeline | Done, reviewed |
 | 3 | Messaging: real-time 1:1 over WebSockets, replies, reactions, voice notes, Ghost Mode server rules | **Done: awaiting review** |
-| 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | **Part 1 done: awaiting review** (see below) |
+| 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | **Done: awaiting review** (parts 1 and 2 below) |
 | 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | |
 | 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | |
 | 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | |
@@ -41,16 +41,55 @@ Work goes one phase at a time, with a review stop at the end of each.
   libsignal without its test-only library.
 - Fixed on the way: incoming messages were acknowledged (deleted) even while offline.
 
-### Not done yet in Phase 4
-- **Sealed sender** (hide the sender from the relay): needs server-issued sender
-  certificates.
-- **Multi-device linking and transfer**, and the security alerts that go with it
-  (new device, revocation, recovery shown on every linked device).
-- **Certificate pinning.**
-- **iOS:** the Swift module has never been compiled; it needs a Mac to build and pass
-  the same interop and replay tests.
-- **On a phone:** neither platform has run on a real device yet.
-- Signal retry receipts (a message that fails to decrypt is dropped, not re-requested).
+## Phase 4, part 2
+
+| Deliverable | Where |
+|---|---|
+| Sealed sender: server certificates, access keys, anonymous send, envelope v3 | `server/src/sealed.rs`, `routes/sealed.rs`, `0006_sealed_sender.sql`, `messaging/sealedSender.ts`, ADR-018 |
+| Linked devices (up to 5): QR + HPKE handover, per-device delivery, sync copies, history transfer | `routes/devices.rs`, `0005_devices.sql`, `identity/linking.ts`, `linkDevice.ts`, `(app)/devices.tsx`, `onboarding/link.tsx` |
+| Device removal with a fresh signature; sign-out removes the device | `routes/devices.rs`, `session.tsx` |
+| Security alerts (linked, removed, restored), live and in a 90-day list | `routes/devices.rs`, `MessengerProvider.tsx`, `(app)/devices.tsx` |
+| Retry receipts | `messaging/sentLog.ts`, `MessengerProvider.tsx`, `manager.ts` (`DecryptError`) |
+| E2EE delivery receipts for sealed messages | `MessengerProvider.tsx` (`dlv`) |
+| Certificate pinning (ISRG roots, expiring pin-set) | `plugins/withCertPinning.js` |
+| SignalCore: `openSealed`, `hpkeSeal`/`hpkeOpen`, `newKeyPair`, sealed `encrypt` (Node, Kotlin, Swift) | `core.ts`, `modules/sky-signal/` |
+
+### How part 2 was verified
+- **Contract tests (Node, the bridge, Kotlin on the JVM):** sealed sender round trip.
+  Expired certificates, a wrong trust root, the wrong recipient and a certificate for
+  another key are all refused. HPKE: only the right key and info open. Kotlin replays
+  the JS transcript, including the sealed and HPKE calls and their failures.
+- **Server (Postgres) integration tests:**
+  - Sealed sends need the access key, and wrong key, no key and unknown user look the same.
+  - No sender is stored, and nobody is told on ack.
+  - Rotation cuts off old keys.
+  - Certificates validate against the root and expire.
+  - Linking needs both the existing device and the QR key.
+  - Each device gets every message.
+  - Revocation needs a fresh signature, sign-out revokes the device, and an account
+    allows at most 5 devices.
+- **Two real clients through the real server:**
+  - A server-issued certificate (libsignal 0.110) seals a message that libsignal 0.86
+    opens. The relay shows no sender.
+  - A laptop is linked via QR and HPKE and logs in with its own key. It gets the next
+    message with no key-change warning, and receives the phone's sync copy.
+- **Unit tests:**
+  - Manager: sealed, forged or relabelled envelopes; self-sync; refusing an own device
+    with another identity.
+  - `SealedSender`: caching, a pin mismatch, rotation.
+  - Retry log: once only, own envelopes only, rate limit.
+  - Link QR and payload parsing; new wire types.
+- `cargo audit` is clean (one documented ignore for an unmaintained build-time macro).
+
+### Still not done / not verified
+- **iOS:** the Swift module (now with the sealed and HPKE ops) has never been compiled.
+  It needs a Mac to pass the same contract and replay tests.
+- **On a phone:** neither platform has run on a physical device. Linking two real phones,
+  the camera scan, and iOS WebSocket pinning are unverified.
+- The apps stay on libsignal 0.86 (Maven Central's last Android release). Its Rust tree
+  has advisories in code paths SKY doesn't use (ADR-018).
+- Security alerts arrive only while the app is open (push is Phase 8).
+- Key transparency moves to Phase 10. Rotating the recovery key is not built.
 
 ## Phase 3 deliverables
 
