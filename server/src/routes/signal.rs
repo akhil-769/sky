@@ -24,7 +24,7 @@ use crate::crypto::{self, b64, unb64};
 use crate::db::{self, Tx};
 use crate::error::{ApiError, ApiResult};
 use crate::routes::identity::proof_message;
-use crate::routes::messaging::connected_peer;
+use crate::routes::messaging::peer_or_self;
 
 const MINUTE: Duration = Duration::from_secs(60);
 const EC_LEN: usize = 33;
@@ -190,6 +190,20 @@ pub async fn upload(
         }
     } else if signed.is_none() || last.is_none() {
         return Err(ApiError::BadRequest("incomplete_keys"));
+    } else {
+        // Linked devices share the account's identity (as in Signal): a device can't
+        // register a different one while others are live.
+        let others: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT signal_identity_key FROM devices
+              WHERE account_id = $1 AND id <> $2 AND revoked_at IS NULL AND signal_identity_key IS NOT NULL",
+        )
+        .bind(me.account)
+        .bind(me.device)
+        .fetch_all(&mut *tx)
+        .await?;
+        if others.iter().any(|k| !crypto::ct_eq(k, &identity)) {
+            return Err(ApiError::Conflict("identity_mismatch"));
+        }
     }
 
     let signal_device_id = match signal_id {
@@ -300,7 +314,8 @@ async fn current(
     .await
 }
 
-/// Bundles for every device of a connection, to start Signal sessions with them.
+/// Bundles for every device of a connection (or my own other devices), to start
+/// Signal sessions with them.
 pub async fn bundles(
     State(st): State<Shared>,
     me: Authed,
@@ -310,16 +325,19 @@ pub async fn bundles(
     st.limiter
         .hit(&format!("bundle:{}", me.account), 30, MINUTE)?;
     let mut tx = db::begin_as(&st.db, me.account).await?;
-    let peer = connected_peer(&mut tx, me.account, &raw).await?;
+    let (peer, to_self) = peer_or_self(&mut tx, me.account, &raw).await?;
+    let except = to_self.then_some(me.device);
     db::elevate(&mut tx).await?; // the peer's rows
     type Dev = (Uuid, i32, i32, Vec<u8>, Vec<u8>, Vec<u8>);
     let devices: Vec<Dev> = sqlx::query_as(
         "SELECT id, signal_device_id, registration_id, signal_identity_key, signal_identity_sig, public_key
            FROM devices
           WHERE account_id = $1 AND revoked_at IS NULL AND signal_identity_key IS NOT NULL
+            AND id IS DISTINCT FROM $2
           ORDER BY signal_device_id",
     )
     .bind(peer)
+    .bind(except)
     .fetch_all(&mut *tx)
     .await?;
     let mut out = Vec::new();

@@ -1,3 +1,4 @@
+mod devices;
 pub mod identity;
 pub mod messaging;
 mod profile;
@@ -18,6 +19,11 @@ pub fn router() -> Router<Shared> {
     let big = Router::new()
         .route("/v1/messages", post(messaging::send).get(messaging::inbox))
         .layer(RequestBodyLimitLayer::new(128 * 1024))
+        .merge(
+            Router::new()
+                .route("/v1/links/{id}/approve", post(devices::approve_link))
+                .layer(RequestBodyLimitLayer::new(128 * 1024)),
+        )
         .merge(
             Router::new()
                 .route("/v1/keys", put(signal::upload))
@@ -50,6 +56,12 @@ fn small() -> Router<Shared> {
         .route("/v1/auth/logout", post(identity::logout))
         .route("/v1/recovery/params", post(identity::recovery_params))
         .route("/v1/recovery", post(identity::recover))
+        // linked devices
+        .route("/v1/links", post(devices::create_link))
+        .route("/v1/links/{id}", get(devices::poll_link))
+        .route("/v1/devices", get(devices::list_devices))
+        .route("/v1/devices/{id}", delete(devices::revoke))
+        .route("/v1/security-events", get(devices::security_events))
         // profile
         .route(
             "/v1/me",

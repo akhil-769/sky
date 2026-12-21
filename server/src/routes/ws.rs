@@ -78,7 +78,7 @@ async fn run(st: Shared, mut sock: WebSocket) {
         Err(_) => return,
     };
 
-    let mut reg = st.hub.add(me.account, me.session);
+    let mut reg = st.hub.add(me.account, me.session, me.device);
     if sock
         .send(Message::Text(json!({ "type": "ready" }).to_string().into()))
         .await
@@ -103,7 +103,7 @@ async fn run(st: Shared, mut sock: WebSocket) {
                 let Some(Ok(m)) = inc else { break };
                 if matches!(m, Message::Close(_)) { break }
                 match parse(m) {
-                    Some(In::Ack { ids }) => { let _ = ack_ids(&st, me.account, &ids).await; }
+                    Some(In::Ack { ids }) => { let _ = ack_ids(&st, &me, &ids).await; }
                     Some(In::Typing { to, on }) => typing(&st, me.account, &my_name, &to, on).await,
                     Some(In::Ping) if sock.send(Message::Text(json!({ "type": "pong" }).to_string().into())).await.is_err() => break,
                     _ => {}

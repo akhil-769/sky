@@ -162,5 +162,12 @@ pub async fn sweep(db: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM blobs WHERE expires_at <= now()")
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM device_links WHERE expires_at <= now()")
+        .execute(&mut *tx)
+        .await?;
+    // Security events are shown for 90 days, then forgotten.
+    sqlx::query("DELETE FROM security_events WHERE created_at < now() - interval '90 days'")
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await
 }

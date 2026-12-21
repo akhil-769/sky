@@ -21,6 +21,7 @@ const QUEUE: usize = 256;
 struct Conn {
     id: u64,
     session: Uuid,
+    device: Uuid,
     tx: mpsc::Sender<String>,
 }
 
@@ -36,13 +37,15 @@ pub struct Registration {
 }
 
 impl Hub {
-    pub fn add(&self, account: Uuid, session: Uuid) -> Registration {
+    pub fn add(&self, account: Uuid, session: Uuid, device: Uuid) -> Registration {
         let (tx, rx) = mpsc::channel(QUEUE);
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.lock()
-            .entry(account)
-            .or_default()
-            .push(Conn { id, session, tx });
+        self.lock().entry(account).or_default().push(Conn {
+            id,
+            session,
+            device,
+            tx,
+        });
         Registration { id, rx }
     }
 
@@ -64,6 +67,20 @@ impl Hub {
         };
         let mut any = false;
         for c in list {
+            any |= c.tx.try_send(frame.to_owned()).is_ok();
+        }
+        any
+    }
+
+    /// Send a frame only to the sockets of these devices of `account` (envelopes go
+    /// to the devices they were encrypted for, never back to the sending device).
+    pub fn send_devices(&self, account: Uuid, devices: &[Uuid], frame: &str) -> bool {
+        let map = self.lock();
+        let Some(list) = map.get(&account) else {
+            return false;
+        };
+        let mut any = false;
+        for c in list.iter().filter(|c| devices.contains(&c.device)) {
             any |= c.tx.try_send(frame.to_owned()).is_ok();
         }
         any
@@ -100,7 +117,7 @@ mod tests {
     async fn routes_frames_and_forgets_on_remove() {
         let hub = Hub::default();
         let (a, s) = (Uuid::new_v4(), Uuid::new_v4());
-        let mut r = hub.add(a, s);
+        let mut r = hub.add(a, s, Uuid::new_v4());
         assert!(hub.online(a));
         assert!(hub.send(a, "hi"));
         assert_eq!(r.rx.recv().await.unwrap(), "hi");
@@ -114,10 +131,22 @@ mod tests {
         let hub = Hub::default();
         let a = Uuid::new_v4();
         let (s1, s2) = (Uuid::new_v4(), Uuid::new_v4());
-        let mut r1 = hub.add(a, s1);
-        let _r2 = hub.add(a, s2);
+        let mut r1 = hub.add(a, s1, Uuid::new_v4());
+        let _r2 = hub.add(a, s2, Uuid::new_v4());
         hub.drop_sessions(&[s1]);
         assert!(r1.rx.recv().await.is_none(), "channel closed");
         assert!(hub.online(a));
+    }
+
+    #[tokio::test]
+    async fn device_frames_reach_only_those_devices() {
+        let hub = Hub::default();
+        let a = Uuid::new_v4();
+        let (d1, d2) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut r1 = hub.add(a, Uuid::new_v4(), d1);
+        let mut r2 = hub.add(a, Uuid::new_v4(), d2);
+        assert!(hub.send_devices(a, &[d2], "x"));
+        assert_eq!(r2.rx.recv().await.unwrap(), "x");
+        assert!(r1.rx.try_recv().is_err());
     }
 }

@@ -71,6 +71,15 @@ pub async fn mutual(tx: &mut Tx, a: Uuid, b: Uuid, kind: &str) -> Result<bool, s
     Ok(n == 2)
 }
 
+/// `raw` is me (sending to my own other devices) or a connection.
+pub async fn peer_or_self(tx: &mut Tx, me: Uuid, raw: &str) -> ApiResult<(Uuid, bool)> {
+    let mine = my_username(tx, me).await?;
+    if username::normalize(raw) == mine {
+        return Ok((me, true));
+    }
+    Ok((connected_peer(tx, me, raw).await?, false))
+}
+
 pub async fn my_username(tx: &mut Tx, me: Uuid) -> Result<String, sqlx::Error> {
     sqlx::query_scalar("SELECT username FROM accounts WHERE id = $1")
         .bind(me)
@@ -91,24 +100,89 @@ pub struct SendReq {
     devices: Vec<i32>,
 }
 
-/// A connected account's live Signal device ids (elevated read: they're the peer's rows).
-pub async fn live_devices(db: &sqlx::PgPool, account: Uuid) -> Result<Vec<i32>, sqlx::Error> {
+/// An account's live Signal devices as (Signal device id, device uuid), leaving out
+/// `except` (the sending device, for sends to my own devices). Elevated read.
+pub async fn live_devices(
+    db: &sqlx::PgPool,
+    account: Uuid,
+    except: Option<Uuid>,
+) -> Result<Vec<(i32, Uuid)>, sqlx::Error> {
     let mut tx = db::begin_system(db).await?;
-    let ids: Vec<i32> = sqlx::query_scalar(
-        "SELECT signal_device_id FROM devices
+    let rows: Vec<(i32, Uuid)> = sqlx::query_as(
+        "SELECT signal_device_id, id FROM devices
           WHERE account_id = $1 AND revoked_at IS NULL AND signal_device_id IS NOT NULL
+            AND id IS DISTINCT FROM $2
           ORDER BY signal_device_id",
     )
     .bind(account)
+    .bind(except)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(ids)
+    Ok(rows)
+}
+
+/// Check the sender's device list against the live one; on success, the device
+/// uuids the envelope goes to.
+pub fn match_devices(claimed: &[i32], live: &[(i32, Uuid)]) -> ApiResult<Vec<Uuid>> {
+    let ids: Vec<i32> = live.iter().map(|(i, _)| *i).collect();
+    if ids.is_empty() {
+        return Err(ApiError::Conflict("no_keys"));
+    }
+    let mut c = claimed.to_vec();
+    c.sort_unstable();
+    c.dedup();
+    if c != ids || c.len() != claimed.len() {
+        return Err(ApiError::DeviceMismatch(ids));
+    }
+    Ok(live.iter().map(|(_, d)| *d).collect())
+}
+
+/// Queue an envelope for these devices of `recipient` and push it to any that are
+/// online. `sender` is None for a sealed-sender envelope.
+pub async fn enqueue(
+    tx: &mut Tx,
+    recipient: Uuid,
+    sender: Option<Uuid>,
+    kind: &str,
+    body: &[u8],
+    ttl: i64,
+    devices: &[Uuid],
+) -> ApiResult<(Uuid, OffsetDateTime, OffsetDateTime)> {
+    let id = Uuid::new_v4();
+    let (sent, expires): (OffsetDateTime, OffsetDateTime) =
+        sqlx::query_as("SELECT now(), now() + make_interval(secs => $1)")
+            .bind(ttl as f64)
+            .fetch_one(&mut **tx)
+            .await?;
+    // No RETURNING: RLS (rightly) won't let the sender read its own envelope back.
+    sqlx::query(
+        "INSERT INTO envelopes (id, recipient, sender, kind, body, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(id)
+    .bind(recipient)
+    .bind(sender)
+    .bind(kind)
+    .bind(body)
+    .bind(sent)
+    .bind(expires)
+    .execute(&mut **tx)
+    .await?;
+    db::elevate(tx).await?; // delivery rows belong to the recipient's devices
+    for d in devices {
+        sqlx::query("INSERT INTO envelope_deliveries (envelope_id, device_id) VALUES ($1, $2)")
+            .bind(id)
+            .bind(d)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok((id, sent, expires))
 }
 
 fn envelope_frame(
     id: Uuid,
-    from: &str,
+    from: Option<&str>,
     kind: &str,
     body: &[u8],
     sent: OffsetDateTime,
@@ -135,59 +209,42 @@ pub async fn send(
         .ok_or(ApiError::BadRequest("bad_body"))?;
 
     let mut tx = db::begin_as(&st.db, me.account).await?;
-    let peer = connected_peer(&mut tx, me.account, &req.to).await?;
-    if req.kind == "receipt" && !mutual(&mut tx, me.account, peer, "receipts").await? {
+    let (peer, to_self) = peer_or_self(&mut tx, me.account, &req.to).await?;
+    if req.kind == "receipt" && (to_self || !mutual(&mut tx, me.account, peer, "receipts").await?) {
         // Not allowed by both people: dropped. The answer looks the same either way.
         tx.commit().await?;
         return Ok(Json(json!({ "accepted": true })));
     }
-    let mut claimed = req.devices.clone();
-    claimed.sort_unstable();
-    claimed.dedup();
-    let live = live_devices(&st.db, peer).await?;
-    if live.is_empty() {
-        return Err(ApiError::Conflict("no_keys"));
-    }
-    if claimed != live || claimed.len() != req.devices.len() {
-        return Err(ApiError::DeviceMismatch(live));
-    }
-    let id = Uuid::new_v4();
-    // No RETURNING: RLS (rightly) won't let the sender read its own envelope back.
-    let (sent, expires): (OffsetDateTime, OffsetDateTime) =
-        sqlx::query_as("SELECT now(), now() + make_interval(secs => $1)")
-            .bind(req.ttl as f64)
-            .fetch_one(&mut *tx)
-            .await?;
-    sqlx::query(
-        "INSERT INTO envelopes (id, recipient, sender, kind, body, created_at, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
-    )
-    .bind(id)
-    .bind(peer)
-    .bind(me.account)
-    .bind(&req.kind)
-    .bind(&body)
-    .bind(sent)
-    .bind(expires)
-    .execute(&mut *tx)
-    .await?;
+    let live = live_devices(&st.db, peer, to_self.then_some(me.device)).await?;
+    let targets = match_devices(&req.devices, &live)?;
     let from = my_username(&mut tx, me.account).await?;
-    tx.commit().await?;
-    st.hub.send(
+    let (id, sent, expires) = enqueue(
+        &mut tx,
         peer,
-        &envelope_frame(id, &from, &req.kind, &body, sent, expires).to_string(),
+        Some(me.account),
+        &req.kind,
+        &body,
+        req.ttl,
+        &targets,
+    )
+    .await?;
+    tx.commit().await?;
+    st.hub.send_devices(
+        peer,
+        &targets,
+        &envelope_frame(id, Some(&from), &req.kind, &body, sent, expires).to_string(),
     );
     Ok(Json(
         json!({ "accepted": true, "id": id, "sent_at": ms(sent), "expires_at": ms(expires) }),
     ))
 }
 
-/// Everything waiting for me, oldest first. Expired envelopes are never returned.
+/// Everything waiting for this device, oldest first. Expired envelopes are never returned.
 pub async fn inbox(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> {
     let mut tx = db::begin_as(&st.db, me.account).await?;
     type Row = (
         Uuid,
-        String,
+        Option<String>,
         String,
         Vec<u8>,
         OffsetDateTime,
@@ -195,17 +252,22 @@ pub async fn inbox(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT e.id, a.username, e.kind, e.body, e.created_at, e.expires_at
-           FROM envelopes e JOIN accounts a ON a.id = e.sender
+           FROM envelopes e
+           JOIN envelope_deliveries d ON d.envelope_id = e.id AND d.device_id = $2
+           LEFT JOIN accounts a ON a.id = e.sender
           WHERE e.recipient = $1 AND e.expires_at > now()
           ORDER BY e.created_at LIMIT 500",
     )
     .bind(me.account)
+    .bind(me.device)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
     let list: Vec<Value> = rows
         .iter()
-        .map(|(id, from, kind, body, s, e)| envelope_frame(*id, from, kind, body, *s, *e))
+        .map(|(id, from, kind, body, s, e)| {
+            envelope_frame(*id, from.as_deref(), kind, body, *s, *e)
+        })
         .collect();
     Ok(Json(json!({ "envelopes": list })))
 }
@@ -215,30 +277,59 @@ pub struct AckReq {
     pub ids: Vec<Uuid>,
 }
 
-/// Delete acknowledged envelopes and tell each sender "delivered" (if they're online;
-/// the signal is never stored).
-pub async fn ack_ids(st: &Shared, me: Uuid, ids: &[Uuid]) -> ApiResult<usize> {
+/// This device has the envelopes: drop its delivery rows, delete envelopes no
+/// device still needs, and tell an identified sender "delivered" the first time
+/// (if they're online; the signal is never stored). Sealed envelopes have no sender
+/// on record, so their delivery receipts travel end to end instead.
+pub async fn ack_ids(st: &Shared, me: &Authed, ids: &[Uuid]) -> ApiResult<usize> {
     if ids.is_empty() || ids.len() > 500 {
         return Err(ApiError::BadRequest("bad_ids"));
     }
-    let mut tx = db::begin_as(&st.db, me).await?;
-    let gone: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-        "DELETE FROM envelopes WHERE recipient = $1 AND id = ANY($2) RETURNING id, sender, kind",
+    let mut tx = db::begin_as(&st.db, me.account).await?;
+    let mine: Vec<Uuid> = sqlx::query_scalar(
+        "DELETE FROM envelope_deliveries WHERE device_id = $1 AND envelope_id = ANY($2)
+         RETURNING envelope_id",
     )
-    .bind(me)
+    .bind(me.device)
     .bind(ids)
     .fetch_all(&mut *tx)
     .await?;
+    let gone: Vec<(Uuid, Option<Uuid>, String)> = sqlx::query_as(
+        "DELETE FROM envelopes e WHERE e.recipient = $1 AND e.id = ANY($2)
+            AND NOT EXISTS (SELECT 1 FROM envelope_deliveries d WHERE d.envelope_id = e.id)
+         RETURNING e.id, e.sender, e.kind",
+    )
+    .bind(me.account)
+    .bind(&mine)
+    .fetch_all(&mut *tx)
+    .await?;
+    let first: Vec<(Uuid, Option<Uuid>, String)> = if gone.len() == mine.len() {
+        gone.clone()
+    } else {
+        // Some are still waiting for my other devices: still "delivered" to the person.
+        sqlx::query_as(
+            "SELECT id, sender, kind FROM envelopes WHERE recipient = $1 AND id = ANY($2)",
+        )
+        .bind(me.account)
+        .bind(&mine)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .chain(gone.iter().cloned())
+        .collect()
+    };
     tx.commit().await?;
-    for (id, sender, kind) in &gone {
-        if kind == "message" {
+    for (id, sender, kind) in &first {
+        if let (Some(sender), "message") = (sender, kind.as_str())
+            && *sender != me.account
+        {
             st.hub.send(
                 *sender,
                 &json!({ "type": "delivered", "id": id }).to_string(),
             );
         }
     }
-    Ok(gone.len())
+    Ok(mine.len())
 }
 
 pub async fn ack(
@@ -246,7 +337,7 @@ pub async fn ack(
     me: Authed,
     Json(req): Json<AckReq>,
 ) -> ApiResult<Json<Value>> {
-    let n = ack_ids(&st, me.account, &req.ids).await?;
+    let n = ack_ids(&st, &me, &req.ids).await?;
     Ok(Json(json!({ "deleted": n })))
 }
 
@@ -272,7 +363,8 @@ pub async fn put_blob(
         return Err(ApiError::BadRequest("bad_ttl"));
     }
     let mut tx = db::begin_as(&st.db, me.account).await?;
-    let peer = connected_peer(&mut tx, me.account, &q.to).await?;
+    // My own devices too (history transfer to a newly linked phone).
+    let (peer, _) = peer_or_self(&mut tx, me.account, &q.to).await?;
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO blobs (id, owner, recipient, data, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))")
         .bind(id)

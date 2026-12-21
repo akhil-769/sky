@@ -1937,3 +1937,384 @@ async fn a_full_batch_of_prekeys_fits_in_one_upload() {
         "too_many_keys"
     );
 }
+
+// ---- Phase 4: linked devices --------------------------------------------------------
+
+/// Link a new device to `u`'s account through the QR flow; returns it signed in.
+async fn link_device(srv: &Srv, u: &User, name: &str) -> User {
+    let key = new_key();
+    let pk = b64(key.verifying_key().as_bytes());
+    let (s, v) = srv
+        .post(
+            "/v1/links",
+            None,
+            json!({ "device_public_key": pk, "name": name }),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let link = v["link_id"].as_str().unwrap().to_owned();
+    let poll = v["poll_token"].as_str().unwrap().to_owned();
+    let (s, v) = srv
+        .call("GET", &format!("/v1/links/{link}?token={poll}"), None, None)
+        .await;
+    assert_eq!((s.as_u16(), v["status"].as_str()), (200, Some("pending")));
+    let sig = b64(&u.key.sign(&msg(&["link", &link, &pk])).to_bytes());
+    let (s, v) = srv
+        .post(
+            &format!("/v1/links/{link}/approve"),
+            Some(&u.access),
+            json!({ "device_public_key": pk, "signature": sig, "sealed": b64(b"opaque-sealed-payload") }),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = srv
+        .call("GET", &format!("/v1/links/{link}?token={poll}"), None, None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["status"], "approved");
+    assert_eq!(v["sealed"], b64(b"opaque-sealed-payload"));
+    let device = v["device_id"].as_str().unwrap().to_owned();
+    // Handed over once: the link is gone now.
+    assert_eq!(
+        srv.call("GET", &format!("/v1/links/{link}?token={poll}"), None, None)
+            .await
+            .0,
+        404
+    );
+    let (cid, nonce) = srv.challenge("login").await;
+    let sig = b64(&key.sign(&msg(&["login", &nonce, &device])).to_bytes());
+    let (s, v) = srv
+        .post(
+            "/v1/auth/session",
+            None,
+            json!({ "device_id": device, "challenge_id": cid, "signature": sig }),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    User {
+        name: u.name.clone(),
+        key,
+        recovery: u.recovery,
+        device,
+        access: v["access_token"].as_str().unwrap().into(),
+        refresh: v["refresh_token"].as_str().unwrap().into(),
+        sky_id: u.sky_id.clone(),
+    }
+}
+
+#[tokio::test]
+async fn linking_needs_the_existing_device_and_the_qr_key() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let mut wa = ws(&srv, &a.access).await;
+    let a2 = link_device(&srv, &a, "Work tablet").await;
+    // Every device of the account hears about it.
+    let ev = next(&mut wa).await.unwrap();
+    assert_eq!(
+        (
+            ev["type"].as_str(),
+            ev["kind"].as_str(),
+            ev["device_name"].as_str()
+        ),
+        (Some("security"), Some("device_linked"), Some("Work tablet"))
+    );
+    let (_, v) = srv.get("/v1/devices", &a2.access).await;
+    let devs = v["devices"].as_array().unwrap();
+    assert_eq!(devs.len(), 2);
+    assert!(
+        devs.iter()
+            .any(|d| d["current"] == true && d["name"] == "Work tablet" && d["linked"] == true)
+    );
+    let (_, v) = srv.get("/v1/security-events", &a.access).await;
+    assert_eq!(v["events"][0]["kind"], "device_linked");
+
+    // Someone else can't approve with a different key, or with a forged signature.
+    let key = new_key();
+    let pk = b64(key.verifying_key().as_bytes());
+    let v = srv
+        .post(
+            "/v1/links",
+            None,
+            json!({ "device_public_key": pk, "name": "x" }),
+        )
+        .await
+        .1;
+    let link = v["link_id"].as_str().unwrap().to_owned();
+    let other = b64(new_key().verifying_key().as_bytes());
+    let sig = b64(&a.key.sign(&msg(&["link", &link, &other])).to_bytes());
+    let (s, v) = srv
+        .post(
+            &format!("/v1/links/{link}/approve"),
+            Some(&a.access),
+            json!({ "device_public_key": other, "signature": sig, "sealed": b64(b"x") }),
+        )
+        .await;
+    assert_eq!(
+        (s.as_u16(), v["error"].as_str()),
+        (400, Some("key_mismatch"))
+    );
+    let sig = b64(&b.key.sign(&msg(&["link", &link, &pk])).to_bytes());
+    let (s, _) = srv
+        .post(
+            &format!("/v1/links/{link}/approve"),
+            Some(&a.access),
+            json!({ "device_public_key": pk, "signature": sig, "sealed": b64(b"x") }),
+        )
+        .await;
+    assert_eq!(s, 400, "signed by someone else's key");
+    // A wrong poll token reveals nothing.
+    assert_eq!(
+        srv.call("GET", &format!("/v1/links/{link}?token=nope"), None, None)
+            .await
+            .0,
+        404
+    );
+}
+
+#[tokio::test]
+async fn linked_devices_share_the_identity_and_each_get_every_message() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let b2 = link_device(&srv, &b, "Laptop").await;
+    // A different Signal identity on a linked device is refused.
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/keys",
+            Some(&b2.access),
+            Some(signal_upload(&b2, &ec_key(9), 1)),
+        )
+        .await;
+    assert_eq!(
+        (s.as_u16(), v["error"].as_str()),
+        (409, Some("identity_mismatch"))
+    );
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/keys",
+            Some(&b2.access),
+            Some(signal_upload(&b2, &ec_key(7), 1)),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["device_id"], 2);
+
+    // A's old device list is stale now.
+    let (s, v) = send(&srv, &a, &b.name, "message", b"x", 60).await;
+    assert_eq!((s.as_u16(), v["devices"].clone()), (409, json!([1, 2])));
+    let mut w1 = ws(&srv, &b.access).await;
+    let mut w2 = ws(&srv, &b2.access).await;
+    let (s, v) = srv.post("/v1/messages", Some(&a.access),
+        json!({ "to": b.name, "kind": "message", "body": b64(b"both"), "ttl": 60, "devices": [1, 2] })).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["id"].as_str().unwrap().to_owned();
+    assert_eq!(next(&mut w1).await.unwrap()["id"], id.as_str());
+    assert_eq!(next(&mut w2).await.unwrap()["id"], id.as_str());
+    // Phone 1 acks; phone 2 still has it until it acks too.
+    srv.post("/v1/messages/ack", Some(&b.access), json!({ "ids": [id] }))
+        .await;
+    assert_eq!(
+        srv.get("/v1/messages", &b.access).await.1["envelopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        srv.get("/v1/messages", &b2.access).await.1["envelopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    srv.post("/v1/messages/ack", Some(&b2.access), json!({ "ids": [id] }))
+        .await;
+    assert_eq!(
+        srv.get("/v1/messages", &b2.access).await.1["envelopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+
+    // Syncing to my own other device: allowed, never to the sending device itself.
+    let (_, v) = srv.get(&format!("/v1/keys/{}", b.name), &b.access).await;
+    let ids: Vec<i64> = v["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["device_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, vec![2]);
+    let (s, v) = srv.post("/v1/messages", Some(&b.access),
+        json!({ "to": b.name, "kind": "message", "body": b64(b"sent transcript"), "ttl": 60, "devices": [2] })).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        next(&mut w2).await.unwrap()["body"],
+        b64(b"sent transcript")
+    );
+    assert_eq!(
+        srv.get("/v1/messages", &b.access).await.1["envelopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    // Receipts to myself are pointless and dropped.
+    let (s, v) = srv.post("/v1/messages", Some(&b.access),
+        json!({ "to": b.name, "kind": "receipt", "body": b64(b"r"), "ttl": 60, "devices": [2] })).await;
+    assert_eq!((s.as_u16(), v.get("id").is_none()), (200, true));
+}
+
+#[tokio::test]
+async fn revoking_a_device_needs_a_fresh_signature_and_cuts_it_off() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let b2 = link_device(&srv, &b, "Old phone").await;
+    srv.call(
+        "PUT",
+        "/v1/keys",
+        Some(&b2.access),
+        Some(signal_upload(&b2, &ec_key(7), 1)),
+    )
+    .await;
+    let mut w2 = ws(&srv, &b2.access).await;
+    let mut w1 = ws(&srv, &b.access).await;
+    // A message waiting only for the old phone.
+    srv.post(
+        "/v1/messages",
+        Some(&a.access),
+        json!({ "to": b.name, "kind": "message", "body": b64(b"q"), "ttl": 60, "devices": [1, 2] }),
+    )
+    .await;
+    let id = next(&mut w1).await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    srv.post("/v1/messages/ack", Some(&b.access), json!({ "ids": [id] }))
+        .await;
+
+    let (cid, nonce) = srv.challenge("revoke").await;
+    let bad = b64(&b.key.sign(&msg(&["revoke", &nonce, &b.device])).to_bytes());
+    let (s, _) = srv
+        .call(
+            "DELETE",
+            &format!("/v1/devices/{}", b2.device),
+            Some(&b.access),
+            Some(json!({ "challenge_id": cid, "signature": bad })),
+        )
+        .await;
+    assert_eq!(s, 400, "signature over another device");
+    let (cid, nonce) = srv.challenge("revoke").await;
+    let sig = b64(&b.key.sign(&msg(&["revoke", &nonce, &b2.device])).to_bytes());
+    let (s, v) = srv
+        .call(
+            "DELETE",
+            &format!("/v1/devices/{}", b2.device),
+            Some(&b.access),
+            Some(json!({ "challenge_id": cid, "signature": sig })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(next(&mut w1).await.unwrap()["kind"], "device_revoked");
+    // The old phone may still read frames already queued (the earlier envelope, the
+    // "revoked" notice), then its socket closes.
+    let mut closed = false;
+    for _ in 0..5 {
+        match next(&mut w2).await {
+            None => {
+                closed = true;
+                break;
+            }
+            Some(f) => assert_ne!(f["type"], "security", "a revoked device hears nothing new"),
+        }
+    }
+    assert!(closed, "the revoked device's socket is closed");
+    assert_eq!(srv.get("/v1/me", &b2.access).await.0, 401);
+    assert_eq!(
+        srv.get("/v1/devices", &b.access).await.1["devices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // Its keys are gone and senders must drop it.
+    let (s, v) = send(&srv, &a, &b.name, "message", b"x", 60).await;
+    assert_eq!(s, 200, "{v}");
+    // The envelope only it still needed is gone too.
+    let mut c = <sqlx::PgConnection as sqlx::Connection>::connect(&owner_url())
+        .await
+        .unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM envelopes WHERE id = $1::uuid")
+        .bind(&id)
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn signing_out_revokes_the_device() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let b2 = link_device(&srv, &b, "Spare").await;
+    srv.call(
+        "PUT",
+        "/v1/keys",
+        Some(&b2.access),
+        Some(signal_upload(&b2, &ec_key(7), 1)),
+    )
+    .await;
+    assert_eq!(
+        srv.post("/v1/auth/logout", Some(&b2.access), json!({}))
+            .await
+            .0,
+        200
+    );
+    // Nobody keeps encrypting for a device that wiped its keys.
+    let (s, v) = send(&srv, &a, &b.name, "message", b"x", 60).await;
+    assert_eq!(s, 200, "{v}");
+    let (cid, nonce) = srv.challenge("login").await;
+    let sig = b64(&b2.key.sign(&msg(&["login", &nonce, &b2.device])).to_bytes());
+    let (s, _) = srv
+        .post(
+            "/v1/auth/session",
+            None,
+            json!({ "device_id": b2.device, "challenge_id": cid, "signature": sig }),
+        )
+        .await;
+    assert_eq!(s, 401);
+}
+
+#[tokio::test]
+async fn at_most_five_devices() {
+    let srv = server().await;
+    let u = register(&srv, "five").await;
+    for i in 0..4 {
+        link_device(&srv, &u, &format!("d{i}")).await;
+    }
+    let key = new_key();
+    let pk = b64(key.verifying_key().as_bytes());
+    let v = srv
+        .post(
+            "/v1/links",
+            None,
+            json!({ "device_public_key": pk, "name": "sixth" }),
+        )
+        .await
+        .1;
+    let link = v["link_id"].as_str().unwrap().to_owned();
+    let sig = b64(&u.key.sign(&msg(&["link", &link, &pk])).to_bytes());
+    let (s, v) = srv
+        .post(
+            &format!("/v1/links/{link}/approve"),
+            Some(&u.access),
+            json!({ "device_public_key": pk, "signature": sig, "sealed": b64(b"x") }),
+        )
+        .await;
+    assert_eq!(
+        (s.as_u16(), v["error"].as_str()),
+        (409, Some("too_many_devices"))
+    );
+}

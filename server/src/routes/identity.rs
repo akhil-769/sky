@@ -51,7 +51,7 @@ pub async fn challenge(
         .hit(&format!("challenge:{}", client_ip(&ci)), 60, MINUTE)?;
     if !matches!(
         req.purpose.as_str(),
-        "register" | "login" | "refresh" | "recover" | "delete"
+        "register" | "login" | "refresh" | "recover" | "delete" | "revoke"
     ) {
         return Err(ApiError::BadRequest("bad_purpose"));
     }
@@ -382,11 +382,15 @@ pub async fn revoke_session(tx: &mut Tx, session: Uuid, reason: &str) -> Result<
     Ok(())
 }
 
+/// Sign out: this device wipes its keys, so it's revoked too. Otherwise people would
+/// keep encrypting for a device that can never read again.
 pub async fn logout(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> {
-    let mut tx = db::begin_as(&st.db, me.account).await?;
+    let mut tx = db::begin_system(&st.db).await?;
     revoke_session(&mut tx, me.session, "logout").await?;
+    let mut sessions = super::devices::revoke_device(&mut tx, me.device, "signed_out").await?;
     tx.commit().await?;
-    st.hub.drop_sessions(&[me.session]);
+    sessions.push(me.session);
+    st.hub.drop_sessions(&sessions);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -540,8 +544,10 @@ pub async fn recover(
             e => e.into(),
         })?;
     let (_, tokens) = auth::open_session(&mut tx, account, device).await?;
+    let frame = super::devices::record_event(&mut tx, account, "recovered", None).await?;
     tx.commit().await?;
     st.hub.drop_sessions(&sessions);
+    super::devices::announce(&st, account, &frame);
     let mut body = auth::token_json(&tokens);
     body["username"] = json!(name);
     body["sky_id"] = json!(sky_id);
