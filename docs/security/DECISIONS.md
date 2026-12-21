@@ -130,3 +130,42 @@ without a commercial licence.
 - Contributions are accepted under the same licence.
 **Not legal advice:** before release, have a lawyer confirm the app-store distribution
 terms and how the obligations above are met.
+
+## ADR-014 — Interim 1:1 encryption: NaCl `box` until libsignal (Phase 3 → 4)
+**Context:** Phase 3 delivers real messages, but libsignal (with its native bindings,
+prekeys and session storage) is Phase 4 work. The spec forbids the server seeing
+plaintext, and forbids homemade crypto.
+**Decision:** for Phase 3 only, messages are sealed with NaCl `box` (X25519 +
+XSalsa20-Poly1305) from tweetnacl-js. It is a well-studied, audited construction used as
+designed, not a new protocol.
+- Each device has an X25519 key in the OS keystore. Its public half is **signed by the
+  device's Ed25519 identity key** (`SKY-v1|kx|<device>|<key>`), and the server checks the
+  signature before storing it. The recipient checks it again before using it, so the
+  server can't swap keys without the signature failing. A different identity key for a
+  peer shows a "security key changed" notice.
+- Plaintext is padded to 256-byte blocks before sealing, to hide exact lengths.
+- Voice notes are sealed with `secretbox` under a fresh random key per note; the key
+  travels only inside the encrypted message.
+- Every decrypted message is validated against a strict schema before it touches app
+  state, and a peer can only edit or delete its own messages.
+**Limits, stated in the app and the threat model:**
+- **No forward secrecy and no post-compromise security.** Anyone who later steals a
+  device's X25519 secret can decrypt past messages they captured in transit.
+- **Sender identity is visible to the server** on queued envelopes (no sealed sender).
+- No safety-number verification UI yet; trust is on first use plus the change notice.
+**Exit:** Phase 4 replaces this with libsignal (X3DH/PQXDH + Double Ratchet, sealed
+sender, safety numbers). The X25519 key and `tweetnacl` are then removed.
+
+## ADR-015 — Ghost Mode is enforced by the relay, not just the app
+**Decision:** each person tells the server only three yes/no choices per connection:
+share read receipts, share typing, and Close Circle (may see "active now"). The relay
+forwards a receipt or typing signal only when **both** people allow it, and answers
+`/v1/active` only for people whose Close Circle includes the asker *and* who have a live
+socket at that moment. A dropped receipt still answers "accepted", so the sender can't
+probe the other side's setting. Nothing about presence is stored: "active" is computed
+from open sockets and forgotten when they close. Removing or blocking a connection
+deletes both sides' grants.
+**Also:** anything a person views while receipts are off is never receipted later, so
+turning receipts on can't reveal past reads. The app closes its socket when it goes to
+the background, so "active" means "has SKY open".
+

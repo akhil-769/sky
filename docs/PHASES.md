@@ -5,8 +5,8 @@ Work goes one phase at a time, with a review stop at the end of each.
 | # | Phase | Status |
 |---|---|---|
 | 1 | Product design: brand, design system, navigation, onboarding, all main screens, interactive prototype | Done, reviewed |
-| 2 | Identity: device keys, username service, SKY ID, QR, pairing, requests, CI security pipeline | **Done: awaiting review** |
-| 3 | Messaging: real-time 1:1 over WebSockets, replies, reactions, voice notes, Ghost Mode server rules | |
+| 2 | Identity: device keys, username service, SKY ID, QR, pairing, requests, CI security pipeline | Done, reviewed |
+| 3 | Messaging: real-time 1:1 over WebSockets, replies, reactions, voice notes, Ghost Mode server rules | **Done: awaiting review** |
 | 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | |
 | 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | |
 | 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | |
@@ -15,6 +15,74 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 9 | Groups: MLS, invites, roles, group safety | |
 | 10 | Key transparency, backend hardening | |
 | 11 | Testing & release: MASTG/MobSF, pen test, independent crypto audit, bug bounty | |
+
+## Phase 3 deliverables
+
+| Deliverable | Where |
+|---|---|
+| Relay: keys, envelopes, acks, blobs, Ghost grants, presence (RLS) | `server/migrations/0002_messaging.sql`, `server/src/routes/messaging.rs` |
+| WebSocket hub: auth frame, live push, typing, revocation closes sockets | `server/src/hub.rs`, `server/src/routes/ws.rs` |
+| Interim E2EE: signed X25519 keys, padding, sealed blobs | `src/features/security/interimBox.ts`, ADR-014 |
+| Wire protocol with strict validation | `src/features/messaging/protocol.ts` |
+| Messenger: send/receive, status, retry, receipts, typing, presence, grant sync | `src/features/messaging/MessengerProvider.tsx`, `src/net/relay.ts` |
+| Real chats in the UI; Message button and Close Circle on connections | `chat/[id].tsx`, `people.tsx`, `ghost.tsx` |
+| Voice notes (mic asked on tap, encrypted blob, decrypt on play) | `src/features/media/`, `VoiceBubble.tsx` |
+| Ghost Mode enforced by the server | ADR-015, `server/README.md` |
+| Threat model, privacy dashboard and permissions updated | `docs/security/`, `privacy.tsx`, `permissions.tsx` |
+
+### How it was verified
+- **Server:** 9 unit tests and 22 end-to-end tests over real HTTP and WebSockets against
+  PostgreSQL as `sky_app`. New ones cover: message keys must be signed and are only shown
+  to connections; live delivery then deletion on ack (and the offline queue); size, TTL
+  and unauthenticated-socket rejections; expired envelopes never delivered and purged;
+  receipts and typing need both people's consent and are wiped on disconnect; "active"
+  only for Close Circle and only while connected; blobs only reach the two people (413
+  over 2 MiB); recovery closes the old phone's socket; RLS hides envelopes from senders.
+- **Client:** 78 Jest tests (27 for messaging: sealing round trips, tampering, wrong key,
+  padding, protocol validation, voice packing).
+- **Browser run, two real users, 20/20 checks:** connect → message from People →
+  delivered → recipient sees it live → no read or typing under default Ghost Mode → reply,
+  reaction, edit, delete-for-everyone sync → both share receipts and typing → read and
+  typing appear → one goes invisible again → no new read → voice note recorded (fake
+  mic), sent, decrypted and played → no plaintext in any socket frame. Screens:
+  `docs/screens/phase3-*.png`.
+  The run found and fixed four bugs: a first message from a brand-new connection was
+  dropped; messages read while invisible were receipted later when receipts were turned
+  on; a stale-state race delayed receipts; toggles didn't report on/off to screen readers on web.
+- **Native build:** the Android Hermes bundle exports. **Not yet run on a physical
+  device:** recording, playback and the background socket close are untested on phones.
+
+### Still prototype or interim after Phase 3
+- **Encryption is interim** (ADR-014): no forward secrecy, server sees who talks to whom.
+  Every real chat says so. libsignal replaces it in Phase 4.
+- Messages live in memory only; closing SKY clears them (SQLCipher in Phase 4).
+- One device per account. No push yet, so messages arrive when SKY is open (Phase 8).
+- Demo chats, demo friends, message requests from strangers, polls, VIBE, groups,
+  photos and files are still sample or prototype features, labelled as such.
+- Voice "listen once" and playback speed are not built yet.
+
+### Hosting proposal (needs your decision)
+The server is one Rust binary plus PostgreSQL 16. It relies on custom roles, FORCE RLS and
+per-transaction settings, and keeps sockets and rate limits in memory, so for now it must
+run as **one instance**.
+
+| Option | Good | Watch out |
+|---|---|---|
+| **A. One EU VM** (e.g. Hetzner or OVH): binary + Caddy (automatic TLS 1.3) + Postgres on the same or a second VM, encrypted nightly backups to object storage | Cheapest; full control of Postgres roles and RLS; EU data residency; no extra processors of user data | We run OS patching, backups and monitoring ourselves |
+| **B. Container PaaS + managed Postgres** (e.g. Fly.io, Render, Railway) | Less ops; TLS and deploys handled | Check the managed Postgres allows `CREATE ROLE` and FORCE RLS; WebSocket idle limits; more third parties in the data path |
+| **C. AWS / GCP** (container service + RDS / Cloud SQL + load balancer) | Scales; mature IAM, KMS and audit logs | Most cost and setup; overkill for one instance |
+
+**Recommendation: A for staging now, revisit at Phase 10** (when the hub and rate limits
+move to a shared store and we can scale out). Before any deployment: a domain, TLS 1.3
+only, the real client IP passed from the proxy, `SKY_SERVER_SECRET` in the host's secret
+store (never in git), and the database not reachable from the internet. Nothing will be
+deployed until you choose.
+
+### Open questions for review
+1. Hosting: A, B or C above, and which region?
+2. Message keeping: memory-only until Phase 4 means closing SKY loses chats. Acceptable
+   for now, or should Phase 4's encrypted database come first?
+3. GIF provider (Phase 6), still open.
 
 ## Phase 2 deliverables
 
@@ -60,10 +128,10 @@ reset on relaunch until the encrypted DB (Phase 4).
 | Registration limit | **Changed:** 10 → 30 per hour per IP | Schools, campuses and mobile carriers share one public IP between many real people. 30 still stops bulk sign-ups from one machine. Attestation comes in Phase 11. Tested. |
 | Other limits | **Keep** as in `server/README.md` | Directory 30/min/device, pairing 5 misses/10 min, recovery 10/hour/IP plus doubling backoff. Each is tested. |
 
-### Open questions for review
+### Open questions (Phase 2 review)
 1. ~~libsignal licence~~: **decided, SKY is AGPL-3.0-only** (ADR-013).
-2. GIF provider (Phase 6), still open.
-3. Hosting: Phase 3 needs a real deployment (TLS, managed Postgres, secrets). Where?
+2. GIF provider (Phase 6): carried into Phase 3's questions.
+3. Hosting: proposal in Phase 3 above.
 
 ## Phase 1 deliverables
 

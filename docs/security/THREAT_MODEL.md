@@ -89,6 +89,25 @@ Each control below is covered by a test in `server/tests/api.rs`,
 | Camera misuse | Permission asked only when the person taps “Scan with camera”. Pasting a link works without it. |
 | Supply chain | CI pins actions to commit SHAs and runs gitleaks over full history, `npm audit`, `cargo audit` and an SPDX SBOM. |
 
+## 5c. Phase 3 controls (1:1 relay + client)
+
+Tested in `server/tests/api.rs` (22 tests), `__tests__/messaging.test.ts` and the
+two-user browser run in `docs/PHASES.md`.
+
+| Threat | Control |
+|---|---|
+| Server reads messages | Sealed on the phone (ADR-014). The relay stores and forwards opaque bytes ≤ 64 KiB. A browser check confirms no plaintext in socket frames. |
+| Server or attacker swaps a peer's key | Message keys are signed by the device identity key; checked on upload and again on the recipient's phone. A changed identity shows a notice in the chat. |
+| Malformed or hostile ciphertext | Decrypt failure or schema failure → dropped. Strict validation of ids, lengths, TTLs, emoji and voice metadata. Peers can only edit or delete their own messages. |
+| Messages to strangers / spam | Send and key lookup need an accepted connection (404 otherwise). 120 sends/min/account. |
+| Reading someone else's queue | RLS: only the recipient can read or delete an envelope; the sender can only insert. Tested from SQL as `sky_app`. |
+| Undelivered data lingering | TTL 5 s–7 days set by the sender's chat timer. Expired envelopes are never served and are purged by the sweeper. Delivered envelopes are deleted on ack. |
+| Voice notes | Opaque blobs ≤ 2 MiB, readable only by the two accounts, `Cache-Control: no-store`, expire with the chat timer. Playback cache file deleted after use. |
+| Presence / receipt leakage | Ghost rules at the relay (ADR-015). Mutual opt-in for receipts and typing; Close Circle and a live socket for "active". Nothing stored. |
+| Stolen session keeps a live socket | Socket auth expires with the session: revocation (logout, refresh reuse, recovery, deletion) closes it at once, and a 60 s check catches anything else. |
+| Socket abuse | Auth within 10 s, 16 KiB frames, 60 typing signals/min, bounded per-socket queue. |
+| Microphone | Asked only when the person taps Voice; denial changes nothing else. Background recording off. |
+
 ### Elevated database access (`sky.system`)
 
 These are the only places that lift RLS, each for one transaction:
@@ -96,9 +115,20 @@ token lookup (`auth.rs`), registration, sign-in device lookup, refresh, recovery
 (`routes/identity.rs`), connecting two accounts (accept, mutual request, pairing), removing a
 connection, blocking (it clears the other side's rows), QR token lookup, pairing redemption,
 the block check (`db::blocked_between`), account deletion, and the expiry sweeper.
+Phase 3 adds: the connection check before sending or fetching keys, the mutual-grant
+check for receipts and typing, and the Close Circle check for "active".
 
 ## 6. Known gaps (tracked)
-- No message encryption yet (Phases 3–4). The UI states this on every chat.
+- **Interim encryption has no forward secrecy** (ADR-014). A stolen X25519 secret
+  decrypts captured past traffic. Fixed by libsignal in Phase 4. Each real chat says so.
+- **The relay sees metadata:** who messages whom, when, envelope sizes (padded to 256 B)
+  and whether it's a receipt. Sealed sender arrives in Phase 4.
+- **Messages are memory-only on the phone** until SQLCipher (Phase 4): once acked they
+  exist nowhere, and closing the app loses them. Stated in each real chat.
+- **One relay process:** the socket hub and limits are in memory. Several instances
+  would need a shared bus (Phase 10).
+- **One device per account:** envelopes go to the account; multi-device is Phase 4.
+- No reporting flow for real messages yet (Phase 4/5).
 - Lock screens and Vault are UI-only and accept any PIN (labelled).
 - libsignal licensing decision pending (ADR-002).
 - **Registration Lock vs a stolen database:** someone holding a copy of the database could

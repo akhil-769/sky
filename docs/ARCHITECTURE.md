@@ -48,7 +48,11 @@ features/                 Domain modules — pure logic first, UI components sec
   identity/               device key (Ed25519), SKY ID fingerprint, recovery/PIN verifiers,
                           session engine (challenge signing, single-flight refresh),
                           typed server API, username rules, account sheets
-  messaging/              types, expiry rules, previews, MessageBubble, VibeWave
+  messaging/              wire protocol + validation, MessengerProvider (keys, relay,
+                          send/receive, receipts, typing, presence), types, expiry,
+                          previews, MessageBubble, VoiceBubble, VibeWave
+  security/               interim NaCl box (ADR-014): signed X25519 keys, padding, blobs
+  media/                  voice recording, packing, playback (cache file deleted after)
   ghost/                  Ghost Mode policy (single source of truth for visibility)
   vibe/                   patterns, consent/cooldown check, local preview
   avatar/                 SKY Self config schema + sanitiser, SVG renderer, creator UI
@@ -57,16 +61,16 @@ features/                 Domain modules — pure logic first, UI components sec
   onboarding/             onboarding draft (memory only)
 state/                    In-memory app state. Replaced by encrypted DB in Phase 4.
 storage/                  OS keystore wrapper: the only persistent storage today
-net/                      HTTP transport to the SKY server (JSON, timeout, no cookies)
+net/                      HTTP transport (JSON + raw bytes, timeout, no cookies) and the
+                          relay WebSocket (auth frame, ping, jittered backoff)
 ui/                       Design system: tokens, themes, ThemeProvider, components
 lib/                      base32, secure random, time helpers
 data/                     Sample conversations for the prototype
 ```
 
-Planned additional modules (kept separate as the spec requires): `crypto/` (libsignal +
-MLS bindings), SQLCipher under `storage/`, WebSockets, pinning and proxy/Tor under `net/`,
-`push/` (FCM/APNs registration, content-free wake-ups), `media/` (EXIF stripping,
-per-file keys, secure temp files).
+Planned additional modules (kept separate as the spec requires): libsignal + MLS under
+`security/`, SQLCipher under `storage/`, pinning and proxy/Tor under `net/`, `push/`
+(FCM/APNs registration, content-free wake-ups), and EXIF stripping in `media/`.
 
 ### Data flow (target)
 
@@ -81,7 +85,22 @@ recipient device ◀─ fetch + decrypt ◀─ content-free push wake-up ◀─�
 Expiry is computed from **send time** on every device and the server; reading never
 resets it. The server deletes queued ciphertext at expiry even if undelivered.
 
-## 4. Phase 2 reality
+## 4. Phase 3 reality
+
+- **Real 1:1 chats** with connections: text, replies, reactions, edits, deletes,
+  stickers, timer changes and voice notes, sealed on the phone (ADR-014) and relayed by
+  the server, live over a WebSocket or from the queue on reconnect.
+- **Flow:** compose → wire op (validated) → pad → `box` with the peer's verified key →
+  `POST /v1/messages` (TTL = chat timer) → relay pushes to the recipient's socket or
+  queues it → recipient decrypts, validates, applies → acks → server deletes it and tells
+  the sender "delivered".
+- **Ghost Mode at the relay** (ADR-015): receipts and typing only if both share;
+  "active now" only for Close Circle with SKY open. The socket closes in the background.
+- Messages are kept in memory only (ADR-003) until SQLCipher in Phase 4.
+- Android now also declares `RECORD_AUDIO`, asked only when the person taps Voice.
+- Demo chats and demo friends remain and are labelled; they never touch the network.
+
+## 4a. Phase 2 reality (identity, unchanged)
 
 - **Identity is real.** The phone makes an Ed25519 device key from the OS CSPRNG. The
   private half lives only in the OS keystore. The server stores the public key and
@@ -99,7 +118,8 @@ resets it. The server deletes queued ciphertext at expiry even if undelivered.
 - **Still prototype** (labelled in the UI): chats and message requests use sample data
   and are not encrypted or sent; lock screens and Vault accept any PIN.
 - Android: `allowBackup=false`; declares `VIBRATE` and `CAMERA` (QR scanning, asked on
-  tap). Contacts, location, storage, mic and overlay are blocked. OTA updates disabled.
+  tap), and from Phase 3 `RECORD_AUDIO` (voice notes, asked on tap). Contacts, location,
+  storage and overlay are blocked. OTA updates disabled.
 - **Web preview** has no keystore: identity is held in memory and lost on reload. It is
   a design preview, not a supported client.
 
@@ -117,8 +137,9 @@ recover    new key; sign("SKY-v1|recover|nonce|username|newpk") + verifiers
 
 ## 5. Backend modules
 
-Built in Phase 2 (`server/`): modules 1–6 and the recovery / Registration Lock / deletion
-parts of 17. The rest are planned.
+Built (`server/`): modules 1–6 and the recovery / Registration Lock / deletion parts of
+17 (Phase 2); module 7 without sealed sender, the voice-note part of 9, and the queue and
+blob parts of 11 (Phase 3). The rest are planned.
 
 | # | Module | Notes |
 |---|---|---|

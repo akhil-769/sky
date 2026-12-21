@@ -19,8 +19,12 @@ CI runs four dependency and secret gates on every push (`.github/workflows/ci.ym
 | Client | `expo-secure-store` | Keychain / Android Keystore |
 | Server | `ed25519-dalek` 3 / `curve25519-dalek` 5.1 | Signature verification (`verify_strict`) |
 | Server | `argon2` 0.5, `sha2`, `hmac`, `subtle` | Password hash, digests, MAC, constant-time compare |
+| Client | `tweetnacl` 1.0.3 | **Interim** message encryption (X25519 + XSalsa20-Poly1305 `box`/`secretbox`), Phase 3 only. ADR-014 |
+| Client | `expo-audio`, `expo-file-system` | Voice note recording and playback (no crypto) |
 
-The noble libraries have had independent audits and have no dependencies.
+The noble libraries have had independent audits and have no dependencies. tweetnacl-js
+was audited by Cure53 (2017), has no dependencies, and its PRNG is wired to the OS CSPRNG
+(`expo-crypto`) at import.
 The dalek crates are the de-facto Rust Ed25519 implementation.
 
 ## Triage log

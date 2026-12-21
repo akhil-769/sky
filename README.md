@@ -3,10 +3,12 @@
 A privacy-first messenger for Gen Z: expressive like a sticker app, private like Signal,
 with a look of its own. **You start invisible.**
 
-> **Status: Phase 2: real identity.** Accounts, device keys, usernames, QR, pairing
-> codes, requests, blocks and recovery run against the SKY server. Chats are still a
-> local prototype: nothing is encrypted or sent yet. Every screen says what is real.
-> See [`docs/PHASES.md`](docs/PHASES.md).
+> **Status: Phase 3: real 1:1 messaging.** Accounts, connections and end-to-end
+> encrypted 1:1 chats (text, replies, reactions, edits, deletes, stickers, timers, voice
+> notes) run against the SKY server, with Ghost Mode enforced there too. The encryption
+> is an **interim** scheme without forward secrecy until the Signal protocol lands in
+> Phase 4, and messages live only in the phone's memory until then. Demo chats are still
+> labelled as such. See [`docs/PHASES.md`](docs/PHASES.md).
 
 ## Run it
 
@@ -36,6 +38,8 @@ and camera need a development build (`npx expo run:android` / `run:ios`). The we
 preview keeps your identity in memory only, so a reload signs you out.
 
 ![Phase 2 identity screens](docs/screens/phase2-identity.png)
+
+<img src="docs/screens/phase3-read-typing.png" width="260" alt="Phase 3: typing and read receipts shown only when both people share them"> <img src="docs/screens/phase3-voice.png" width="260" alt="Phase 3: an encrypted voice note, decrypted on tap">
 
 ## Docs
 - [Architecture](docs/ARCHITECTURE.md)
