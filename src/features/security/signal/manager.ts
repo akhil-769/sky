@@ -47,6 +47,7 @@ const ONE_TIME = 100;      // EC one-time prekeys kept on the server
 const KYBER_ONE_TIME = 20; // ML-KEM one-time prekeys (each record is ~5 KB)
 const REFILL_BELOW = 25;
 const KEEP_SIGNED = 3;
+const ROTATE_SIGNED_MS = 2 * 86_400_000;
 
 type B64 = { enc(b: Bytes): string; dec(s: string): Bytes };
 
@@ -120,10 +121,20 @@ export class SignalManager {
     await this.setDevice(r.device_id);
   }
 
+  /** App start / return to foreground: register or top up, and rotate the signed prekey every 2 days. */
+  async maintain(now = Date.now()): Promise<void> {
+    await this.ensureReady();
+    const last = await this.store.getKv('spk_rotated_at');
+    const at = last ? Number(strFromU8(last)) : 0;
+    if (!at) await this.store.setKv('spk_rotated_at', strToU8(String(now))); // first upload just made one
+    else if (now - at > ROTATE_SIGNED_MS) await this.rotateSignedPreKey(now);
+  }
+
   /** Rotate the signed prekey (Signal does this every few days). Old ones are kept briefly. */
-  rotateSignedPreKey(): Promise<void> {
+  rotateSignedPreKey(now = Date.now()): Promise<void> {
     return this.serial(async () => {
       await this.loadLocal();
+      await this.store.setKv('spk_rotated_at', strToU8(String(now)));
       const spk = await this.core.newSignedPreKey(this.local!.identityKeyPair, (await this.store.maxLocalKeyId('signed')) + 1, Date.now());
       await this.store.saveLocalKey('signed', spk.id, spk.record);
       await this.api.upload({ ...this.identityFields(), signed_prekey: { id: spk.id, public_key: this.b64.enc(spk.publicKey), signature: this.b64.enc(spk.signature) } });

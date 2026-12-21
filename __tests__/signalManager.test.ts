@@ -164,4 +164,18 @@ describe('SignalManager', () => {
     await bob.m.ensureReady();
     expect([store.ec.length, store.ky.length]).toEqual([100, 20]);
   });
+
+  it('rotates the signed prekey every two days, and old messages still decrypt', async () => {
+    const dir = new Directory();
+    const alice = await client(dir, 'alice'), bob = await client(dir, 'bob');
+    const t0 = Date.now();
+    await bob.m.maintain(t0);
+    const first = dir.accounts.get('bob')!.get(1)!.signed!.id;
+    const m1 = await alice.m.encrypt('bob', enc('sent before rotation'));
+    await bob.m.maintain(t0 + 86_400_000); // one day: no rotation
+    expect(dir.accounts.get('bob')!.get(1)!.signed!.id).toBe(first);
+    await bob.m.maintain(t0 + 3 * 86_400_000);
+    expect(dir.accounts.get('bob')!.get(1)!.signed!.id).toBeGreaterThan(first);
+    expect(dec(await bob.m.decrypt('alice', m1.body))).toBe('sent before rotation'); // old signed key kept
+  });
 });

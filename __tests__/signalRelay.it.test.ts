@@ -12,6 +12,8 @@ import { SignalStore } from '@/features/security/signal/store';
 import { SignalManager } from '@/features/security/signal/manager';
 import { createDeviceKey, signProof, verifyProof, type DeviceKey } from '@/features/identity/deviceKey';
 import { b64url, fromB64url } from '@/lib/b64';
+import { signalSend } from '@/features/messaging/signalSend';
+import { ApiError } from '@/net/api';
 
 jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(jest.requireActual('crypto').randomBytes(n)) }));
 
@@ -65,14 +67,12 @@ async function signalClient(a: Acct) {
 }
 
 async function send(from: Acct, m: SignalManager, to: string, text: string) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const { body, devices } = await m.encrypt(to, new TextEncoder().encode(text));
+  // The app's own send path: on device_mismatch, fresh bundles and one retry.
+  await signalSend(m, to, new TextEncoder().encode(text), async (body, devices) => {
     const r = await call<any>('POST', '/v1/messages', from.token, { to, kind: 'message', body: b64url(body), ttl: 300, devices });
-    if (r.status === 200) return;
-    if (r.json.error !== 'device_mismatch') throw new Error(JSON.stringify(r.json));
-    await m.resetSession(to); // their devices changed: fetch fresh bundles and retry
-  }
-  throw new Error('send failed');
+    if (r.status !== 200) throw new ApiError(r.status, r.json.error);
+    return r.json;
+  });
 }
 
 async function receive(me: Acct, m: SignalManager) {

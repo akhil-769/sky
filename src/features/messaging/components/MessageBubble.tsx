@@ -27,6 +27,8 @@ export type BubbleCtx = {
   findMessage: (id: string) => Message | undefined;
   onLongPress: (m: Message) => void;
   onVote: (m: Message, optionId: string) => void;
+  /** Real chats: open the safety number from a key-change notice. */
+  onKeyChange?: () => void;
   onReact: (m: Message, emoji: string) => void;
   onReplayVibe: (pattern: string) => void;
   /** Real chats: fetch and decrypt a voice note. */
@@ -42,12 +44,16 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
   const mine = m.from === 'me';
 
   if (m.kind === 'event') {
-    return (
-      <View style={{ alignSelf: 'center', marginVertical: 10, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: p.meta + '66', flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-        {m.event === 'screenshot' ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.accent }} /> : null}
-        <T v="label" color={p.meta} style={{ letterSpacing: 0.8 }}>{m.event === 'screenshot' ? m.text.replace(/^chaos/, ctx.nameOf(m.from)) : m.text}</T>
+    const pill = (
+      <View style={{ alignSelf: 'center', marginVertical: 10, paddingHorizontal: 12, paddingVertical: 6, borderRadius: m.event === 'keyChange' ? 14 : 999, borderWidth: 1, borderColor: (m.event === 'keyChange' ? p.accent : p.meta) + '66', flexDirection: 'row', gap: 6, alignItems: 'center', maxWidth: '92%' }}>
+        {m.event === 'screenshot' || m.event === 'keyChange' ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.accent }} /> : null}
+        <T v="label" color={p.meta} style={{ letterSpacing: 0.8, flexShrink: 1 }}>{m.event === 'screenshot' ? m.text.replace(/^chaos/, ctx.nameOf(m.from)) : m.text}</T>
       </View>
     );
+    if (m.event === 'keyChange' && ctx.onKeyChange) {
+      return <Press onPress={ctx.onKeyChange} accessibilityRole="button" accessibilityHint="Opens the safety number" style={{ alignSelf: 'center' }}>{pill}</Press>;
+    }
+    return pill;
   }
 
   const align = mine ? 'flex-end' : 'flex-start';

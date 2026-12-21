@@ -134,7 +134,7 @@ export type RegisterInput = {
 
 type RecoverResult = { ok: true } | { ok: false; needPin: true; salt: Uint8Array; kdf: PinKdf };
 
-type Session = {
+export type Session = {
   status: SessionStatus;
   /** Set when the server stopped recognising this phone (restored elsewhere, deleted, revoked). */
   revoked: boolean;

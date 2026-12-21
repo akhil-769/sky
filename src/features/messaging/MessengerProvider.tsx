@@ -1,14 +1,17 @@
 /**
- * Real 1:1 messaging (Phase 3).
+ * Real 1:1 messaging: Signal protocol end to end (Phase 4, ADR-017).
  *
- * Owns this device's message key, the relay socket, peer key verification,
- * encryption and decryption, delivery and read status, typing, the Ghost Mode grant
- * sync and "active now". Screens talk to it through `useMessenger()`.
+ * Owns this device's Signal sessions (through SignalManager), the relay socket,
+ * delivery and read status, typing, the Ghost Mode grant sync and "active now".
+ * Screens talk to it through `useMessenger()`.
  *
  * Trust rules:
- * - Every envelope is untrusted: decrypted with the sender's *verified* key, then
- *   validated by `decodeWire`, else dropped. A peer can only edit or delete its own
- *   messages (enforced in the store).
+ * - Every envelope is untrusted: decrypted by libsignal (which authenticates the
+ *   sender's session), then validated by `decodeWire`, else dropped. A peer can only
+ *   edit or delete its own messages (enforced in the store).
+ * - A person's identity key is trusted on first use. A change is shown in the chat;
+ *   if I had verified them, sending stays blocked until I look at the new safety
+ *   number and approve it.
  * - Expiry uses the server's send time and expiry, not the sender's claim.
  * - Receipts and typing are sent only if *my* Ghost settings allow them for that
  *   person. The server separately requires both sides to allow them.
@@ -20,25 +23,34 @@ import { b64url, fromB64url } from '@/lib/b64';
 import { secureRandomBytes } from '@/lib/random';
 import { ApiError, requestBytes } from '@/net/api';
 import { Relay, type RelayFrame, type RelayStatus } from '@/net/relay';
-import { KEYS, getSecure, setSecure } from '@/storage/secure';
 import { DEFAULT_AVATAR, sanitizeAvatar } from '@/features/avatar/config';
 import { enabledFor } from '@/features/ghost/policy';
-import { verifyProof } from '@/features/identity/deviceKey';
 import { useSession } from '@/features/identity/session';
 import type { Profile } from '@/features/identity/types';
-import { createKx, kxFromSecret, open, openBlob, seal, sealBlob, type KxKeyPair } from '@/features/security/interimBox';
+import { openBlob, sealBlob } from '@/features/media/blobCrypto';
+import { createAppSignal, e2eeAvailable } from '@/features/security/signal/appSignal';
+import { UntrustedIdentityError, type IdentityEvent, type SignalManager } from '@/features/security/signal/manager';
+import { std } from '@/features/security/signal/bridge';
 import { peerId, useActions, useAppState } from '@/state/store';
 import type { State } from '@/state/types';
 import { packVoice, unpackVoice } from '@/features/media/packing';
 import { strFromU8 } from './utf8';
 import { decodeWire, encodeWire, type Wire, type WireBody } from './protocol';
+import { signalSend } from './signalSend';
 import type { Message } from './types';
 
-type PeerKey = { kx: Uint8Array; identity: string };
 type Grants = { receipts: boolean; typing: boolean; active: boolean };
+
+/** 'unavailable': no libsignal here (web preview, Expo Go). Real chats need the app. */
+export type E2eeState = 'starting' | 'ready' | 'unavailable' | 'error';
+export type SafetyInfo = { digits: string; qr: string; verified: boolean; needsApproval: boolean };
+
+/** QR payload for safety numbers: versioned prefix + libsignal's scannable bytes. */
+export const SAFETY_QR_PREFIX = 'SKYSN1:';
 
 export type Messenger = {
   status: RelayStatus;
+  e2ee: E2eeState;
   /** username → typing until (ms). Only ever filled when both sides allow typing. */
   typing: Record<string, number>;
   /** usernames whose Close Circle includes me and who are in SKY right now. */
@@ -57,6 +69,13 @@ export type Messenger = {
   markSeen: (chatId: string) => void;
   setViewing: (chatId: string | null) => void;
   refreshConnections: () => Promise<Set<string>>;
+  /** Safety number with someone, or null before any key of theirs was seen. */
+  safety: (username: string) => Promise<SafetyInfo | null>;
+  /** Check a scanned safety QR; marks them verified if it matches. */
+  verifyScan: (username: string, scanned: string) => Promise<boolean>;
+  setVerified: (username: string, on: boolean) => Promise<void>;
+  /** Accept their new key after a change (unblocks sending). */
+  approveKey: (username: string) => Promise<void>;
 };
 
 const Ctx = createContext<Messenger | null>(null);
@@ -71,6 +90,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<RelayStatus>('offline');
   const [typing, setTypingMap] = useState<Record<string, number>>({});
   const [active, setActive] = useState<string[]>([]);
+  const [e2ee, setE2ee] = useState<E2eeState>(() => (e2eeAvailable() ? 'starting' : 'unavailable'));
 
   // Callbacks below run long after render; they read the latest state through refs.
   // Layout effects run before any screen's passive effects, so screens never see stale state.
@@ -79,8 +99,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const sessionRef = useRef(session);
   useLayoutEffect(() => { sessionRef.current = session; }, [session]);
 
-  const kx = useRef<KxKeyPair | null>(null);
-  const peers = useRef(new Map<string, PeerKey>());
+  const signal = useRef<Promise<SignalManager> | null>(null);
   const sentEnvelopes = useRef(new Map<string, { chatId: string; msgId: string }>());
   const receipted = useRef(new Set<string>());
   const viewing = useRef<string | null>(null);
@@ -91,34 +110,31 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const relay = useRef<Relay | null>(null);
   const call = useCallback(<T,>(m: string, p: string, b?: unknown) => sessionRef.current.call<T>(m, p, b), []);
 
-  // ---- keys -------------------------------------------------------------------
-  const ensureMyKey = useCallback(async () => {
-    if (kx.current) return kx.current;
-    const saved = await getSecure(KEYS.kxSecret);
-    const pair = saved ? kxFromSecret(fromB64url(saved)) : createKx();
-    if (!saved) await setSecure(KEYS.kxSecret, b64url(pair.secretKey));
-    const device = sessionRef.current.account?.deviceId;
-    if (!device) throw new Error('no device');
-    const pk = b64url(pair.publicKey);
-    await call('PUT', '/v1/keys', { kx_public_key: pk, signature: sessionRef.current.sign(['kx', device, pk]) });
-    kx.current = pair;
-    return pair;
-  }, [call]);
+  // ---- Signal -------------------------------------------------------------------
+  const onIdentity = useCallback((e: IdentityEvent) => {
+    a.addEvent(peerId(e.name), 'keyChange', e.wasVerified
+      ? `@${e.name}’s safety number changed. You had verified them, so sending is paused until you check the new number.`
+      : `@${e.name}’s safety number changed (new phone or reinstall). Check it in chat options if you want to be sure.`);
+  }, [a]);
 
-  /** A peer's message key, checked against their device identity key's signature. */
-  const peerKey = useCallback(async (username: string, fresh = false): Promise<PeerKey> => {
-    const cached = peers.current.get(username);
-    if (cached && !fresh) return cached;
-    const r = await call<{ device_id: string; public_key: string; kx_public_key: string; kx_signature: string }>('GET', `/v1/keys/${encodeURIComponent(username)}`);
-    const ok = verifyProof(fromB64url(r.public_key), ['kx', r.device_id, r.kx_public_key], fromB64url(r.kx_signature));
-    if (!ok) throw new ApiError(0, 'key_unverified');
-    const key = { kx: fromB64url(r.kx_public_key), identity: r.public_key };
-    if (cached && cached.identity !== key.identity) {
-      a.addEvent(peerId(username), 'keyChange', `@${username}’s security key changed (new phone or restore). Safety numbers to check it arrive in Phase 4.`);
+  /** This device's Signal manager, registered and topped up. One per sign-in. */
+  const getSignal = useCallback((): Promise<SignalManager> => {
+    if (!signal.current) {
+      const p = (async () => {
+        const m = await createAppSignal(sessionRef.current);
+        if (!m) throw new Error('e2ee_unavailable');
+        m.onIdentityChange = onIdentity;
+        await m.maintain();
+        return m;
+      })();
+      signal.current = p;
+      p.then(() => setE2ee('ready'), (e) => {
+        if (signal.current === p) signal.current = null; // try again next time
+        setE2ee(e instanceof Error && e.message === 'e2ee_unavailable' ? 'unavailable' : 'error');
+      });
     }
-    peers.current.set(username, key);
-    return key;
-  }, [a, call]);
+    return signal.current;
+  }, [onIdentity]);
 
   // ---- connections ------------------------------------------------------------
   const refreshConnections = useCallback(async (): Promise<Set<string>> => {
@@ -141,29 +157,23 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   // ---- outgoing -----------------------------------------------------------------
   const deliver = useCallback(async (chatId: string, wire: Wire, kind: 'message' | 'receipt', trackId?: string) => {
     const chat = stateRef.current.chats[chatId];
-    if (!chat?.peer) return;
+    const to = chat?.peer;
+    if (!chat || !to) return;
     try {
-      const mine = await ensureMyKey();
-      let key = await peerKey(chat.peer);
-      let body = seal(encodeWire(wire), key.kx, mine.secretKey);
-      const post = () => call<{ id?: string }>('POST', '/v1/messages', { to: chat.peer, kind, body: b64url(body), ttl: ttlSec(chat.ttlMs) });
-      let r: { id?: string };
-      try {
-        r = await post();
-      } catch (e) {
-        if (!(e instanceof ApiError) || e.code !== 'no_keys') throw e;
-        key = await peerKey(chat.peer, true);
-        body = seal(encodeWire(wire), key.kx, mine.secretKey);
-        r = await post();
-      }
+      const m = await getSignal();
+      const r = await signalSend(m, to, encodeWire(wire), (body, devices) =>
+        call<{ id?: string }>('POST', '/v1/messages', { to, kind, body: b64url(body), ttl: ttlSec(chat.ttlMs), devices }));
       if (trackId && r.id) {
         sentEnvelopes.current.set(r.id, { chatId, msgId: trackId });
         a.setStatus(chatId, [trackId], 'sent');
       }
-    } catch {
+    } catch (e) {
       if (trackId) a.setStatus(chatId, [trackId], 'failed');
+      if (e instanceof UntrustedIdentityError && trackId) {
+        a.addEvent(chatId, 'keyChange', `Not sent: @${to}’s safety number changed. Check and approve it in chat options to send again.`);
+      }
     }
-  }, [a, call, ensureMyKey, peerKey]);
+  }, [a, call, getSignal]);
 
   const sendBody = useCallback((chatId: string, body: WireBody, replyTo?: string) => {
     const id = newId();
@@ -278,27 +288,32 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [a]);
 
   const onEnvelope = useCallback(async (e: Extract<RelayFrame, { type: 'envelope' }>) => {
+    let keep = false;
     try {
       if (e.expires_at <= Date.now()) return;
       // Store updates land on the next render, so use the fresh list, not stateRef.
       const known = !!stateRef.current.contacts[peerId(e.from)] || (await refreshConnections()).has(e.from);
       if (!known) return; // not (or no longer) a connection
-      const mine = await ensureMyKey();
-      const body = fromB64url(e.body);
-      let pt = open(body, (await peerKey(e.from)).kx, mine.secretKey);
-      if (!pt) pt = open(body, (await peerKey(e.from, true)).kx, mine.secretKey); // they may have a new key
+      let m: SignalManager;
+      try {
+        m = await getSignal();
+      } catch {
+        keep = true; // our own setup failed, not their message: leave it queued
+        return;
+      }
+      const pt = await m.decrypt(e.from, fromB64url(e.body)); // null: not for this device
       const w = pt ? decodeWire(pt) : null;
       if (!w) return;
       if (e.kind === 'receipt' && w.t !== 'read') return; // kinds must agree
       apply(e.from, e.sent_at, e.expires_at, w);
     } catch (err) {
-      if (err instanceof ApiError && err.offline) return; // keep it queued; retry on reconnect
-      // Anything else (bad key, garbage) can never be decrypted: drop it.
+      if (err instanceof ApiError && err.offline) keep = true; // retry on reconnect
+      // Anything else (no session, replay, tampering, garbage) can never be decrypted: drop it.
     } finally {
-      // Ack unless we were offline: undeliverable junk shouldn't sit in the queue.
-      ack(e.id);
+      // Undeliverable junk shouldn't sit in the queue; what we couldn't try yet stays.
+      if (!keep) ack(e.id);
     }
-  }, [ack, apply, ensureMyKey, peerKey, refreshConnections]);
+  }, [ack, apply, getSignal, refreshConnections]);
 
   const drain = useCallback(async () => {
     const r = await call<{ envelopes: Extract<RelayFrame, { type: 'envelope' }>[] }>('GET', '/v1/messages');
@@ -328,8 +343,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!signedIn) {
       // Signed out / restored elsewhere: forget every key and id held in memory.
-      kx.current = null;
-      peers.current.clear();
+      signal.current = null;
       sentEnvelopes.current.clear();
       receipted.current.clear();
       lastGrants.current.clear();
@@ -342,14 +356,19 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       if (st === 'online') drain().catch(() => {});
     });
     relay.current = r;
-    const boot = () => { ensureMyKey().catch(() => {}); refreshConnections().catch(() => {}); r.start(); };
+    const boot = () => {
+      refreshConnections().catch(() => {});
+      if (!e2eeAvailable()) return; // web preview: no real chats, so no relay either
+      getSignal().then((m) => m.maintain()).catch(() => {});
+      r.start();
+    };
     if (AppState.currentState !== 'background') boot();
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') boot();
       else if (s === 'background') { r.stop(); setActive([]); setTypingMap({}); }
     });
     return () => { sub.remove(); r.stop(); relay.current = null; setActive([]); setTypingMap({}); };
-  }, [signedIn, onFrame, drain, ensureMyKey, refreshConnections]);
+  }, [signedIn, onFrame, drain, getSignal, refreshConnections]);
 
   // Close Circle presence: poll while online. Nothing is stored anywhere.
   useEffect(() => {
@@ -378,10 +397,38 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [status, state.ghost, state.contacts, call]);
 
+  // ---- safety numbers -----------------------------------------------------------
+  const safety = useCallback(async (username: string): Promise<SafetyInfo | null> => {
+    const m = await getSignal();
+    const [n, p] = await Promise.all([m.safetyNumber(username), m.peerIdentity(username)]);
+    if (!n || !p) return null;
+    return { digits: n.digits, qr: SAFETY_QR_PREFIX + std.enc(n.scannable), verified: p.verified, needsApproval: p.needsApproval };
+  }, [getSignal]);
+
+  const verifyScan = useCallback(async (username: string, scanned: string) => {
+    if (!scanned.startsWith(SAFETY_QR_PREFIX)) return false;
+    let bytes: Uint8Array;
+    try { bytes = std.dec(scanned.slice(SAFETY_QR_PREFIX.length)); } catch { return false; }
+    const m = await getSignal();
+    const ok = await m.verifyScanned(username, bytes);
+    if (ok) await m.approveIdentity(username);
+    return ok;
+  }, [getSignal]);
+
+  const setVerified = useCallback(async (username: string, on: boolean) => {
+    const m = await getSignal();
+    await m.setVerified(username, on);
+    if (on) await m.approveIdentity(username);
+  }, [getSignal]);
+
+  const approveKey = useCallback(async (username: string) => {
+    await (await getSignal()).approveIdentity(username);
+  }, [getSignal]);
+
   const value = useMemo<Messenger>(() => ({
-    status, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice,
-    setTyping, markSeen, setViewing, refreshConnections,
-  }), [status, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, setTyping, markSeen, setViewing, refreshConnections]);
+    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice,
+    setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey,
+  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

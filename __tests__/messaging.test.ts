@@ -1,5 +1,8 @@
 /// <reference types="jest" />
-import { createKx, open, openBlob, pad, PAD_BLOCK, seal, sealBlob, unpad } from '@/features/security/interimBox';
+import { pad, PAD_BLOCK, unpad } from '@/features/security/padding';
+import { openBlob, sealBlob } from '@/features/media/blobCrypto';
+import { signalSend } from '@/features/messaging/signalSend';
+import { ApiError } from '@/net/api';
 import { decodeWire, encodeWire, MAX_TEXT, type Wire } from '@/features/messaging/protocol';
 import { strToU8 } from '@/features/messaging/utf8';
 
@@ -10,34 +13,7 @@ jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(
 
 const ID = 'AbCdEfGhIjKlMnOpQrStUv';
 
-describe('interim box', () => {
-  const alice = createKx(), bob = createKx(), eve = createKx();
-  const msg = strToU8('meet at the open mic 🎤');
-
-  it('round-trips between the two parties only', () => {
-    const sealed = seal(msg, bob.publicKey, alice.secretKey);
-    expect(open(sealed, alice.publicKey, bob.secretKey)).toEqual(msg);
-    expect(open(sealed, alice.publicKey, eve.secretKey)).toBeNull();
-    expect(open(sealed, eve.publicKey, bob.secretKey)).toBeNull(); // not from Eve
-  });
-
-  it('rejects any tampering and never throws on junk', () => {
-    const sealed = seal(msg, bob.publicKey, alice.secretKey);
-    for (const i of [0, 30, sealed.length - 1]) {
-      const t = sealed.slice();
-      t[i] = t[i]! ^ 1;
-      expect(open(t, alice.publicKey, bob.secretKey)).toBeNull();
-    }
-    expect(open(new Uint8Array(5), alice.publicKey, bob.secretKey)).toBeNull();
-  });
-
-  it('uses a fresh nonce every time and hides length within a block', () => {
-    const a = seal(msg, bob.publicKey, alice.secretKey);
-    const b = seal(msg, bob.publicKey, alice.secretKey);
-    expect(a).not.toEqual(b);
-    expect(seal(strToU8('k'), bob.publicKey, alice.secretKey).length).toBe(seal(strToU8('x'.repeat(200)), bob.publicKey, alice.secretKey).length);
-  });
-
+describe('padding (before Signal encryption)', () => {
   it('pads to whole blocks and refuses forged padding', () => {
     for (const n of [0, 1, 251, 252, 253, 1000]) {
       const p = pad(new Uint8Array(n).fill(7));
@@ -51,14 +27,42 @@ describe('interim box', () => {
     new DataView(q.buffer).setUint32(0, 9999);
     expect(unpad(q)).toBeNull();
   });
+});
 
-  it('seals attachments with a one-off key', () => {
+describe('attachment encryption', () => {
+  it('seals attachments with a one-off key, and refuses tampering', () => {
     const data = new Uint8Array(5000).fill(3);
     const { sealed, key } = sealBlob(data);
     expect(openBlob(sealed, key)).toEqual(data);
     const wrong = key.slice();
     wrong[0] = wrong[0]! ^ 1;
     expect(openBlob(sealed, wrong)).toBeNull();
+    const t = sealed.slice(); t[40] = t[40]! ^ 1;
+    expect(openBlob(t, key)).toBeNull();
+    expect(openBlob(new Uint8Array(3), key)).toBeNull();
+    expect(sealBlob(data).key).not.toEqual(key);
+  });
+});
+
+describe('sending follows the server device list', () => {
+  const mgr = () => ({ encrypt: jest.fn(async () => ({ body: new Uint8Array([1]), devices: [1] })), resetSession: jest.fn(async () => {}) });
+
+  it('drops stale sessions and retries once on device_mismatch', async () => {
+    const m = mgr();
+    const post = jest.fn().mockRejectedValueOnce(new ApiError(409, 'device_mismatch')).mockResolvedValueOnce({ id: 'x' });
+    await expect(signalSend(m, 'bob', strToU8('hi'), post)).resolves.toEqual({ id: 'x' });
+    expect(m.resetSession).toHaveBeenCalledWith('bob');
+    expect(m.encrypt).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after one retry, and never retries other errors', async () => {
+    const m = mgr();
+    const post = jest.fn().mockRejectedValue(new ApiError(409, 'device_mismatch'));
+    await expect(signalSend(m, 'bob', strToU8('hi'), post)).rejects.toThrow('device_mismatch');
+    expect(post).toHaveBeenCalledTimes(2);
+    const m2 = mgr();
+    await expect(signalSend(m2, 'bob', strToU8('hi'), jest.fn().mockRejectedValue(new ApiError(429, 'rate_limited')))).rejects.toThrow();
+    expect(m2.resetSession).not.toHaveBeenCalled();
   });
 });
 

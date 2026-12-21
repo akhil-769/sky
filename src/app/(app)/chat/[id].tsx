@@ -82,12 +82,13 @@ export default function ChatScreen() {
     findMessage: (mid) => messages.find((x) => x.id === mid),
     onLongPress: (m) => openActions(m),
     onVote: (m, o) => a.vote(id, m.id, o),
+    onKeyChange: real && chat?.peer ? () => router.push(`/safety/${encodeURIComponent(chat.peer!)}`) : undefined,
     onReact: (m, e) => react(m, e),
     loadVoice: real ? msgr.loadVoice : undefined,
     onRetry: real ? msgr.retry : undefined,
     onReplayVibe: (pat) => previewPattern(VIBE_PATTERNS.find((v) => v.id === pat)?.timings ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [p, font, chat?.textSize, chat?.members, textScale, now, isGroup, nameOf, state.contacts, messages, id, a, real, msgr]);
+  }), [p, font, chat?.textSize, chat?.members, chat?.peer, textScale, now, isGroup, nameOf, state.contacts, messages, id, a, real, msgr]);
 
   function react(m: Message, e: string) {
     if (!real) return a.toggleReaction(id, m.id, e);
@@ -162,7 +163,9 @@ export default function ChatScreen() {
           a.patchChat(id, { locked: !chat.locked }); close(); if (!chat.locked) router.replace('/chats');
         }} />
         <Row label={chat.muted ? 'Unmute' : 'Mute'} onPress={() => { a.patchChat(id, { muted: !chat.muted }); close(); }} detail={chat.muted ? 'Muted: no alerts from this chat' : 'Alerts on'} right={<Tag kind={chat.muted ? 'prototype' : 'live'} text={chat.muted ? 'Muted' : 'Alerts on'} />} />
-        <Row label="Verify safety number" detail="Compare keys in person" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Safety numbers', phase: 4, body: 'Compare a 60-digit number or scan each other’s code to confirm no one is in the middle. If their key ever changes, SKY shows a warning you can’t dismiss without looking.' }), 350); }} />
+        {real && chat.peer
+          ? <Row label="Verify safety number" detail="Compare 60 digits or scan each other’s code" onPress={() => { close(); router.push(`/safety/${encodeURIComponent(chat.peer!)}`); }} />
+          : <Row label="Verify safety number" detail="Compare keys in person" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Safety numbers', phase: 4, body: 'Available in real chats: compare a 60-digit number or scan each other’s code to confirm no one is in the middle.' }), 350); }} />}
         {isGroup ? <Row label="Invite link & QR" detail="Expiring, revocable invites" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Group invites', phase: 9, body: 'Invite links and QR invites with expiry, revocation and optional admin approval. Group encryption uses MLS (RFC 9420): people who are removed can’t read anything new.' }), 350); }} /> : null}
         <Row label={isGroup ? 'Leave group' : 'Delete chat'} danger onPress={() => { a.leaveChat(id); close(); router.replace('/chats'); }} />
         <Row label="Report" danger detail="You choose which messages to include" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Reporting', phase: 3, body: 'Reports include only the specific messages you pick, decrypted on your phone and sent to SKY’s safety team. Nothing else in the chat is shared.' }), 350); }} />
@@ -222,11 +225,13 @@ export default function ChatScreen() {
           ListFooterComponent={
             <View style={{ alignItems: 'center', paddingHorizontal: 30, paddingVertical: 20, gap: 8 }}>
               <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: p.meta, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}>
-                <T v="label" color={p.meta}>{real ? 'Encrypted · interim' : 'Prototype'}</T>
+                <T v="label" color={p.meta}>{!real ? 'Prototype' : msgr.e2ee === 'unavailable' ? 'Needs the SKY app' : 'Signal protocol · end-to-end'}</T>
               </View>
-              <T v="small" color={p.meta} align="center">{real
-                ? 'Messages are encrypted on your phone before they leave it, and SKY’s server can’t read them. This is an interim scheme without forward secrecy; the Signal protocol replaces it in Phase 4. Messages are kept only in this phone’s memory for now, so closing SKY clears them.'
-                : 'This is a demo chat. Messages here live only in this phone’s memory and aren’t sent anywhere. Real chats start from People.'}</T>
+              <T v="small" color={p.meta} align="center">{!real
+                ? 'This is a demo chat. Messages here live only in this phone’s memory and aren’t sent anywhere. Real chats start from People.'
+                : msgr.e2ee === 'unavailable'
+                  ? 'This preview can’t send or read real messages: end-to-end encryption runs only in the installed SKY app.'
+                  : 'Messages are encrypted on your phone with the Signal protocol (post-quantum PQXDH and the Double Ratchet) before they leave it. SKY’s server can’t read them. Check the safety number in chat options to be sure no one is in the middle. Messages are kept only in this phone’s memory for now, so closing SKY clears them.'}</T>
               <T v="small" color={p.meta} align="center">Disappearing messages can still be screenshotted or photographed before they go.</T>
             </View>
           }

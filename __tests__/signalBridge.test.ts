@@ -6,6 +6,7 @@
  */
 import { bridgeCore, std } from '@/features/security/signal/bridge';
 import { nativeSignalCore } from '@/features/security/signal/nativeCore';
+import { groupDigits } from '@/features/security/signal/safetyFormat';
 
 describe('native Signal bridge', () => {
   it('uses standard padded base64, the format Android and Apple produce', () => {
@@ -31,5 +32,14 @@ describe('native Signal bridge', () => {
 
   it('is absent where the native module is (web preview, tests)', () => {
     expect(nativeSignalCore()).toBeNull();
+  });
+});
+
+describe('safety number display', () => {
+  it('shows 12 groups of 5, and nothing for anything malformed', () => {
+    const d = '0123456789'.repeat(6);
+    expect(groupDigits(d)).toEqual(Array.from({ length: 12 }, (_, i) => d.slice(i * 5, i * 5 + 5)));
+    expect(groupDigits(d.slice(1))).toEqual([]);
+    expect(groupDigits(d.slice(1) + 'x')).toEqual([]);
   });
 });
