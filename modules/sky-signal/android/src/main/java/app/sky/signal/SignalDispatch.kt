@@ -42,9 +42,19 @@ class SignalDispatch(private val decode: (String) -> ByteArray, private val enco
     "encrypt" -> SignalCoreImpl.encrypt(
       a.bytes("identityKeyPair"), a.getInt("registrationId"), a.getString("peerName"), a.getInt("peerDeviceId"),
       a.bytesOrNull("session"), a.optJSONObject("bundle")?.let(::bundle), a.bytes("plaintext"), a.getLong("now"),
+      a.bytesOrNull("senderCertificate"),
     ).let {
       JSONObject().put("type", it.type).put("body", s(it.body)).put("session", s(it.session)).put("peerIdentity", s(it.peerIdentity))
     }
+    "openSealed" -> SignalCoreImpl.openSealed(
+      a.bytes("identityKeyPair"), a.getInt("registrationId"), a.bytes("body"), a.bytes("trustRoot"), a.getLong("now"),
+    ).let {
+      JSONObject().put("senderName", it.senderName).put("senderDevice", it.senderDevice)
+        .put("senderIdentity", s(it.senderIdentity)).put("type", it.type).put("body", s(it.body))
+    }
+    "newKeyPair" -> SignalCoreImpl.newKeyPair().let { JSONObject().put("publicKey", s(it.publicKey)).put("privateKey", s(it.privateKey)) }
+    "hpkeSeal" -> JSONObject().put("ciphertext", s(SignalCoreImpl.hpkeSeal(a.bytes("publicKey"), a.bytes("plaintext"), a.getString("info"))))
+    "hpkeOpen" -> JSONObject().put("plaintext", s(SignalCoreImpl.hpkeOpen(a.bytes("privateKey"), a.bytes("ciphertext"), a.getString("info"))))
     "preKeyIds" -> SignalCoreImpl.preKeyIds(a.bytes("body")).let {
       JSONObject().put("preKeyId", it.preKeyId ?: JSONObject.NULL).put("signedPreKeyId", it.signedPreKeyId)
     }

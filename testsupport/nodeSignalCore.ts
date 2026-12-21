@@ -6,7 +6,7 @@
 import { randomInt } from 'node:crypto';
 import * as S from '@signalapp/libsignal-client';
 import type * as SL from '@signalapp/libsignal-client';
-import { FINGERPRINT_ITERATIONS, FINGERPRINT_VERSION, type Bytes, type CipherType, type SignalCore } from '@/features/security/signal/core';
+import { FINGERPRINT_ITERATIONS, FINGERPRINT_VERSION, type Bytes, type CipherType, type OutType, type SignalCore } from '@/features/security/signal/core';
 
 const u8 = (b: Uint8Array | Buffer) => new Uint8Array(b);
 
@@ -109,7 +109,7 @@ export const nodeSignalCore: SignalCore = {
       return { id, record: u8(rec.serialize()), publicKey: u8(priv.getPublicKey().serialize()) };
     });
   },
-  async encrypt({ local, peer, session, bundle, plaintext, now }) {
+  async encrypt({ local, peer, session, bundle, plaintext, now, senderCertificate }) {
     const st = new CallStores(S.IdentityKeyPair.deserialize(Buffer.from(local.identityKeyPair)), local.registrationId, session);
     const addr = address(peer);
     if (bundle) {
@@ -125,10 +125,35 @@ export const nodeSignalCore: SignalCore = {
       throw new Error('no session and no bundle');
     }
     const m = await S.signalEncrypt(Buffer.from(plaintext), addr, st.sessionStore(), st.identityStore(), new Date(now));
-    const type: CipherType = m.type() === S.CiphertextMessageType.PreKey ? 'prekey' : 'whisper';
+    let type: OutType = m.type() === S.CiphertextMessageType.PreKey ? 'prekey' : 'whisper';
+    let body = u8(m.serialize());
+    if (senderCertificate) {
+      const usmc = S.UnidentifiedSenderMessageContent.new(m, S.SenderCertificate.deserialize(Buffer.from(senderCertificate)), S.ContentHint.Default, null);
+      body = u8(await S.sealedSenderEncrypt(usmc, addr, st.identityStore()));
+      type = 'sealed';
+    }
     const peerIdentity = st.peerIdentity;
     if (!peerIdentity) throw new Error('peer identity unknown');
-    return { type, body: u8(m.serialize()), session: u8(st.session!.serialize()), peerIdentity: u8(peerIdentity.serialize()) };
+    return { type, body, session: u8(st.session!.serialize()), peerIdentity: u8(peerIdentity.serialize()) };
+  },
+  async openSealed({ local, body, trustRoot, now }) {
+    const st = new CallStores(S.IdentityKeyPair.deserialize(Buffer.from(local.identityKeyPair)), local.registrationId, null);
+    const usmc = await S.sealedSenderDecryptToUsmc(Buffer.from(body), st.identityStore());
+    const cert = usmc.senderCertificate();
+    if (!cert.validate(S.PublicKey.deserialize(Buffer.from(trustRoot)), now)) throw new Error('invalid sender certificate');
+    const t = usmc.msgType();
+    const type: CipherType = t === S.CiphertextMessageType.PreKey ? 'prekey' : t === S.CiphertextMessageType.Whisper ? 'whisper' : (() => { throw new Error('unsupported sealed content'); })();
+    return { sender: { name: cert.senderUuid(), deviceId: cert.senderDeviceId() }, senderIdentity: u8(cert.key().serialize()), type, body: u8(usmc.contents()) };
+  },
+  async newKeyPair() {
+    const k = S.PrivateKey.generate();
+    return { publicKey: u8(k.getPublicKey().serialize()), privateKey: u8(k.serialize()) };
+  },
+  async hpkeSeal(publicKey, plaintext, info) {
+    return u8(S.PublicKey.deserialize(Buffer.from(publicKey)).seal(Buffer.from(plaintext), info));
+  },
+  async hpkeOpen(privateKey, ciphertext, info) {
+    return u8(S.PrivateKey.deserialize(Buffer.from(privateKey)).open(Buffer.from(ciphertext), info));
   },
   async preKeyIds(body) {
     const m = S.PreKeySignalMessage.deserialize(Buffer.from(body));

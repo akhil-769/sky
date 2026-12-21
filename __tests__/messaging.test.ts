@@ -45,12 +45,12 @@ describe('attachment encryption', () => {
 });
 
 describe('sending follows the server device list', () => {
-  const mgr = () => ({ encrypt: jest.fn(async () => ({ body: new Uint8Array([1]), devices: [1] })), resetSession: jest.fn(async () => {}) });
+  const mgr = () => ({ encrypt: jest.fn(async (_to: string, _p: Uint8Array, _o?: { senderCertificate?: Uint8Array }) => ({ body: new Uint8Array([1]), devices: [1], sealed: !!_o?.senderCertificate })), resetSession: jest.fn(async () => {}) });
 
   it('drops stale sessions and retries once on device_mismatch', async () => {
     const m = mgr();
     const post = jest.fn().mockRejectedValueOnce(new ApiError(409, 'device_mismatch')).mockResolvedValueOnce({ id: 'x' });
-    await expect(signalSend(m, 'bob', strToU8('hi'), post)).resolves.toEqual({ id: 'x' });
+    await expect(signalSend(m, 'bob', strToU8('hi'), post)).resolves.toEqual({ id: 'x', sealed: false });
     expect(m.resetSession).toHaveBeenCalledWith('bob');
     expect(m.encrypt).toHaveBeenCalledTimes(2);
   });
@@ -62,6 +62,21 @@ describe('sending follows the server device list', () => {
     expect(post).toHaveBeenCalledTimes(2);
     const m2 = mgr();
     await expect(signalSend(m2, 'bob', strToU8('hi'), jest.fn().mockRejectedValue(new ApiError(429, 'rate_limited')))).rejects.toThrow();
+    expect(m2.resetSession).not.toHaveBeenCalled();
+  });
+
+  it('seals when it can, and falls back to identified when the access key is refused', async () => {
+    const cert = new Uint8Array([9]);
+    const m = mgr();
+    const sealedPost = jest.fn().mockResolvedValueOnce({ id: 's' });
+    await expect(signalSend(m, 'bob', strToU8('hi'), jest.fn(), { certificate: cert, post: sealedPost })).resolves.toEqual({ id: 's', sealed: true });
+    expect(m.encrypt).toHaveBeenCalledWith('bob', expect.anything(), { senderCertificate: cert });
+
+    const m2 = mgr();
+    const post = jest.fn().mockResolvedValueOnce({ id: 'i' });
+    const refused = jest.fn().mockRejectedValueOnce(new ApiError(401, 'unauthorized'));
+    await expect(signalSend(m2, 'bob', strToU8('hi'), post, { certificate: cert, post: refused })).resolves.toEqual({ id: 'i', sealed: false });
+    expect(m2.encrypt).toHaveBeenLastCalledWith('bob', expect.anything(), {});
     expect(m2.resetSession).not.toHaveBeenCalled();
   });
 });

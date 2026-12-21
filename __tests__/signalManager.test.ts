@@ -12,6 +12,7 @@ import { SignalManager, UntrustedIdentityError, type BundleDevice, type SignalAp
 import { createDeviceKey, signProof, verifyProof } from '@/features/identity/deviceKey';
 import { b64url, fromB64url } from '@/lib/b64';
 import { decodeEnvelope } from '@/features/security/signal/wire';
+import { testTrustRoot } from '../testsupport/senderCert';
 
 jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(require('crypto').randomBytes(n)) }));
 
@@ -38,7 +39,8 @@ class Directory {
       bundles: async (peer: string) => {
         const devs = this.accounts.get(peer);
         if (!devs) throw new Error('no_keys');
-        return { devices: [...devs.entries()].map(([id, d]) => {
+        // Like the server: my own bundles leave out the asking device.
+        return { devices: [...devs.entries()].filter(([, d]) => peer !== username || d.uuid !== deviceUuid).map(([id, d]) => {
           const pre = d.ec.shift();
           return {
             device_id: id, registration_id: d.reg, identity_key: d.ik, identity_signature: d.sig, device_key: d.deviceKey, device_uuid: d.uuid,
@@ -52,11 +54,11 @@ class Directory {
   revoke(username: string) { this.accounts.delete(username); }
 }
 
-async function client(dir: Directory, username: string) {
+async function client(dir: Directory, username: string, linkedIdentity: string | null = null) {
   const db = memorySql(); await migrate(db);
   const key = createDeviceKey();
   const uuid = `dev-${username}-${Math.random()}`;
-  let identity: string | null = null;
+  let identity: string | null = linkedIdentity;
   const m = new SignalManager(core, new SignalStore(db), dir.api(username, uuid, b64url(key.publicKey)), {
     username, deviceUuid: uuid,
     sign: (parts) => signProof(key, parts),
@@ -66,7 +68,7 @@ async function client(dir: Directory, username: string) {
   const events: unknown[] = [];
   m.onIdentityChange = (e) => events.push(e);
   await m.ensureReady();
-  return { m, db, events };
+  return { m, db, events, identity: () => identity! };
 }
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -177,5 +179,61 @@ describe('SignalManager', () => {
     await bob.m.maintain(t0 + 3 * 86_400_000);
     expect(dir.accounts.get('bob')!.get(1)!.signed!.id).toBeGreaterThan(first);
     expect(dec(await bob.m.decrypt('alice', m1.body))).toBe('sent before rotation'); // old signed key kept
+  });
+
+  it('seals the sender: the recipient learns who it was only from a valid certificate', async () => {
+    const dir = new Directory();
+    const alice = await client(dir, 'alice'), bob = await client(dir, 'bob');
+    const tr = testTrustRoot();
+    const aliceIk = fromB64url(JSON.parse(alice.identity()).ik);
+    const cert = tr.issue('alice', alice.m.deviceId, aliceIk, Date.now() + 86_400_000);
+    const e = await alice.m.encrypt('bob', enc('sealed hi'), { senderCertificate: cert });
+    expect(e.sealed).toBe(true);
+    const w = decodeEnvelope(e.body)!;
+    expect([w.senderDevice, w.entries[0]!.type]).toEqual([0, 'sealed']);
+
+    await expect(bob.m.receive(null, e.body)).rejects.toThrow('no trust root');
+    bob.m.trustRoot = tr.trustRoot;
+    // The relay can't claim it came from someone else.
+    await expect(bob.m.receive('mallory', e.body)).rejects.toThrow('does not match');
+    const r = await bob.m.receive(null, e.body);
+    expect([r!.from, dec(r!.plaintext), r!.sealed]).toEqual(['alice', 'sealed hi', true]);
+    // The session works both ways afterwards, sealed or not.
+    const back = await bob.m.encrypt('alice', enc('got it'));
+    expect(dec(await alice.m.decrypt('bob', back.body))).toBe('got it');
+
+    // A certificate for someone else's key is refused.
+    const mallory = await client(dir, 'mallory');
+    const forged = tr.issue('alice', 1, fromB64url(JSON.parse(mallory.identity()).ik), Date.now() + 86_400_000);
+    const f = await alice.m.encrypt('bob', enc('x'), { senderCertificate: forged });
+    await expect(bob.m.receive(null, f.body)).rejects.toThrow();
+    // A plain envelope without a named sender is refused.
+    await expect(bob.m.receive(null, (await alice.m.encrypt('bob', enc('y'))).body)).rejects.toThrow('without a sender');
+  });
+
+  it('syncs to my other linked devices, which share my identity', async () => {
+    const dir = new Directory();
+    const phone = await client(dir, 'alice');
+    const laptop = await client(dir, 'alice', phone.identity());
+    const bob = await client(dir, 'bob');
+    expect([phone.m.deviceId, laptop.m.deviceId]).toEqual([1, 2]);
+    // Bob encrypts for both of Alice's devices; each reads it.
+    const e = await bob.m.encrypt('alice', enc('to all of you'));
+    expect(e.devices).toEqual([1, 2]);
+    expect(dec(await phone.m.decrypt('bob', e.body))).toBe('to all of you');
+    expect(dec(await laptop.m.decrypt('bob', e.body))).toBe('to all of you');
+    // The phone sends a copy of what it sent to its other devices.
+    const sync = await phone.m.encrypt('alice', enc('sent: hi bob'));
+    expect(sync.devices).toEqual([2]);
+    expect(dec(await laptop.m.decrypt('alice', sync.body))).toBe('sent: hi bob');
+    expect(phone.events).toEqual([]);
+    // Alone, there is nothing to sync to.
+    const solo = await client(dir, 'carol');
+    expect((await solo.m.encrypt('carol', enc('x'))).devices).toEqual([]);
+    // A "linked device" with a different identity is refused, never approved.
+    const intruder = await client(dir, 'alice');
+    await expect(intruder.m.decrypt('alice', (await phone.m.encrypt('alice', enc('x'))).body)).resolves.toBeNull();
+    const fromIntruder = await intruder.m.encrypt('alice', enc('trust me')).catch((err: Error) => err);
+    expect(fromIntruder).toBeInstanceOf(Error);
   });
 });

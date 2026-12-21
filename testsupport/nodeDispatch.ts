@@ -32,9 +32,16 @@ async function dispatch(op: string, a: J): Promise<unknown> {
     case 'newKyberPreKey': return key(await core.newKyberPreKey(b(a.identityKeyPair), a.id, a.now));
     case 'newPreKeys': return (await core.newPreKeys(a.startId, a.count)).map(key);
     case 'encrypt': {
-      const r = await core.encrypt({ local: local(), peer: peer(), session: a.session ? b(a.session) : null, ...(a.bundle ? { bundle: bundle(a.bundle) } : {}), plaintext: b(a.plaintext), now: a.now });
+      const r = await core.encrypt({ local: local(), peer: peer(), session: a.session ? b(a.session) : null, ...(a.bundle ? { bundle: bundle(a.bundle) } : {}), plaintext: b(a.plaintext), now: a.now, ...(a.senderCertificate ? { senderCertificate: b(a.senderCertificate) } : {}) });
       return { type: r.type, body: s(r.body), session: s(r.session), peerIdentity: s(r.peerIdentity) };
     }
+    case 'openSealed': {
+      const r = await core.openSealed({ local: local(), body: b(a.body), trustRoot: b(a.trustRoot), now: a.now });
+      return { senderName: r.sender.name, senderDevice: r.sender.deviceId, senderIdentity: s(r.senderIdentity), type: r.type, body: s(r.body) };
+    }
+    case 'newKeyPair': { const k = await core.newKeyPair(); return { publicKey: s(k.publicKey), privateKey: s(k.privateKey) }; }
+    case 'hpkeSeal': return { ciphertext: s(await core.hpkeSeal(b(a.publicKey), b(a.plaintext), a.info)) };
+    case 'hpkeOpen': return { plaintext: s(await core.hpkeOpen(b(a.privateKey), b(a.ciphertext), a.info)) };
     case 'preKeyIds': return core.preKeyIds(b(a.body));
     case 'decrypt': {
       const r = await core.decrypt({

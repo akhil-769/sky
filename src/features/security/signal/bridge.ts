@@ -5,7 +5,7 @@
  * module): `call(op, json)` with byte arrays as standard base64 strings, and a
  * JSON string back. This file only converts; it does no cryptography.
  */
-import type { Bytes, CipherType, NewKey, NewSignedKey, PublicBundle, SignalCore } from './core';
+import type { Bytes, CipherType, NewKey, OutType, NewSignedKey, PublicBundle, SignalCore } from './core';
 import { b64url, fromB64url } from '@/lib/b64';
 
 export type NativeCall = (op: string, args: string) => Promise<string>;
@@ -32,6 +32,7 @@ const obj = (v: unknown): J => { if (!v || typeof v !== 'object' || Array.isArra
 function key(v: unknown): NewKey { const o = obj(v); return { id: num(o.id), record: bytes(o.record), publicKey: bytes(o.publicKey) }; }
 function signedKey(v: unknown): NewSignedKey { const o = obj(v); return { ...key(o), signature: bytes(o.signature) }; }
 function cipherType(v: unknown): CipherType { const t = str(v); if (t !== 'prekey' && t !== 'whisper') throw new Error('bad bridge reply'); return t; }
+function outType(v: unknown): OutType { const t = str(v); return t === 'sealed' ? t : cipherType(t); }
 
 function bundleJson(b: PublicBundle): J {
   return {
@@ -56,14 +57,35 @@ export function bridgeCore(call: NativeCall): SignalCore {
       if (!Array.isArray(a)) throw new Error('bad bridge reply');
       return a.map(key);
     },
-    async encrypt({ local, peer, session, bundle, plaintext, now }) {
+    async encrypt({ local, peer, session, bundle, plaintext, now, senderCertificate }) {
       const o = obj(await run('encrypt', {
         identityKeyPair: std.enc(local.identityKeyPair), registrationId: local.registrationId,
         peerName: peer.name, peerDeviceId: peer.deviceId,
         session: session ? std.enc(session) : null, ...(bundle ? { bundle: bundleJson(bundle) } : {}),
         plaintext: std.enc(plaintext), now,
+        ...(senderCertificate ? { senderCertificate: std.enc(senderCertificate) } : {}),
       }));
-      return { type: cipherType(o.type), body: bytes(o.body), session: bytes(o.session), peerIdentity: bytes(o.peerIdentity) };
+      return { type: outType(o.type), body: bytes(o.body), session: bytes(o.session), peerIdentity: bytes(o.peerIdentity) };
+    },
+    async openSealed({ local, body, trustRoot, now }) {
+      const o = obj(await run('openSealed', {
+        identityKeyPair: std.enc(local.identityKeyPair), registrationId: local.registrationId,
+        body: std.enc(body), trustRoot: std.enc(trustRoot), now,
+      }));
+      return {
+        sender: { name: str(o.senderName), deviceId: num(o.senderDevice) }, senderIdentity: bytes(o.senderIdentity),
+        type: cipherType(o.type), body: bytes(o.body),
+      };
+    },
+    async newKeyPair() {
+      const o = obj(await run('newKeyPair', {}));
+      return { publicKey: bytes(o.publicKey), privateKey: bytes(o.privateKey) };
+    },
+    async hpkeSeal(publicKey, plaintext, info) {
+      return bytes(obj(await run('hpkeSeal', { publicKey: std.enc(publicKey), plaintext: std.enc(plaintext), info })).ciphertext);
+    },
+    async hpkeOpen(privateKey, ciphertext, info) {
+      return bytes(obj(await run('hpkeOpen', { privateKey: std.enc(privateKey), ciphertext: std.enc(ciphertext), info })).plaintext);
     },
     async preKeyIds(body) {
       const o = obj(await run('preKeyIds', { body: std.enc(body) }));

@@ -13,6 +13,13 @@
 package app.sky.signal
 
 import java.time.Instant
+import java.util.Optional
+import java.util.UUID
+import org.signal.libsignal.metadata.SealedSessionCipher
+import org.signal.libsignal.metadata.certificate.CertificateValidator
+import org.signal.libsignal.metadata.certificate.SenderCertificate
+import org.signal.libsignal.metadata.protocol.UnidentifiedSenderMessageContent
+import org.signal.libsignal.protocol.ecc.ECPrivateKey
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.IdentityKeyPair
 import org.signal.libsignal.protocol.SessionBuilder
@@ -54,6 +61,8 @@ class PublicBundle(
   val preKey: OneTimeKey?,
 )
 class Encrypted(val type: String, val body: ByteArray, val session: ByteArray, val peerIdentity: ByteArray)
+class Opened(val senderName: String, val senderDevice: Int, val senderIdentity: ByteArray, val type: String, val body: ByteArray)
+class KeyPair(val publicKey: ByteArray, val privateKey: ByteArray)
 class PreKeyIds(val preKeyId: Int?, val signedPreKeyId: Int)
 class Decrypted(
   val plaintext: ByteArray,
@@ -106,6 +115,24 @@ private class CallStore(identity: IdentityKeyPair, registrationId: Int) :
   }
 }
 
+/**
+ * libsignal's own first step of sealed-sender decryption (unwrap to the inner
+ * content without decrypting it). Its Java API only exposes the combined call,
+ * which needs a stateful store; the JNI entry point is public in Java but
+ * Kotlin-internal, so it is reached by name. R8 keeps native method names.
+ */
+private val decryptToUsmcMethod by lazy {
+  Class.forName("org.signal.libsignal.internal.Native")
+    .getMethod("SealedSessionCipher_DecryptToUsmc", ByteArray::class.java, IdentityKeyStore::class.java)
+}
+
+private fun decryptToUsmc(body: ByteArray, store: IdentityKeyStore): Long =
+  try {
+    decryptToUsmcMethod.invoke(null, body, store) as Long
+  } catch (e: java.lang.reflect.InvocationTargetException) {
+    throw e.targetException
+  }
+
 object SignalCoreImpl {
   fun newIdentity(): NewIdentity {
     val kp = IdentityKeyPair.generate()
@@ -149,6 +176,7 @@ object SignalCoreImpl {
     bundle: PublicBundle?,
     plaintext: ByteArray,
     now: Long,
+    senderCertificate: ByteArray? = null,
   ): Encrypted {
     val st = CallStore(IdentityKeyPair(identityKeyPair), registrationId)
     val addr = SignalProtocolAddress(peerName, peerDeviceId)
@@ -172,10 +200,50 @@ object SignalCoreImpl {
       throw IllegalStateException("no session and no bundle")
     }
     val m = SessionCipher(st, addr).encrypt(plaintext, Instant.ofEpochMilli(now))
-    val type = if (m.type == CiphertextMessage.PREKEY_TYPE) "prekey" else "whisper"
+    var type = if (m.type == CiphertextMessage.PREKEY_TYPE) "prekey" else "whisper"
+    var body = m.serialize()
+    if (senderCertificate != null) {
+      val content = UnidentifiedSenderMessageContent(
+        m, SenderCertificate(senderCertificate), UnidentifiedSenderMessageContent.CONTENT_HINT_DEFAULT, Optional.empty(),
+      )
+      // The local UUID is only used when decrypting (self-send check); sealing ignores it.
+      body = SealedSessionCipher(st, UUID(0, 0), null, 1).encrypt(addr, content)
+      type = "sealed"
+    }
     val peer = st.peerIdentity ?: throw IllegalStateException("peer identity unknown")
-    return Encrypted(type, m.serialize(), st.loadSession(addr).serialize(), peer.serialize())
+    return Encrypted(type, body, st.loadSession(addr).serialize(), peer.serialize())
   }
+
+  /**
+   * Sealed sender, step one: unwrap with my identity key, then validate the sender
+   * certificate against the trust root at `now`. libsignal checks that the
+   * certificate's key is the key that sealed the message. The inner message is
+   * decrypted by `decrypt` with the sender's session.
+   */
+  fun openSealed(identityKeyPair: ByteArray, registrationId: Int, body: ByteArray, trustRoot: ByteArray, now: Long): Opened {
+    val st = CallStore(IdentityKeyPair(identityKeyPair), registrationId)
+    val usmc = UnidentifiedSenderMessageContent(decryptToUsmc(body, st))
+    val cert = usmc.senderCertificate
+    CertificateValidator(ECPublicKey(trustRoot)).validate(cert, now)
+    val type = when (usmc.type) {
+      CiphertextMessage.PREKEY_TYPE -> "prekey"
+      CiphertextMessage.WHISPER_TYPE -> "whisper"
+      else -> throw IllegalArgumentException("unsupported sealed content")
+    }
+    return Opened(cert.senderUuid, cert.senderDeviceId, cert.key.serialize(), type, usmc.content)
+  }
+
+  fun newKeyPair(): KeyPair {
+    val k = ECKeyPair.generate()
+    return KeyPair(k.publicKey.serialize(), k.privateKey.serialize())
+  }
+
+  /** HPKE as libsignal implements it (RFC 9180). */
+  fun hpkeSeal(publicKey: ByteArray, plaintext: ByteArray, info: String): ByteArray =
+    ECPublicKey(publicKey).seal(plaintext, info, ByteArray(0))
+
+  fun hpkeOpen(privateKey: ByteArray, ciphertext: ByteArray, info: String): ByteArray =
+    ECPrivateKey(privateKey).open(ciphertext, info, ByteArray(0))
 
   fun preKeyIds(body: ByteArray): PreKeyIds {
     val m = PreKeySignalMessage(body)

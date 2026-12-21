@@ -10,6 +10,10 @@ import app.sky.signal.PublicBundle
 import app.sky.signal.SignalCoreImpl as core
 import app.sky.signal.SignedKey
 import java.io.File
+import java.util.Optional
+import org.signal.libsignal.metadata.certificate.ServerCertificate
+import org.signal.libsignal.protocol.IdentityKey
+import org.signal.libsignal.protocol.ecc.ECKeyPair
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -122,6 +126,35 @@ class SignalCoreTest {
   }
 
   @Test
+  fun `seals the sender, and only a valid certificate for the sealing key opens`() {
+    val alice = Party("alice"); val bob = Party("bob"); val mallory = Party("mallory")
+    val root = ECKeyPair.generate(); val server = ECKeyPair.generate()
+    val serverCert = ServerCertificate(root.privateKey, 1, server.publicKey)
+    fun cert(key: ByteArray, exp: Long) = serverCert.issue(server.privateKey, "alice", Optional.empty(), 2, IdentityKey(key).publicKey, exp).serialized
+    val trust = root.publicKey.serialize()
+    val m1 = core.encrypt(alice.id.identityKeyPair, alice.id.registrationId, "bob", 1, null, bob.bundle, "sealed hi".toByteArray(), NOW, cert(alice.id.identityKey, NOW + 86_400_000))
+    assertEquals("sealed", m1.type)
+    val o = core.openSealed(bob.id.identityKeyPair, bob.id.registrationId, m1.body, trust, NOW)
+    assertEquals("alice", o.senderName); assertEquals(2, o.senderDevice); assertEquals("prekey", o.type)
+    assertContentEquals(alice.id.identityKey, o.senderIdentity)
+    assertEquals("sealed hi", String(bob.receive(alice, null, o.type, o.body).plaintext))
+    assertFailsWith<Exception> { core.openSealed(bob.id.identityKeyPair, bob.id.registrationId, m1.body, trust, NOW + 2 * 86_400_000) }
+    assertFailsWith<Exception> { core.openSealed(bob.id.identityKeyPair, bob.id.registrationId, m1.body, ECKeyPair.generate().publicKey.serialize(), NOW) }
+    assertFailsWith<Exception> { core.openSealed(mallory.id.identityKeyPair, mallory.id.registrationId, m1.body, trust, NOW) }
+    val m2 = core.encrypt(alice.id.identityKeyPair, alice.id.registrationId, "bob", 1, m1.session, null, "x".toByteArray(), NOW, cert(mallory.id.identityKey, NOW + 86_400_000))
+    assertFailsWith<Exception> { core.openSealed(bob.id.identityKeyPair, bob.id.registrationId, m2.body, trust, NOW) }
+  }
+
+  @Test
+  fun `HPKE seals to a public key and opens only with its private key and info`() {
+    val k = core.newKeyPair(); val other = core.newKeyPair()
+    val ct = core.hpkeSeal(k.publicKey, "link payload".toByteArray(), "SKY link v1")
+    assertEquals("link payload", String(core.hpkeOpen(k.privateKey, ct, "SKY link v1")))
+    assertFailsWith<Exception> { core.hpkeOpen(other.privateKey, ct, "SKY link v1") }
+    assertFailsWith<Exception> { core.hpkeOpen(k.privateKey, ct, "other") }
+  }
+
+  @Test
   fun `registration ids are 14-bit and never zero`() {
     repeat(50) { assertTrue(core.newIdentity().registrationId in 1..16380) }
   }
@@ -220,7 +253,7 @@ class SignalCoreTest {
       val got = dispatch.dispatch(op, c.getJSONObject("args"))
       val want = c.get("result")
       when (op) {
-        "preKeyIds", "safetyNumber", "compareScannable" -> assertEquals(want.toString(), got.toString(), "call $i ($op)")
+        "preKeyIds", "safetyNumber", "compareScannable", "openSealed", "hpkeOpen" -> assertEquals(want.toString(), got.toString(), "call $i ($op)")
         "decrypt" -> {
           val w = want as JSONObject
           val g = got as JSONObject
@@ -249,7 +282,10 @@ class SignalCoreTest {
       }
     }
     assertEquals(
-      setOf("newIdentity", "newSignedPreKey", "newKyberPreKey", "newPreKeys", "encrypt", "preKeyIds", "decrypt", "safetyNumber", "compareScannable"),
+      setOf(
+        "newIdentity", "newSignedPreKey", "newKyberPreKey", "newPreKeys", "encrypt", "preKeyIds", "decrypt", "safetyNumber", "compareScannable",
+        "openSealed", "newKeyPair", "hpkeSeal", "hpkeOpen",
+      ),
       seen,
     )
   }

@@ -202,9 +202,45 @@ func signalDispatch(_ op: String, _ a: J) throws -> Any {
       throw SignalBridgeError(description: "no session and no bundle")
     }
     let m = try signalEncrypt(message: try bytes(a, "plaintext"), for: addr, sessionStore: st, identityStore: st, now: now, context: ctx)
+    var type = m.messageType == .preKey ? "prekey" : "whisper"
+    var body = Data(m.serialize())
+    if let cert = try bytesOrNil(a, "senderCertificate") {
+      let content = try UnidentifiedSenderMessageContent(m, from: try SenderCertificate(cert), contentHint: .default, groupId: Data())
+      body = Data(try sealedSenderEncrypt(content, for: addr, identityStore: st, context: ctx))
+      type = "sealed"
+    }
     guard let peer = st.peerIdentity, let out = st.session else { throw SignalBridgeError(description: "peer identity unknown") }
-    return ["type": m.messageType == .preKey ? "prekey" : "whisper", "body": b64(m.serialize()),
+    return ["type": type, "body": b64(body),
             "session": b64(out.serialize()), "peerIdentity": b64(peer.serialize())] as J
+
+  case "openSealed":
+    let st = CallStore(identity: try IdentityKeyPair(bytes: try bytes(a, "identityKeyPair")),
+                       registrationId: try u32(a, "registrationId"), session: nil)
+    let usmc = try UnidentifiedSenderMessageContent(message: try bytes(a, "body"), identityStore: st, context: ctx)
+    let cert = usmc.senderCertificate
+    guard try cert.validate(trustRoot: try PublicKey(try bytes(a, "trustRoot")), time: UInt64(try int(a, "now"))) else {
+      throw SignalBridgeError(description: "invalid sender certificate")
+    }
+    let type: String
+    switch usmc.messageType {
+    case .preKey: type = "prekey"
+    case .whisper: type = "whisper"
+    default: throw SignalBridgeError(description: "unsupported sealed content")
+    }
+    return ["senderName": cert.senderUuid, "senderDevice": Int(cert.deviceId), "senderIdentity": b64(Data(cert.publicKey.serialize())),
+            "type": type, "body": b64(Data(usmc.contents))] as J
+
+  case "newKeyPair":
+    let k = PrivateKey.generate()
+    return ["publicKey": b64(Data(k.publicKey.serialize())), "privateKey": b64(Data(k.serialize()))] as J
+
+  case "hpkeSeal":
+    let pk = try PublicKey(try bytes(a, "publicKey"))
+    return ["ciphertext": b64(Data(try pk.seal(try bytes(a, "plaintext"), info: try string(a, "info"))))] as J
+
+  case "hpkeOpen":
+    let sk = try PrivateKey(try bytes(a, "privateKey"))
+    return ["plaintext": b64(Data(try sk.open(try bytes(a, "ciphertext"), info: try string(a, "info"))))] as J
 
   case "preKeyIds":
     let m = try PreKeySignalMessage(bytes: try bytes(a, "body"))

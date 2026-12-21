@@ -7,7 +7,7 @@
  */
 import { strFromU8, strToU8 } from '@/features/messaging/utf8';
 import { pad, unpad } from '@/features/security/padding';
-import type { Bytes, LocalIdentity, PublicBundle, SignalCore } from './core';
+import type { Bytes, CipherType, LocalIdentity, PeerAddress, PublicBundle, SignalCore } from './core';
 import type { SignalStore } from './store';
 import { decodeEnvelope, encodeEnvelope, type WireEntry } from './wire';
 
@@ -56,6 +56,8 @@ export class SignalManager {
   private local: (LocalIdentity & { identityKey: Bytes }) | null = null;
   private myDevice = 0;
   onIdentityChange: (e: IdentityEvent) => void = () => {};
+  /** Sealed-sender trust root (33 bytes). Without it, sealed envelopes are refused. */
+  trustRoot: Bytes | null = null;
 
   constructor(private core: SignalCore, private store: SignalStore, private api: SignalApi, private me: Me, private b64: B64) {}
 
@@ -161,8 +163,15 @@ export class SignalManager {
     await this.store.setKv('device_id', strToU8(String(id)));
   }
 
-  /** Identity policy, applied to every key we see for a person. */
+  private same(a: Bytes, b: Bytes) { return a.length === b.length && a.every((x, i) => x === b[i]); }
+
+  /** Identity policy, applied to every key we see for a person. My own other devices
+   * must carry my identity key: anything else is refused, never approved. */
   private async observe(name: string, key: Bytes) {
+    if (name === this.me.username) {
+      if (!this.same(key, this.local!.identityKey)) throw new Error('own device with a different identity');
+      return;
+    }
     const before = await this.store.peer(name);
     const r = await this.store.observeIdentity(name, key);
     if (r === 'changed') this.onIdentityChange({ name, change: 'changed', wasVerified: !!before?.verified });
@@ -174,7 +183,7 @@ export class SignalManager {
    * out of date (`device_mismatch`), and the caller then calls `resetSession` and
    * tries again, which fetches fresh bundles.
    */
-  encrypt(name: string, plaintext: Bytes): Promise<{ body: Bytes; devices: number[] }> {
+  encrypt(name: string, plaintext: Bytes, opts: { senderCertificate?: Bytes } = {}): Promise<{ body: Bytes; devices: number[]; sealed: boolean }> {
     return this.serial(async () => {
       await this.loadLocal();
       const peer = await this.store.peer(name);
@@ -188,11 +197,15 @@ export class SignalManager {
           if (!this.me.verify(d.device_key, ['signal-id', d.device_uuid, d.identity_key], d.identity_signature)) continue;
           bundles.set(d.device_id, this.toBundle(d));
         }
-        if (bundles.size === 0) throw new Error('no usable keys');
-        // Today an account has one live device. With linked devices (later in Phase 4)
-        // they share the account's identity key, as in Signal, so this stays one key.
-        const newest = Math.max(...bundles.keys());
-        await this.observe(name, bundles.get(newest)!.identityKey);
+        if (bundles.size === 0) {
+          if (name === this.me.username) return { body: new Uint8Array(), devices: [], sealed: false }; // no other devices
+          throw new Error('no usable keys');
+        }
+        // Linked devices share the account's identity key, as in Signal (the server
+        // refuses a different one), so every bundle must carry the same key.
+        const keys = [...bundles.values()].map((b) => b.identityKey);
+        if (keys.some((k) => !this.same(k, keys[0]!))) throw new Error('devices disagree on identity');
+        await this.observe(name, keys[0]!);
         const after = await this.store.peer(name);
         if (after?.needsApproval) throw new UntrustedIdentityError(name);
         devices = [...bundles.keys()];
@@ -203,42 +216,68 @@ export class SignalManager {
         const out = await this.core.encrypt({
           local: this.local!, peer: { name, deviceId }, session: await this.store.session(name, deviceId),
           bundle: bundles.get(deviceId), plaintext: padded, now: Date.now(),
+          ...(opts.senderCertificate ? { senderCertificate: opts.senderCertificate } : {}),
         });
         await this.store.saveSession(name, deviceId, out.session);
         entries.push({ deviceId, type: out.type, body: out.body });
       }
-      return { body: encodeEnvelope({ senderDevice: this.myDevice, entries }), devices };
+      return { body: encodeEnvelope({ senderDevice: this.myDevice, entries }), devices, sealed: !!opts.senderCertificate };
     });
   }
 
   /** Decrypt an envelope body from `name`. Returns null if it isn't for this device. */
-  decrypt(name: string, body: Bytes): Promise<Bytes | null> {
+  async decrypt(name: string, body: Bytes): Promise<Bytes | null> {
+    return (await this.receive(name, body))?.plaintext ?? null;
+  }
+
+  /**
+   * Decrypt an envelope. `from` is the sender the relay named, or null for a sealed
+   * envelope, whose sender comes from its certificate (checked against the trust
+   * root and expiry, and bound by libsignal to the key that sealed it). Returns null
+   * if the envelope has nothing for this device.
+   */
+  receive(from: string | null, body: Bytes): Promise<{ from: string; plaintext: Bytes; sealed: boolean } | null> {
     return this.serial(async () => {
       await this.loadLocal();
       const w = decodeEnvelope(body);
       if (!w) throw new Error('malformed envelope');
       const mine = w.entries.find((e) => e.deviceId === this.myDevice);
       if (!mine) return null;
-      const peer = { name, deviceId: w.senderDevice };
-      let preKey: Bytes | undefined;
-      if (mine.type === 'prekey') {
-        const ids = await this.core.preKeyIds(mine.body);
-        if (ids.preKeyId != null) preKey = (await this.store.localKey('ec', ids.preKeyId)) ?? undefined;
+      if (mine.type !== 'sealed') {
+        if (from === null) throw new Error('unsealed envelope without a sender');
+        return { from, plaintext: await this.openInner({ name: from, deviceId: w.senderDevice }, mine.type, mine.body), sealed: false };
       }
-      const out = await this.core.decrypt({
-        local: this.local!, peer, session: await this.store.session(name, w.senderDevice), type: mine.type, body: mine.body,
-        preKey, signedPreKeys: await this.store.localKeys('signed'),
-        kyberPreKeys: mine.type === 'prekey' ? [...await this.store.localKeys('kyber'), ...await this.store.localKeys('kyber_last')] : [],
-      });
-      await this.store.saveSession(name, w.senderDevice, out.session);
-      // One-time keys are used once: delete their private halves now.
-      if (out.usedPreKeyId != null) await this.store.deleteLocalKey('ec', out.usedPreKeyId);
-      if (out.usedKyberPreKeyId != null) await this.store.deleteLocalKey('kyber', out.usedKyberPreKeyId);
-      await this.observe(name, out.peerIdentity);
-      const plain = unpad(out.plaintext);
-      if (!plain) throw new Error('bad padding');
-      return plain;
+      if (!this.trustRoot) throw new Error('no trust root for sealed sender');
+      const o = await this.core.openSealed({ local: this.local!, body: mine.body, trustRoot: this.trustRoot, now: Date.now() });
+      if (from !== null && from !== o.sender.name) throw new Error('sealed sender does not match the relay');
+      const plaintext = await this.openInner(o.sender, o.type, o.body, o.senderIdentity);
+      return { from: o.sender.name, plaintext, sealed: true };
     });
+  }
+
+  private async openInner(peer: PeerAddress, type: CipherType, body: Bytes, certIdentity?: Bytes): Promise<Bytes> {
+    const name = peer.name;
+    if (name === this.me.username && peer.deviceId === this.myDevice) throw new Error('message from this device');
+    let preKey: Bytes | undefined;
+    if (type === 'prekey') {
+      const ids = await this.core.preKeyIds(body);
+      if (ids.preKeyId != null) preKey = (await this.store.localKey('ec', ids.preKeyId)) ?? undefined;
+    }
+    const out = await this.core.decrypt({
+      local: this.local!, peer, session: await this.store.session(name, peer.deviceId), type, body,
+      preKey, signedPreKeys: await this.store.localKeys('signed'),
+      kyberPreKeys: type === 'prekey' ? [...await this.store.localKeys('kyber'), ...await this.store.localKeys('kyber_last')] : [],
+    });
+    if (certIdentity && !this.same(certIdentity, out.peerIdentity)) throw new Error('certificate identity does not match the session');
+    // Apply the identity policy before keeping anything from this message.
+    await this.observe(name, out.peerIdentity);
+    await this.store.saveSession(name, peer.deviceId, out.session);
+    // One-time keys are used once: delete their private halves now.
+    if (out.usedPreKeyId != null) await this.store.deleteLocalKey('ec', out.usedPreKeyId);
+    if (out.usedKyberPreKeyId != null) await this.store.deleteLocalKey('kyber', out.usedKyberPreKeyId);
+    const plain = unpad(out.plaintext);
+    if (!plain) throw new Error('bad padding');
+    return plain;
   }
 
   /** Their key changed or they reinstalled: start fresh from new bundles next time. */

@@ -7,6 +7,7 @@
 import { writeFileSync } from 'node:fs';
 import { nodeSignalCore } from '../testsupport/nodeSignalCore';
 import { nodeNativeCall, type BridgeCall } from '../testsupport/nodeDispatch';
+import { testTrustRoot } from '../testsupport/senderCert';
 import { bridgeCore } from '@/features/security/signal/bridge';
 import type { PublicBundle, SignalCore } from '@/features/security/signal/core';
 
@@ -111,5 +112,39 @@ describe.each(cores)('Signal sessions (official libsignal, %s)', (_label, impl) 
     expect(changed.digits).not.toBe(a.digits);
     expect(await core.compareScannable({ localName: 'alice', localIdentity: alice.id.identityKey, peerName: 'bob', peerIdentity: bob2.id.identityKey, scanned: b.scannable })).toBe(false);
     expect(await core.compareScannable({ localName: 'alice', localIdentity: alice.id.identityKey, peerName: 'bob', peerIdentity: bob.id.identityKey, scanned: new Uint8Array([1, 2, 3]) })).toBe(false);
+  });
+
+  it('seals the sender: the recipient learns who sent it from a valid certificate only', async () => {
+    const alice = await party('alice'), bob = await party('bob'), mallory = await party('mallory');
+    const tr = testTrustRoot();
+    const cert = tr.issue('alice', 2, alice.id.identityKey, NOW + 86_400_000);
+    const m1 = await core.encrypt({ local: alice.local, peer: { name: 'bob', deviceId: 1 }, session: null, bundle: bob.bundle, plaintext: enc('sealed hi'), now: NOW, senderCertificate: cert });
+    expect(m1.type).toBe('sealed');
+    const opened = await core.openSealed({ local: bob.local, body: m1.body, trustRoot: tr.trustRoot, now: NOW });
+    expect(opened.sender).toEqual({ name: 'alice', deviceId: 2 });
+    expect(opened.type).toBe('prekey');
+    expect(Buffer.from(opened.senderIdentity)).toEqual(Buffer.from(alice.id.identityKey));
+    const r1 = await core.decrypt({ local: bob.local, peer: opened.sender, session: null, type: opened.type, body: opened.body, preKey: bob.pre[0]!.record, signedPreKeys: [bob.spk.record], kyberPreKeys: [bob.kyber.record] });
+    expect(dec(r1.plaintext)).toBe('sealed hi');
+
+    // Expired certificate, or one from another trust root: refused.
+    await expect(core.openSealed({ local: bob.local, body: m1.body, trustRoot: tr.trustRoot, now: NOW + 2 * 86_400_000 })).rejects.toThrow();
+    await expect(core.openSealed({ local: bob.local, body: m1.body, trustRoot: testTrustRoot().trustRoot, now: NOW })).rejects.toThrow();
+    // Not addressed to me: can't open.
+    await expect(core.openSealed({ local: mallory.local, body: m1.body, trustRoot: tr.trustRoot, now: NOW })).rejects.toThrow();
+    // A certificate for someone else's key (claiming to be alice) doesn't match the key that sealed it.
+    const forged = tr.issue('alice', 2, mallory.id.identityKey, NOW + 86_400_000);
+    const m2 = await core.encrypt({ local: alice.local, peer: { name: 'bob', deviceId: 1 }, session: m1.session, plaintext: enc('x'), now: NOW, senderCertificate: forged });
+    await expect(core.openSealed({ local: bob.local, body: m2.body, trustRoot: tr.trustRoot, now: NOW })).rejects.toThrow();
+  });
+
+  it('HPKE: seals to a public key; only the private key opens it, with the same info', async () => {
+    const k = await core.newKeyPair(), other = await core.newKeyPair();
+    const ct = await core.hpkeSeal(k.publicKey, enc('link payload'), 'SKY link v1');
+    expect(dec(await core.hpkeOpen(k.privateKey, ct, 'SKY link v1'))).toBe('link payload');
+    await expect(core.hpkeOpen(other.privateKey, ct, 'SKY link v1')).rejects.toThrow();
+    await expect(core.hpkeOpen(k.privateKey, ct, 'other')).rejects.toThrow();
+    const bad = new Uint8Array(ct); bad[bad.length - 1]! ^= 1;
+    await expect(core.hpkeOpen(k.privateKey, bad, 'SKY link v1')).rejects.toThrow();
   });
 });
