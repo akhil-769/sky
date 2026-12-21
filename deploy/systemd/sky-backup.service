@@ -1,0 +1,9 @@
+[Unit]
+Description=SKY encrypted database backup
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/sky/bin/sky-backup.sh
+Nice=10

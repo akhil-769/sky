@@ -169,3 +169,24 @@ deletes both sides' grants.
 turning receipts on can't reveal past reads. The app closes its socket when it goes to
 the background, so "active" means "has SKY open".
 
+## ADR-016 — Staging hosting: one EU VM (Option A)
+**Decision (project owner, 2026-12-21):** staging runs on a single Ubuntu 24.04 VM in an
+EU region: Caddy (automatic TLS 1.3) in front of `sky-server`, PostgreSQL 16 on the same
+machine over a local socket, nightly `age`-encrypted backups. Runbook: `deploy/README.md`.
+**Why:** cheapest; full control of Postgres roles, FORCE RLS and peer authentication;
+EU data residency; no extra companies in the data path. The server keeps sockets and
+rate limits in memory, so it must be a single instance until Phase 10 anyway.
+**How it's hardened:**
+- No database passwords: peer auth maps OS user `sky` → `sky_app` only, and `skymigrate`
+  → `sky_owner` only. The live server can never act as the schema owner.
+- systemd sandbox (no capabilities, read-only system, syscall filter); exposure 1.2.
+- Firewall allows only SSH, 80 and 443. SSH keys only (when a key is present).
+  Automatic security updates.
+- Caddy: TLS 1.3 only, HSTS, no compression (BREACH), no access log, 3 MB body cap.
+- The server reads the client IP from `X-Forwarded-For` **only** when the TCP peer is
+  in `SKY_TRUSTED_PROXIES` (Caddy on loopback), and only the entry Caddy appended.
+- Backups are encrypted to a key kept off the server and exclude messages, voice notes
+  and tokens, so they can't outlive the disappearing timer.
+**Revisit:** Phase 10, when the hub and limits move to a shared store and the server can
+scale out (then managed Postgres or several VMs).
+

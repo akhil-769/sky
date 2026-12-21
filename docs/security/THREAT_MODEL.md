@@ -141,10 +141,13 @@ check for receipts and typing, and the Close Circle check for "active".
   value store (as in Signal's SVR) is the long-term fix. ADR-009.
 - **Rate limits are per process and in memory.** With several instances they multiply,
   and a restart resets them. They move to a shared store in Phase 10.
-- **Client IP behind a proxy:** limits use the socket address. Production must pass the
-  real client IP from a trusted proxy before the limits are meaningful.
-- **Transport:** the dev server speaks plain HTTP on localhost. Production needs TLS 1.3
-  at the edge. Certificate pinning is Phase 4.
+- ~~Client IP behind a proxy~~: fixed. `SKY_TRUSTED_PROXIES` takes the client address
+  from Caddy's `X-Forwarded-For` only; anyone else's is ignored (tested, ADR-016).
+- **Transport:** TLS 1.3 only at the edge (Caddy, ADR-016). The dev server still speaks
+  plain HTTP on localhost. Certificate pinning is Phase 4.
+- **Staging is one VM:** whoever controls that machine (or the hosting provider) sees
+  metadata and could serve a modified server. Message content stays encrypted, and
+  backups are encrypted to a key held elsewhere.
 - Access tokens are bearer tokens, not bound to the device key, so they are usable
   for ≤ 15 min if stolen. Refresh needs the key.
 - No security alerts to other devices yet (only the restored-away phone is told). Phase 4.

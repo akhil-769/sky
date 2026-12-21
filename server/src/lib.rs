@@ -2,8 +2,8 @@
 //!
 //! Scope: device-key accounts, sessions, usernames, directory, connection
 //! requests, QR and pairing codes, blocks, recovery with Registration Lock.
-//! It never receives message plaintext or private keys: there are no message
-//! endpoints in this phase, and identity proofs are Ed25519 signatures made on
+//! It never receives message plaintext or private keys: messages arrive already
+//! encrypted on the device, and identity proofs are Ed25519 signatures made on
 //! the device.
 
 pub mod auth;
@@ -100,8 +100,45 @@ async fn access_log(req: Request, next: Next) -> Response {
     res
 }
 
-/// Client IP used as a rate-limit key. Behind a reverse proxy this is the proxy's
-/// address; production must put the real client address in ConnectInfo (Phase 9).
+/// Behind a reverse proxy every request comes from the proxy, so per-IP limits
+/// would lump all users together. When the TCP peer is one of `proxies` (exact
+/// addresses from SKY_TRUSTED_PROXIES, e.g. Caddy on 127.0.0.1), take the client
+/// address from the **last** `X-Forwarded-For` entry, the one the proxy itself
+/// appended. Anyone else's `X-Forwarded-For` is ignored, so clients can't spoof it.
+pub fn with_trusted_proxies(router: Router, proxies: Vec<std::net::IpAddr>) -> Router {
+    if proxies.is_empty() {
+        return router;
+    }
+    let proxies = Arc::new(proxies);
+    router.layer(middleware::from_fn(move |mut req: Request, next: Next| {
+        let proxies = proxies.clone();
+        async move {
+            let peer = req
+                .extensions()
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|c| c.0);
+            if let Some(peer) = peer.filter(|p| proxies.contains(&p.ip())) {
+                let forwarded = req
+                    .headers()
+                    .get_all("x-forwarded-for")
+                    .iter()
+                    .filter_map(|v| v.to_str().ok())
+                    .flat_map(|v| v.split(','))
+                    .map(str::trim)
+                    .rfind(|v| !v.is_empty())
+                    .and_then(|v| v.parse::<std::net::IpAddr>().ok());
+                if let Some(ip) = forwarded {
+                    req.extensions_mut()
+                        .insert(ConnectInfo(SocketAddr::new(ip, peer.port())));
+                }
+            }
+            next.run(req).await
+        }
+    }))
+}
+
+/// Client IP used as a rate-limit key (the real client when behind a trusted proxy,
+/// see [`with_trusted_proxies`]).
 pub fn client_ip(ci: &ConnectInfo<SocketAddr>) -> String {
     ci.0.ip().to_string()
 }

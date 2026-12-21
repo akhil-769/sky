@@ -30,6 +30,10 @@ struct Srv {
 }
 
 async fn server() -> Srv {
+    server_with(vec![]).await
+}
+
+async fn server_with(proxies: Vec<std::net::IpAddr>) -> Srv {
     let owner = PgPoolOptions::new()
         .max_connections(1)
         .connect(&owner_url())
@@ -50,7 +54,8 @@ async fn server() -> Srv {
     tokio::spawn(async move {
         axum::serve(
             listener,
-            sky_server::app(state).into_make_service_with_connect_info::<SocketAddr>(),
+            sky_server::with_trusted_proxies(sky_server::app(state), proxies)
+                .into_make_service_with_connect_info::<SocketAddr>(),
         )
         .await
         .unwrap();
@@ -1671,4 +1676,39 @@ async fn registration_lock_changes_need_the_current_pin() {
         )
         .await;
     assert_eq!(s, 200);
+}
+
+async fn params_from(srv: &Srv, forwarded: &str) -> StatusCode {
+    srv.http
+        .post(format!("{}/v1/recovery/params", srv.base))
+        .header("x-forwarded-for", forwarded)
+        .json(&json!({ "username": "nobody_here" }))
+        .send()
+        .await
+        .unwrap()
+        .status()
+}
+
+#[tokio::test]
+async fn rate_limits_use_the_real_client_behind_a_trusted_proxy() {
+    // Behind Caddy on 127.0.0.1: each client gets its own budget (30/hour here).
+    let srv = server_with(vec!["127.0.0.1".parse().unwrap()]).await;
+    for _ in 0..30 {
+        assert_eq!(params_from(&srv, "203.0.113.7").await, 200);
+    }
+    assert_eq!(params_from(&srv, "203.0.113.7").await, 429);
+    assert_eq!(
+        params_from(&srv, "203.0.113.8").await,
+        200,
+        "another client is unaffected"
+    );
+    // Only the entry the proxy appended (the last) counts; a client-supplied one is ignored.
+    assert_eq!(params_from(&srv, "198.51.100.1, 203.0.113.7").await, 429);
+
+    // Without a trusted proxy, X-Forwarded-For is ignored entirely (can't be spoofed).
+    let srv = server().await;
+    for i in 0..30 {
+        assert_eq!(params_from(&srv, &format!("192.0.2.{i}")).await, 200);
+    }
+    assert_eq!(params_from(&srv, "192.0.2.200").await, 429);
 }

@@ -61,7 +61,15 @@ Work goes one phase at a time, with a review stop at the end of each.
   photos and files are still sample or prototype features, labelled as such.
 - Voice "listen once" and playback speed are not built yet.
 
-### Hosting proposal (needs your decision)
+### Hosting: decided, Option A (ADR-016)
+Ready to deploy: `deploy/` (setup script, systemd units, Caddy config, backups,
+runbook) and a `server-release` workflow that builds the binary with a checksum.
+Rehearsed end to end on Ubuntu 24.04 + Postgres 16 + Caddy (see `deploy/README.md`).
+**Waiting on you:** a VM, a domain with DNS pointing to it, and a backup key.
+
+<details><summary>The original proposal</summary>
+
+
 The server is one Rust binary plus PostgreSQL 16. It relies on custom roles, FORCE RLS and
 per-transaction settings, and keeps sockets and rate limits in memory, so for now it must
 run as **one instance**.
@@ -72,14 +80,11 @@ run as **one instance**.
 | **B. Container PaaS + managed Postgres** (e.g. Fly.io, Render, Railway) | Less ops; TLS and deploys handled | Check the managed Postgres allows `CREATE ROLE` and FORCE RLS; WebSocket idle limits; more third parties in the data path |
 | **C. AWS / GCP** (container service + RDS / Cloud SQL + load balancer) | Scales; mature IAM, KMS and audit logs | Most cost and setup; overkill for one instance |
 
-**Recommendation: A for staging now, revisit at Phase 10** (when the hub and rate limits
-move to a shared store and we can scale out). Before any deployment: a domain, TLS 1.3
-only, the real client IP passed from the proxy, `SKY_SERVER_SECRET` in the host's secret
-store (never in git), and the database not reachable from the internet. Nothing will be
-deployed until you choose.
+**Recommendation: A for staging now, revisit at Phase 10.**
+</details>
 
 ### Open questions for review
-1. Hosting: A, B or C above, and which region?
+1. ~~Hosting~~: **A, one EU VM** (ADR-016). Provider, region and domain are yours to pick.
 2. Message keeping: memory-only until Phase 4 means closing SKY loses chats. Acceptable
    for now, or should Phase 4's encrypted database come first?
 3. GIF provider (Phase 6), still open.

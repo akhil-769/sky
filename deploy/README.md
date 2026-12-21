@@ -1,0 +1,85 @@
+# Deploying SKY (staging): one EU VM
+
+Decision: ADR-016. One Ubuntu 24.04 VM in the EU runs everything:
+Caddy (TLS 1.3) → `sky-server` on 127.0.0.1 → PostgreSQL 16 over a local socket.
+Nightly encrypted backups. Nothing listens publicly except SSH, 80 and 443.
+
+```
+internet ─443─▶ Caddy (TLS 1.3, HSTS, 3 MB body cap, no access log)
+                  │ 127.0.0.1:8787, X-Forwarded-For set by Caddy
+                  ▼
+               sky-server  (OS user `sky`, systemd sandbox, exposure score 1.2)
+                  │ unix socket, peer auth → role sky_app (row-level security applies)
+                  ▼
+               PostgreSQL 16 (localhost only)  ◀── sky-migrate (OS user `skymigrate` → sky_owner)
+                  │
+                  └─▶ sky-backup (nightly, age-encrypted, no messages or voice notes)
+```
+
+## What you need first (only you can do these)
+1. **A VM**: Ubuntu 24.04 LTS, EU region (e.g. Hetzner in Germany/Finland or OVH in
+   France), about 2 vCPU / 4 GB RAM / 40 GB disk. Add your SSH public key when creating it.
+2. **A domain** and a DNS `A` (and `AAAA` if the VM has IPv6) record, e.g.
+   `api.yourdomain` → the VM's address. Caddy needs it to get a certificate.
+3. **A backup key on your own computer**, never on the server:
+   ```bash
+   age-keygen -o sky-backup-key.txt
+   ```
+   Keep that file safe and offline. Its `Public key: age1…` line is the `AGE_RECIPIENT` below.
+
+## Set up the server (once)
+On the VM, as root:
+```bash
+git clone https://github.com/akhil-769/sky.git /opt/sky/src
+```
+```bash
+cd /opt/sky/src/deploy && SKY_DOMAIN=api.yourdomain SKY_ACME_EMAIL=you@yourdomain AGE_RECIPIENT=age1... ./setup-host.sh
+```
+It is safe to re-run. It never shows or replaces the generated server secret
+(`/etc/sky/sky.env`, readable only by root and the `sky` user). If no SSH key is
+installed it leaves password login alone instead of locking you out.
+
+## Deploy or upgrade the server
+1. On GitHub: **Actions → server-release → Run workflow**. Download the artifact; it
+   contains `sky-server` and `sky-server.sha256`.
+2. Copy both to the VM, then:
+   ```bash
+   sudo /opt/sky/src/deploy/deploy.sh ./sky-server "$(cut -d' ' -f1 sky-server.sha256)"
+   ```
+   It refuses a binary whose checksum doesn't match, runs migrations as the schema
+   owner, restarts the server and waits for `/healthz`.
+3. Check from your computer: `curl https://api.yourdomain/healthz` prints `ok`.
+
+## Point the app at it
+```bash
+EXPO_PUBLIC_SKY_API=https://api.yourdomain npx expo start
+```
+Production has no CORS allow-list: only the native app talks to it. To try the web
+preview against staging, add `SKY_CORS_ORIGINS=https://your-preview-origin` to
+`/etc/sky/sky.env` and restart.
+
+## Day to day
+| Task | Command |
+|---|---|
+| Status / logs | `systemctl status sky-server` · `journalctl -u sky-server -f` (method, route, status, latency only) |
+| Backups | `ls /var/backups/sky` · run now: `systemctl start sky-backup` |
+| Restore (on any machine with the key) | `age -d -i sky-backup-key.txt sky-….dump.age \| pg_restore --no-owner -d sky` |
+| Off-site copy | install `rclone`, configure a remote, add `RCLONE_REMOTE=remote:bucket/sky` to `/etc/sky/backup.env` |
+| Rotate the server secret | edit `/etc/sky/sky.env`, restart. Only live pairing codes stop working |
+
+## What backups contain
+Accounts, public keys, connections, blocks and hashed secrets. **Not** queued
+messages, voice notes, challenges or sign-in tokens: backing them up would keep
+disappearing messages past their timer. Backups are kept 7 days, so a deleted account
+is gone from backups within a week.
+
+## Rehearsed
+Every step here was run on a fresh Ubuntu 24.04 machine with Postgres 16 and Caddy
+2.6 (`localhost` instead of a real domain), apart from systemd, ufw and real
+certificates, which need a real VM. Checked:
+- **Setup and migrations:** setup is idempotent; migrations run as `sky_owner`.
+- **Least privilege:** `sky` can't connect as the owner or switch off row-level security.
+- **Edge (Caddy):** TLS 1.2 is refused, HSTS and other headers are set, HTTP redirects, bodies over 3 MB get 413.
+- **Real client IPs:** forged `X-Forwarded-For` headers can't dodge rate limits.
+- **Messaging:** the two-user messaging test passes 20/20 over HTTPS and secure WebSockets.
+- **Backups:** encrypted, and restore works.

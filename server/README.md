@@ -22,6 +22,14 @@ DATABASE_URL=postgres://sky_app@127.0.0.1:54329/sky cargo run
 The dev cluster trusts local connections on 127.0.0.1 only. Never use that setup
 outside a dev box.
 
+Configuration (all in `src/main.rs`): `DATABASE_URL`, `MIGRATE_DATABASE_URL`,
+`SKY_SERVER_SECRET` (required), `SKY_BIND` (default 127.0.0.1:8787), `SKY_CORS_ORIGINS`
+(web preview only), `SKY_TRUSTED_PROXIES` (exact proxy IPs whose `X-Forwarded-For`
+gives the real client address; everyone else's header is ignored), `SKY_MIGRATE_ONLY=1`
+(run migrations and exit), `RUST_LOG`. Stops cleanly on SIGTERM.
+
+Deploying: see [`deploy/README.md`](../deploy/README.md) (ADR-016).
+
 ## Roles
 
 | role | used for | can bypass RLS |

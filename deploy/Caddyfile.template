@@ -1,0 +1,28 @@
+# SKY edge proxy. Caddy gets and renews the TLS certificate automatically.
+# setup-host.sh replaces SKY_DOMAIN. No access log: Caddy logs nothing unless
+# a `log` directive is added, and SKY keeps it that way (no IPs or paths on disk).
+{
+	email SKY_ACME_EMAIL
+}
+
+SKY_DOMAIN {
+	tls {
+		protocols tls1.3
+	}
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		-Server
+	}
+	# Largest legitimate request is a 2 MiB voice-note blob.
+	request_body {
+		max_size 3MB
+	}
+	# No compression: responses carry tokens, and compressing secrets next to
+	# attacker-influenced text enables BREACH-style attacks.
+	# Caddy replaces any client-sent X-Forwarded-For with the real client address;
+	# the server trusts that header only from 127.0.0.1 / ::1 (SKY_TRUSTED_PROXIES).
+	reverse_proxy 127.0.0.1:8787
+}

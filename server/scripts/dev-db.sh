@@ -3,7 +3,7 @@
 # Auth is "trust" on localhost only, so no passwords live in the repo.
 #   scripts/dev-db.sh start | stop | reset
 set -euo pipefail
-PGBIN=${PGBIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)}
+PGBIN=${PGBIN:-$(find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin -type d 2>/dev/null | sort -V | tail -1)}
 DATA=${SKY_PGDATA:-/var/tmp/sky-pgdata}
 PORT=${SKY_PGPORT:-54329}
 as_pg() { if [ "$(id -u)" = 0 ]; then runuser -u postgres -- "$@"; else "$@"; fi; }
@@ -17,7 +17,7 @@ init() {
 start() {
   [ -f "$DATA/PG_VERSION" ] || init
   as_pg "$PGBIN/pg_ctl" -D "$DATA" -l "$DATA/server.log" -w status >/dev/null 2>&1 || as_pg "$PGBIN/pg_ctl" -D "$DATA" -l "$DATA/server.log" -w start >/dev/null
-  psql -h 127.0.0.1 -p "$PORT" -U postgres -qtc "SELECT 1 FROM pg_roles WHERE rolname='sky_owner'" | grep -q 1 || psql -h 127.0.0.1 -p "$PORT" -U postgres -q <<SQL
+  [ "$(psql -h 127.0.0.1 -p "$PORT" -U postgres -qtAc "SELECT 1 FROM pg_roles WHERE rolname='sky_owner'")" = 1 ] || psql -h 127.0.0.1 -p "$PORT" -U postgres -q <<SQL
 CREATE ROLE sky_owner LOGIN;   -- owns the schema, runs migrations
 CREATE ROLE sky_app LOGIN;     -- runtime role: not owner, not superuser, so row-level security applies
 CREATE DATABASE sky OWNER sky_owner;
