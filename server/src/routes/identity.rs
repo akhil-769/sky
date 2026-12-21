@@ -20,6 +20,11 @@ use crate::{CHALLENGE_TTL, REFRESH_IDLE_TTL, Shared, client_ip, username};
 const HOUR: Duration = Duration::from_secs(3600);
 const MINUTE: Duration = Duration::from_secs(60);
 
+/// Sign-ups per IP per hour. Schools, campuses and mobile carriers put many real
+/// people behind one public IP, so this only stops bulk sign-ups from one machine.
+/// Stronger abuse signals (device attestation) arrive in Phase 11.
+pub const REGISTER_PER_IP_HOUR: u32 = 30;
+
 /// Client-side Argon2id parameters for the Registration Lock PIN (OWASP minimum).
 pub const PIN_KDF: (u32, u32, u32) = (19_456, 2, 1);
 
@@ -156,8 +161,11 @@ pub async fn register(
     ci: ConnectInfo<SocketAddr>,
     Json(req): Json<RegisterReq>,
 ) -> ApiResult<Json<Value>> {
-    st.limiter
-        .hit(&format!("register:{}", client_ip(&ci)), 10, HOUR)?;
+    st.limiter.hit(
+        &format!("register:{}", client_ip(&ci)),
+        REGISTER_PER_IP_HOUR,
+        HOUR,
+    )?;
     let name = username::validate(&req.username).map_err(ApiError::BadRequest)?;
     let pk = key32(&req.public_key, "bad_public_key")?;
     let signature = sig(&req.signature)?;

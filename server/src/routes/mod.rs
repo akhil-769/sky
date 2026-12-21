@@ -1,4 +1,4 @@
-mod identity;
+pub mod identity;
 mod profile;
 mod social;
 

@@ -1013,3 +1013,22 @@ async fn row_level_security_is_a_real_second_layer() {
     assert_eq!(hit, 0);
     tx.rollback().await.unwrap();
 }
+
+#[tokio::test]
+async fn registration_is_limited_per_ip_but_allows_a_shared_network() {
+    let srv = server().await;
+    let limit = sky_server::routes::identity::REGISTER_PER_IP_HOUR;
+    for _ in 0..limit {
+        register(&srv, "net").await;
+    }
+    let key = new_key();
+    let pk = b64(key.verifying_key().as_bytes());
+    let name = uname("net");
+    let (cid, nonce) = srv.challenge("register").await;
+    let sig = b64(&key.sign(&msg(&["register", &nonce, &name, &pk])).to_bytes());
+    let (s, v) = srv
+        .post("/v1/accounts", None, json!({ "challenge_id": cid, "username": name, "public_key": pk, "signature": sig, "recovery_verifier": b64(&[1u8; 32]) }))
+        .await;
+    assert_eq!(s, 429, "{v}");
+    assert!(v["retry_after"].as_u64().unwrap() > 0);
+}

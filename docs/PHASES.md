@@ -51,6 +51,15 @@ Chats, message requests and group invites use sample data and are not encrypted 
 sent (Phases 3–4). Lock screens and Vault accept any PIN (Phase 7). Settings and theme
 reset on relaunch until the encrypted DB (Phase 4).
 
+### Review decisions (2026-12-21)
+| Point | Decision | Why |
+|---|---|---|
+| QR scan vs pairing code | **Keep:** QR sends a request; pairing code connects at once | A QR link can be screenshotted and forwarded. A pairing code is shown in person, lasts 5 min and works once (ADR-012). |
+| What strangers see | **Keep:** avatar only by default | Display name and bio can carry real names. Opting in is safer than opting out. |
+| Restore on a new phone | **Keep:** signs out every other phone; old chats stay behind | A thief who restores must lose the victim's live session too. The victim sees “This phone was signed out” and can restore it back. |
+| Registration limit | **Changed:** 10 → 30 per hour per IP | Schools, campuses and mobile carriers share one public IP between many real people. 30 still stops bulk sign-ups from one machine. Attestation comes in Phase 11. Tested. |
+| Other limits | **Keep** as in `server/README.md` | Directory 30/min/device, pairing 5 misses/10 min, recovery 10/hour/IP plus doubling backoff. Each is tested. |
+
 ### Open questions for review
 1. **libsignal is AGPL-3.0** (ADR-002), still open and needed before Phase 4.
 2. GIF provider (Phase 6), still open.

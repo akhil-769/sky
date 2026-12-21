@@ -71,7 +71,7 @@ POST|DELETE /v1/pairing ; POST /v1/pairing/redeem
 | what | limit |
 |---|---|
 | request body | 16 KiB |
-| registration | 10 / hour / IP |
+| registration | 30 / hour / IP (shared school/carrier IPs) |
 | availability, challenge | 60 / min / IP |
 | directory | 30 / min / device, 500 / day / account |
 | connection requests | 50 / hour / account |
