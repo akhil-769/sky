@@ -1,0 +1,964 @@
+//! End-to-end tests: real HTTP against a real Postgres, as the unprivileged
+//! `sky_app` role, so row-level security is exercised exactly as in production.
+//!
+//! Needs the dev database: `scripts/dev-db.sh start` (or set TEST_DATABASE_URL and
+//! TEST_MIGRATE_URL).
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use ed25519_dalek::{Signer, SigningKey};
+use rand_core::{OsRng, RngCore};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use sky_server::crypto::{b64, sha256};
+use sky_server::{AppState, RateLimiter};
+use sqlx::postgres::PgPoolOptions;
+
+fn app_url() -> String {
+    std::env::var("TEST_DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://sky_app@127.0.0.1:54329/sky".into())
+}
+fn owner_url() -> String {
+    std::env::var("TEST_MIGRATE_URL")
+        .unwrap_or_else(|_| "postgres://sky_owner@127.0.0.1:54329/sky".into())
+}
+
+struct Srv {
+    base: String,
+    http: reqwest::Client,
+    db: sqlx::PgPool,
+}
+
+async fn server() -> Srv {
+    let owner = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&owner_url())
+        .await
+        .expect("owner db (run scripts/dev-db.sh start)");
+    sqlx::migrate!("./migrations").run(&owner).await.unwrap();
+    owner.close().await;
+    let db = PgPoolOptions::new()
+        .max_connections(5)
+        .connect(&app_url())
+        .await
+        .unwrap();
+    let mut secret = [0u8; 32];
+    OsRng.fill_bytes(&mut secret);
+    let state = Arc::new(AppState {
+        db: db.clone(),
+        secret,
+        limiter: RateLimiter::default(),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            sky_server::app(state).into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    Srv {
+        base: format!("http://{addr}"),
+        http: reqwest::Client::new(),
+        db,
+    }
+}
+
+fn uname(prefix: &str) -> String {
+    let mut b = [0u8; 4];
+    OsRng.fill_bytes(&mut b);
+    format!("{prefix}{}", u32::from_le_bytes(b))
+}
+
+impl Srv {
+    async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut rb = self
+            .http
+            .request(method.parse().unwrap(), format!("{}{path}", self.base));
+        if let Some(t) = token {
+            rb = rb.bearer_auth(t);
+        }
+        if let Some(b) = body {
+            rb = rb.json(&b);
+        }
+        let res = rb.send().await.unwrap();
+        let status = res.status();
+        let v = res.json::<Value>().await.unwrap_or(Value::Null);
+        (status, v)
+    }
+    async fn post(&self, path: &str, token: Option<&str>, body: Value) -> (StatusCode, Value) {
+        self.call("POST", path, token, Some(body)).await
+    }
+    async fn get(&self, path: &str, token: &str) -> (StatusCode, Value) {
+        self.call("GET", path, Some(token), None).await
+    }
+    async fn challenge(&self, purpose: &str) -> (String, String) {
+        let (s, v) = self
+            .post("/v1/auth/challenge", None, json!({ "purpose": purpose }))
+            .await;
+        assert_eq!(s, 200, "{v}");
+        (
+            v["challenge_id"].as_str().unwrap().into(),
+            v["nonce"].as_str().unwrap().into(),
+        )
+    }
+}
+
+fn msg(parts: &[&str]) -> Vec<u8> {
+    format!("SKY-v1|{}", parts.join("|")).into_bytes()
+}
+
+struct User {
+    name: String,
+    key: SigningKey,
+    recovery: [u8; 32],
+    device: String,
+    access: String,
+    refresh: String,
+    sky_id: String,
+}
+
+async fn register_with(srv: &Srv, name: &str, lock: Option<Value>) -> User {
+    let key = SigningKey::generate(&mut OsRng);
+    let pk = b64(key.verifying_key().as_bytes());
+    let mut recovery = [0u8; 32];
+    OsRng.fill_bytes(&mut recovery);
+    let (cid, nonce) = srv.challenge("register").await;
+    let sig = b64(&key.sign(&msg(&["register", &nonce, name, &pk])).to_bytes());
+    let mut body = json!({
+        "challenge_id": cid, "username": name, "public_key": pk, "signature": sig,
+        "recovery_verifier": b64(&recovery),
+    });
+    if let Some(l) = lock {
+        body["registration_lock"] = l;
+    }
+    let (s, v) = srv.post("/v1/accounts", None, body).await;
+    assert_eq!(s, 200, "register {name}: {v}");
+    User {
+        name: name.into(),
+        key,
+        recovery,
+        device: v["device_id"].as_str().unwrap().into(),
+        access: v["access_token"].as_str().unwrap().into(),
+        refresh: v["refresh_token"].as_str().unwrap().into(),
+        sky_id: v["sky_id"].as_str().unwrap().into(),
+    }
+}
+
+async fn register(srv: &Srv, prefix: &str) -> User {
+    register_with(srv, &uname(prefix), None).await
+}
+
+async fn refresh(srv: &Srv, key: &SigningKey, token: &str) -> (StatusCode, Value) {
+    let (cid, nonce) = srv.challenge("refresh").await;
+    let h = b64(&sha256(&[token.as_bytes()]));
+    let sig = b64(&key.sign(&msg(&["refresh", &nonce, &h])).to_bytes());
+    srv.post(
+        "/v1/auth/refresh",
+        None,
+        json!({ "refresh_token": token, "challenge_id": cid, "signature": sig }),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn register_availability_and_me() {
+    let srv = server().await;
+    let name = uname("ava");
+    let (s, v) = srv
+        .call(
+            "GET",
+            &format!("/v1/usernames/{name}/availability"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!((s, v["available"].clone()), (StatusCode::OK, json!(true)));
+    let (_, v) = srv
+        .call("GET", "/v1/usernames/ad.min/availability", None, None)
+        .await;
+    assert_eq!(v["reason"], "reserved");
+
+    let u = register_with(&srv, &name, None).await;
+    assert_eq!(
+        u.sky_id,
+        sky_server::crypto::sky_id(u.key.verifying_key().as_bytes())
+    );
+    let (_, v) = srv
+        .call(
+            "GET",
+            &format!("/v1/usernames/{}/availability", name.to_uppercase()),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(v["reason"], "taken");
+
+    let (s, me) = srv.get("/v1/me", &u.access).await;
+    assert_eq!(s, 200);
+    assert_eq!(me["username"], json!(name));
+    assert_eq!(me["discoverable"], json!(true));
+    assert_eq!(me["registration_lock"], json!(false));
+    // No presence anywhere in the profile.
+    assert!(me.get("last_seen").is_none() && me.get("online").is_none());
+
+    let (s, v) = srv
+        .call(
+            "PATCH",
+            "/v1/me",
+            Some(&u.access),
+            Some(json!({ "display_name": "Mira ✶", "discoverable": false })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["display_name"], "Mira ✶");
+    assert_eq!(v["discoverable"], false);
+    let (s, _) = srv
+        .call(
+            "PATCH",
+            "/v1/me",
+            Some(&u.access),
+            Some(json!({ "is_admin": true })),
+        )
+        .await;
+    assert_eq!(s, 422, "unknown fields are refused");
+}
+
+#[tokio::test]
+async fn registration_rejects_forgery_and_replay() {
+    let srv = server().await;
+    let key = SigningKey::generate(&mut OsRng);
+    let other = SigningKey::generate(&mut OsRng);
+    let pk = b64(key.verifying_key().as_bytes());
+    let name = uname("rep");
+    let body = |cid: &str, sig: String, name: &str| {
+        json!({
+            "challenge_id": cid, "username": name, "public_key": pk, "signature": sig,
+            "recovery_verifier": b64(&[1u8; 32]),
+        })
+    };
+
+    // Signed by a different key than the one being registered.
+    let (cid, nonce) = srv.challenge("register").await;
+    let bad = b64(&other
+        .sign(&msg(&["register", &nonce, &name, &pk]))
+        .to_bytes());
+    assert_eq!(
+        srv.post("/v1/accounts", None, body(&cid, bad, &name))
+            .await
+            .0,
+        400
+    );
+
+    // Signature over a different username cannot be reused for another.
+    let (cid, nonce) = srv.challenge("register").await;
+    let sig = b64(&key
+        .sign(&msg(&["register", &nonce, "someone", &pk]))
+        .to_bytes());
+    assert_eq!(
+        srv.post("/v1/accounts", None, body(&cid, sig, &name))
+            .await
+            .0,
+        400
+    );
+
+    // Challenge from another purpose.
+    let (cid, nonce) = srv.challenge("login").await;
+    let sig = b64(&key.sign(&msg(&["register", &nonce, &name, &pk])).to_bytes());
+    assert_eq!(
+        srv.post("/v1/accounts", None, body(&cid, sig, &name))
+            .await
+            .0,
+        400
+    );
+
+    // Valid once; the same signed request replayed fails.
+    let (cid, nonce) = srv.challenge("register").await;
+    let sig = b64(&key.sign(&msg(&["register", &nonce, &name, &pk])).to_bytes());
+    assert_eq!(
+        srv.post("/v1/accounts", None, body(&cid, sig.clone(), &name))
+            .await
+            .0,
+        200
+    );
+    let (s, v) = srv.post("/v1/accounts", None, body(&cid, sig, &name)).await;
+    assert_eq!(
+        (s, v["error"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_challenge"))
+    );
+
+    // Invalid and reserved usernames.
+    for n in ["ab", "1abc", "a__b", "support", "Ünï"] {
+        let (cid, nonce) = srv.challenge("register").await;
+        let k = SigningKey::generate(&mut OsRng);
+        let p = b64(k.verifying_key().as_bytes());
+        let sig = b64(&k.sign(&msg(&["register", &nonce, n, &p])).to_bytes());
+        let (s, _) = srv
+            .post("/v1/accounts", None, json!({ "challenge_id": cid, "username": n, "public_key": p, "signature": sig, "recovery_verifier": b64(&[1u8; 32]) }))
+            .await;
+        assert_eq!(s, 400, "{n}");
+    }
+}
+
+#[tokio::test]
+async fn refresh_rotates_and_reuse_revokes_session() {
+    let srv = server().await;
+    let u = register(&srv, "rot").await;
+
+    let (s, v) = refresh(&srv, &u.key, &u.refresh).await;
+    assert_eq!(s, 200, "{v}");
+    let access2 = v["access_token"].as_str().unwrap().to_owned();
+    let refresh2 = v["refresh_token"].as_str().unwrap().to_owned();
+    assert_ne!(refresh2, u.refresh);
+    assert_eq!(
+        srv.get("/v1/me", &u.access).await.0,
+        401,
+        "old access token dies on rotation"
+    );
+    assert_eq!(srv.get("/v1/me", &access2).await.0, 200);
+
+    // A stolen refresh token without the device key is useless.
+    let thief = SigningKey::generate(&mut OsRng);
+    assert_eq!(refresh(&srv, &thief, &refresh2).await.0, 401);
+    assert_eq!(
+        srv.get("/v1/me", &access2).await.0,
+        200,
+        "a failed signature does not rotate or revoke"
+    );
+
+    // Replaying the already-rotated token = theft signal: whole session revoked.
+    assert_eq!(refresh(&srv, &u.key, &u.refresh).await.0, 401);
+    assert_eq!(srv.get("/v1/me", &access2).await.0, 401);
+    assert_eq!(refresh(&srv, &u.key, &refresh2).await.0, 401);
+
+    // The device can still open a fresh session with its key.
+    let (cid, nonce) = srv.challenge("login").await;
+    let sig = b64(&u.key.sign(&msg(&["login", &nonce, &u.device])).to_bytes());
+    let (s, v) = srv
+        .post(
+            "/v1/auth/session",
+            None,
+            json!({ "device_id": u.device, "challenge_id": cid, "signature": sig }),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let access3 = v["access_token"].as_str().unwrap().to_owned();
+    assert_eq!(srv.get("/v1/me", &access3).await.0, 200);
+
+    assert_eq!(
+        srv.post("/v1/auth/logout", Some(&access3), json!({}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(srv.get("/v1/me", &access3).await.0, 401);
+}
+
+#[tokio::test]
+async fn auth_is_required_and_garbage_is_refused() {
+    let srv = server().await;
+    assert_eq!(srv.call("GET", "/v1/me", None, None).await.0, 401);
+    assert_eq!(srv.get("/v1/me", "sky_at_nope").await.0, 401);
+    assert_eq!(srv.get("/v1/connections", "Bearer").await.0, 401);
+    let big = "x".repeat(20 * 1024);
+    let (s, _) = srv
+        .post("/v1/auth/challenge", None, json!({ "purpose": big }))
+        .await;
+    assert_eq!(s, 413);
+    assert_eq!(srv.call("GET", "/v1/nope", None, None).await.0, 404);
+}
+
+#[tokio::test]
+async fn directory_hides_undiscoverable_and_blocked() {
+    let srv = server().await;
+    let a = register(&srv, "dira").await;
+    let b = register(&srv, "dirb").await;
+    srv.call(
+        "PATCH",
+        "/v1/me",
+        Some(&b.access),
+        Some(json!({ "display_name": "Bee", "bio": "hi" })),
+    )
+    .await;
+
+    let (s, v) = srv
+        .get(&format!("/v1/directory/{}", b.name), &a.access)
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(v["sky_id"], json!(b.sky_id));
+    assert_eq!(
+        v["display_name"],
+        Value::Null,
+        "strangers don't see display name by default"
+    );
+    assert_eq!(v["connected"], json!(false));
+
+    srv.call(
+        "PATCH",
+        "/v1/me",
+        Some(&b.access),
+        Some(json!({ "strangers_see": { "displayName": true, "avatar": true, "bio": false } })),
+    )
+    .await;
+    let (_, v) = srv
+        .get(&format!("/v1/directory/{}", b.name), &a.access)
+        .await;
+    assert_eq!(v["display_name"], "Bee");
+    assert_eq!(v["bio"], Value::Null);
+
+    srv.call(
+        "PATCH",
+        "/v1/me",
+        Some(&b.access),
+        Some(json!({ "discoverable": false })),
+    )
+    .await;
+    let hidden = srv
+        .get(&format!("/v1/directory/{}", b.name), &a.access)
+        .await;
+    let missing = srv
+        .get(&format!("/v1/directory/{}", uname("ghost")), &a.access)
+        .await;
+    assert_eq!(
+        hidden, missing,
+        "hidden and nonexistent are indistinguishable"
+    );
+    srv.call(
+        "PATCH",
+        "/v1/me",
+        Some(&b.access),
+        Some(json!({ "discoverable": true })),
+    )
+    .await;
+
+    // B blocks A: A can no longer find B, and B is not told anything.
+    assert_eq!(
+        srv.post("/v1/blocks", Some(&b.access), json!({ "username": a.name }))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        srv.get(&format!("/v1/directory/{}", b.name), &a.access)
+            .await,
+        missing
+    );
+    assert_eq!(
+        srv.post(
+            "/v1/requests",
+            Some(&a.access),
+            json!({ "username": b.name })
+        )
+        .await,
+        missing
+    );
+    let (_, v) = srv.get("/v1/blocks", &b.access).await;
+    assert_eq!(v["blocks"][0]["username"], json!(a.name));
+    let (_, v) = srv.get("/v1/blocks", &a.access).await;
+    assert_eq!(v["blocks"], json!([]), "A cannot see B's block list");
+    assert_eq!(
+        srv.call(
+            "DELETE",
+            &format!("/v1/blocks/{}", a.name),
+            Some(&b.access),
+            None
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        srv.get(&format!("/v1/directory/{}", b.name), &a.access)
+            .await
+            .0,
+        200
+    );
+}
+
+#[tokio::test]
+async fn requests_accept_reject_and_mutual() {
+    let srv = server().await;
+    let a = register(&srv, "reqa").await;
+    let b = register(&srv, "reqb").await;
+    let c = register(&srv, "reqc").await;
+
+    let (s, v) = srv
+        .post(
+            "/v1/requests",
+            Some(&a.access),
+            json!({ "username": b.name }),
+        )
+        .await;
+    assert_eq!((s, v["status"].clone()), (StatusCode::OK, json!("sent")));
+    let (_, inbox) = srv.get("/v1/requests", &b.access).await;
+    assert_eq!(inbox["incoming"][0]["profile"]["username"], json!(a.name));
+    let id = inbox["incoming"][0]["id"].as_str().unwrap().to_owned();
+    // C cannot accept or see a request between A and B.
+    assert_eq!(
+        srv.post(
+            &format!("/v1/requests/{id}/accept"),
+            Some(&c.access),
+            json!({})
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        srv.get("/v1/requests", &c.access).await.1["incoming"],
+        json!([])
+    );
+    assert_eq!(
+        srv.post(
+            &format!("/v1/requests/{id}/accept"),
+            Some(&b.access),
+            json!({})
+        )
+        .await
+        .0,
+        200
+    );
+
+    let (_, v) = srv.get("/v1/connections", &a.access).await;
+    assert_eq!(v["connections"][0]["username"], json!(b.name));
+    let (_, v) = srv.get("/v1/connections", &b.access).await;
+    assert_eq!(v["connections"][0]["username"], json!(a.name));
+
+    // Mutual: C asks A, then A asks C → connected without an accept step.
+    srv.post(
+        "/v1/requests",
+        Some(&c.access),
+        json!({ "username": a.name }),
+    )
+    .await;
+    let (_, v) = srv
+        .post(
+            "/v1/requests",
+            Some(&a.access),
+            json!({ "username": c.name }),
+        )
+        .await;
+    assert_eq!(v["status"], "connected");
+    assert_eq!(
+        srv.get("/v1/requests", &a.access).await.1["incoming"],
+        json!([])
+    );
+
+    // Reject: B removes A, A asks again, B rejects.
+    assert_eq!(
+        srv.call(
+            "DELETE",
+            &format!("/v1/connections/{}", a.name),
+            Some(&b.access),
+            None
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        srv.get("/v1/connections", &a.access).await.1["connections"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    srv.post(
+        "/v1/requests",
+        Some(&a.access),
+        json!({ "username": b.name }),
+    )
+    .await;
+    let id = srv.get("/v1/requests", &b.access).await.1["incoming"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        srv.call(
+            "DELETE",
+            &format!("/v1/requests/{id}"),
+            Some(&b.access),
+            None
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        srv.get("/v1/requests", &a.access).await.1["outgoing"],
+        json!([])
+    );
+
+    // Blocking tears down an existing connection.
+    srv.post("/v1/blocks", Some(&c.access), json!({ "username": a.name }))
+        .await;
+    assert_eq!(
+        srv.get("/v1/connections", &a.access).await.1["connections"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn qr_tokens_request_and_rotate() {
+    let srv = server().await;
+    let a = register(&srv, "qra").await;
+    let b = register(&srv, "qrb").await;
+    srv.call(
+        "PATCH",
+        "/v1/me",
+        Some(&a.access),
+        Some(json!({ "discoverable": false })),
+    )
+    .await;
+
+    let (_, v) = srv.post("/v1/qr", Some(&a.access), json!({})).await;
+    let token = v["token"].as_str().unwrap().to_owned();
+    assert_eq!(v["link"], json!(format!("sky://add/{token}")));
+    assert_eq!(
+        srv.post("/v1/qr/resolve", Some(&a.access), json!({ "token": token }))
+            .await
+            .0,
+        400,
+        "own code"
+    );
+
+    // Works even though A is hidden from search: B holds A's code.
+    let (s, v) = srv
+        .post(
+            "/v1/qr/resolve",
+            Some(&b.access),
+            json!({ "token": format!("sky://add/{token}") }),
+        )
+        .await;
+    assert_eq!((s, v["username"].clone()), (StatusCode::OK, json!(a.name)));
+    let (_, v) = srv
+        .post("/v1/qr/redeem", Some(&b.access), json!({ "token": token }))
+        .await;
+    assert_eq!(v["status"], "sent");
+    assert_eq!(
+        srv.get("/v1/requests", &a.access).await.1["incoming"][0]["via"],
+        "qr"
+    );
+
+    // Rotating kills the old token.
+    srv.post("/v1/qr", Some(&a.access), json!({})).await;
+    assert_eq!(
+        srv.post("/v1/qr/resolve", Some(&b.access), json!({ "token": token }))
+            .await
+            .0,
+        404
+    );
+}
+
+#[tokio::test]
+async fn pairing_codes_connect_once_and_throttle_guessing() {
+    let srv = server().await;
+    let a = register(&srv, "pra").await;
+    let b = register(&srv, "prb").await;
+    let c = register(&srv, "prc").await;
+
+    let (_, v) = srv.post("/v1/pairing", Some(&a.access), json!({})).await;
+    let code = v["code"].as_str().unwrap().to_owned();
+    assert_eq!(code.len(), 9);
+    assert_eq!(v["expires_in"], 300);
+    assert_eq!(
+        srv.post(
+            "/v1/pairing/redeem",
+            Some(&a.access),
+            json!({ "code": code })
+        )
+        .await
+        .0,
+        404,
+        "own code"
+    );
+
+    let (s, v) = srv
+        .post(
+            "/v1/pairing/redeem",
+            Some(&b.access),
+            json!({ "code": code.to_lowercase().replace('-', " ") }),
+        )
+        .await;
+    assert_eq!(
+        (s, v["status"].clone()),
+        (StatusCode::OK, json!("connected")),
+        "{v}"
+    );
+    assert_eq!(
+        srv.get("/v1/connections", &a.access).await.1["connections"][0]["username"],
+        json!(b.name)
+    );
+    assert_eq!(
+        srv.post(
+            "/v1/pairing/redeem",
+            Some(&c.access),
+            json!({ "code": code })
+        )
+        .await
+        .0,
+        404,
+        "single use"
+    );
+
+    // Guessing: 5 misses per device per 10 minutes (the reuse above was miss #1),
+    // then 429 even for a right code.
+    let (_, v) = srv.post("/v1/pairing", Some(&a.access), json!({})).await;
+    let fresh = v["code"].as_str().unwrap().to_owned();
+    for _ in 0..3 {
+        assert_eq!(
+            srv.post(
+                "/v1/pairing/redeem",
+                Some(&c.access),
+                json!({ "code": "0000-0000" })
+            )
+            .await
+            .0,
+            404
+        );
+    }
+    let (s, v) = srv
+        .post(
+            "/v1/pairing/redeem",
+            Some(&c.access),
+            json!({ "code": "0000-0000" }),
+        )
+        .await;
+    assert_eq!(s, 404, "{v}");
+    let (s, v) = srv
+        .post(
+            "/v1/pairing/redeem",
+            Some(&c.access),
+            json!({ "code": fresh }),
+        )
+        .await;
+    assert_eq!(s, 429, "{v}");
+    assert!(v["retry_after"].as_u64().unwrap() > 0);
+}
+
+async fn recover(
+    srv: &Srv,
+    name: &str,
+    recovery: &[u8; 32],
+    lock: Option<String>,
+) -> (StatusCode, Value, SigningKey) {
+    let key = SigningKey::generate(&mut OsRng);
+    let pk = b64(key.verifying_key().as_bytes());
+    let (cid, nonce) = srv.challenge("recover").await;
+    let sig = b64(&key.sign(&msg(&["recover", &nonce, name, &pk])).to_bytes());
+    let mut body = json!({
+        "challenge_id": cid, "username": name, "recovery_verifier": b64(recovery),
+        "new_public_key": pk, "signature": sig,
+    });
+    if let Some(l) = lock {
+        body["registration_lock_verifier"] = json!(l);
+    }
+    let (s, v) = srv.post("/v1/recovery", None, body).await;
+    (s, v, key)
+}
+
+#[tokio::test]
+async fn recovery_with_registration_lock_and_backoff() {
+    let srv = server().await;
+    let salt = b64(&[9u8; 16]);
+    let pin_verifier = b64(&[42u8; 32]); // stands in for the client's Argon2id(PIN, salt)
+    let name = uname("rec");
+    let u = register_with(
+        &srv,
+        &name,
+        Some(json!({ "salt": salt, "verifier": pin_verifier })),
+    )
+    .await;
+    assert_eq!(
+        srv.get("/v1/me", &u.access).await.1["registration_lock"],
+        true
+    );
+
+    let (_, p) = srv
+        .post("/v1/recovery/params", None, json!({ "username": name }))
+        .await;
+    assert_eq!(p["registration_lock"], true);
+    assert_eq!(p["salt"], json!(salt));
+    assert_eq!(p["kdf"]["alg"], "argon2id");
+    let (_, none) = srv
+        .post(
+            "/v1/recovery/params",
+            None,
+            json!({ "username": uname("nobody") }),
+        )
+        .await;
+    assert_eq!(none, json!({ "registration_lock": false }));
+
+    // Right recovery key but no PIN → refused, and the account backs off.
+    let (s, v, _) = recover(&srv, &name, &u.recovery, None).await;
+    assert_eq!(
+        (s, v["error"].clone()),
+        (StatusCode::FORBIDDEN, json!("recovery_failed"))
+    );
+    let (s, v, _) = recover(&srv, &name, &u.recovery, Some(pin_verifier.clone())).await;
+    assert_eq!(
+        s, 429,
+        "inside the backoff window even correct answers wait: {v}"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+
+    // Wrong recovery key with right PIN → refused; delay doubles.
+    let (s, _, _) = recover(&srv, &name, &[0u8; 32], Some(pin_verifier.clone())).await;
+    assert_eq!(s, 403);
+    let wait: f64 = sqlx::query_scalar("SELECT extract(epoch FROM recovery_next_at - now())::float8 FROM accounts WHERE username = $1")
+        .bind(&name)
+        .fetch_one(&srv.db)
+        .await
+        .unwrap();
+    assert!(
+        wait > 1.0 && wait <= 2.0,
+        "second failure waits ~2s, got {wait}"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+
+    // Both right → new device, old device and sessions revoked.
+    let (s, v, new_key) = recover(&srv, &name, &u.recovery, Some(pin_verifier)).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["sky_id"], json!(u.sky_id), "SKY ID survives recovery");
+    assert_eq!(srv.get("/v1/me", &u.access).await.0, 401);
+    assert_eq!(refresh(&srv, &u.key, &u.refresh).await.0, 401);
+    let fresh = v["access_token"].as_str().unwrap();
+    assert_eq!(srv.get("/v1/me", fresh).await.0, 200);
+    let (s, _) = refresh(&srv, &new_key, v["refresh_token"].as_str().unwrap()).await;
+    assert_eq!(s, 200);
+    let failures: i32 =
+        sqlx::query_scalar("SELECT recovery_failures FROM accounts WHERE username = $1")
+            .bind(&name)
+            .fetch_one(&srv.db)
+            .await
+            .unwrap();
+    assert_eq!(failures, 0);
+}
+
+#[tokio::test]
+async fn account_deletion_removes_everything() {
+    let srv = server().await;
+    let a = register(&srv, "dela").await;
+    let b = register(&srv, "delb").await;
+    srv.post(
+        "/v1/requests",
+        Some(&a.access),
+        json!({ "username": b.name }),
+    )
+    .await;
+    assert_eq!(
+        srv.call("DELETE", "/v1/me", Some(&a.access), None).await.0,
+        200
+    );
+    assert_eq!(srv.get("/v1/me", &a.access).await.0, 401);
+    assert_eq!(
+        srv.get("/v1/requests", &b.access).await.1["incoming"],
+        json!([])
+    );
+    let (_, v) = srv
+        .call(
+            "GET",
+            &format!("/v1/usernames/{}/availability", a.name),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(v["available"], true);
+}
+
+/// The database itself refuses cross-account access, even if a handler forgot a
+/// WHERE clause: this talks to Postgres directly as the runtime role.
+#[tokio::test]
+async fn row_level_security_is_a_real_second_layer() {
+    let srv = server().await;
+    let a = register(&srv, "rlsa").await;
+    let b = register(&srv, "rlsb").await;
+    let id_of = |n: String| {
+        let db = srv.db.clone();
+        async move {
+            sqlx::query_scalar::<_, uuid::Uuid>("SELECT id FROM accounts WHERE username = $1")
+                .bind(n)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    let (ida, idb) = (id_of(a.name.clone()).await, id_of(b.name.clone()).await);
+
+    let role: (bool, bool) =
+        sqlx::query_as("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+            .fetch_one(&srv.db)
+            .await
+            .unwrap();
+    assert_eq!(role, (false, false), "runtime role must not bypass RLS");
+
+    let mut tx = sky_server::db::begin_as(&srv.db, ida).await.unwrap();
+    let devices: i64 = sqlx::query_scalar("SELECT count(*) FROM devices WHERE account_id = $1")
+        .bind(idb)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(devices, 0, "A cannot read B's devices");
+    let own: i64 = sqlx::query_scalar("SELECT count(*) FROM devices")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(own, 1, "A sees exactly their own device");
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions WHERE account_id = $1")
+        .bind(idb)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(sessions, 0);
+    let n = sqlx::query("UPDATE accounts SET discoverable = false WHERE id = $1")
+        .bind(idb)
+        .execute(&mut *tx)
+        .await
+        .unwrap()
+        .rows_affected();
+    assert_eq!(n, 0, "A cannot change B's account");
+    let n = sqlx::query("DELETE FROM accounts WHERE id = $1")
+        .bind(idb)
+        .execute(&mut *tx)
+        .await
+        .unwrap()
+        .rows_affected();
+    assert_eq!(n, 0, "A cannot delete B's account");
+    let err = sqlx::query("INSERT INTO connections (owner, peer) VALUES ($1, $2)")
+        .bind(idb)
+        .bind(ida)
+        .execute(&mut *tx)
+        .await;
+    assert!(err.is_err(), "A cannot forge B's side of a connection");
+    tx.rollback().await.unwrap();
+
+    // No identity set at all → no per-user rows visible.
+    let mut tx = srv.db.begin().await.unwrap();
+    let all: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(all, 0);
+    let ddl = sqlx::query("DROP TABLE blocks").execute(&mut *tx).await;
+    assert!(ddl.is_err(), "runtime role has no DDL");
+    tx.rollback().await.unwrap();
+
+    // Secrets at rest are hashes, never the tokens themselves.
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    let hit: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions WHERE refresh_hash = $1")
+        .bind(a.refresh.as_bytes())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(hit, 0);
+    tx.rollback().await.unwrap();
+}

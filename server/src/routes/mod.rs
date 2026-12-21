@@ -1,0 +1,102 @@
+mod identity;
+mod profile;
+mod social;
+
+use axum::Router;
+use axum::routing::{delete, get, post, put};
+
+use crate::Shared;
+
+pub fn router() -> Router<Shared> {
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        // identity & sessions
+        .route("/v1/auth/challenge", post(identity::challenge))
+        .route(
+            "/v1/usernames/{username}/availability",
+            get(identity::availability),
+        )
+        .route("/v1/accounts", post(identity::register))
+        .route("/v1/auth/session", post(identity::session))
+        .route("/v1/auth/refresh", post(identity::refresh))
+        .route("/v1/auth/logout", post(identity::logout))
+        .route("/v1/recovery/params", post(identity::recovery_params))
+        .route("/v1/recovery", post(identity::recover))
+        // profile
+        .route(
+            "/v1/me",
+            get(profile::me)
+                .patch(profile::update_me)
+                .delete(profile::delete_me),
+        )
+        .route(
+            "/v1/me/registration-lock",
+            put(profile::set_lock).delete(profile::clear_lock),
+        )
+        .route("/v1/directory/{username}", get(profile::directory))
+        // social graph
+        .route(
+            "/v1/requests",
+            get(social::list_requests).post(social::send_request),
+        )
+        .route("/v1/requests/{id}/accept", post(social::accept_request))
+        .route("/v1/requests/{id}", delete(social::drop_request))
+        .route("/v1/connections", get(social::list_connections))
+        .route(
+            "/v1/connections/{username}",
+            delete(social::remove_connection),
+        )
+        .route("/v1/blocks", get(social::list_blocks).post(social::block))
+        .route("/v1/blocks/{username}", delete(social::unblock))
+        .route("/v1/qr", post(social::rotate_qr))
+        .route("/v1/qr/resolve", post(social::resolve_qr))
+        .route("/v1/qr/redeem", post(social::redeem_qr))
+        .route(
+            "/v1/pairing",
+            post(social::create_pairing).delete(social::cancel_pairing),
+        )
+        .route("/v1/pairing/redeem", post(social::redeem_pairing))
+        .fallback(|| async { crate::error::ApiError::NotFound })
+}
+
+/// Account row with only the fields a profile response can contain.
+#[derive(sqlx::FromRow, Clone)]
+pub struct AccountRow {
+    pub id: uuid::Uuid,
+    pub username: String,
+    pub sky_id: String,
+    pub discoverable: bool,
+    pub display_name: Option<String>,
+    pub bio: Option<String>,
+    pub avatar: Option<serde_json::Value>,
+    pub strangers_see: serde_json::Value,
+}
+
+/// Profile columns, as a macro so queries stay `&'static str` (sqlx refuses
+/// runtime-built SQL; every value goes through a bind parameter).
+#[macro_export]
+macro_rules! account_cols {
+    () => {
+        "id, username, sky_id, discoverable, display_name, bio, avatar, strangers_see"
+    };
+}
+
+/// What another person may see. Connections see the full profile; strangers see
+/// only the fields the owner opted to show them.
+pub fn public_profile(a: &AccountRow, connected: bool) -> serde_json::Value {
+    let show = |k: &str| {
+        connected
+            || a.strangers_see
+                .get(k)
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+    };
+    serde_json::json!({
+        "username": a.username,
+        "sky_id": a.sky_id,
+        "display_name": if show("displayName") { a.display_name.clone() } else { None },
+        "bio": if show("bio") { a.bio.clone() } else { None },
+        "avatar": if show("avatar") { a.avatar.clone() } else { None },
+        "connected": connected,
+    })
+}
