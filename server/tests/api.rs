@@ -12,6 +12,9 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 use sky_server::AppState;
 use sky_server::crypto::{b64, sha256};
+fn unb64(s: &str) -> Vec<u8> {
+    sky_server::crypto::unb64(s).expect("base64")
+}
 use sqlx::postgres::PgPoolOptions;
 
 fn app_url() -> String {
@@ -2316,5 +2319,133 @@ async fn at_most_five_devices() {
     assert_eq!(
         (s.as_u16(), v["error"].as_str()),
         (409, Some("too_many_devices"))
+    );
+}
+
+#[tokio::test]
+async fn sender_certificates_name_the_device_and_validate_against_the_root() {
+    use libsignal_protocol::{PublicKey, SenderCertificate, Timestamp};
+    let srv = server().await;
+    let (a, _b) = pair(&srv).await;
+    let (s, v) = srv.get("/v1/certificate", &a.access).await;
+    assert_eq!(s, 200, "{v}");
+    let cert = SenderCertificate::deserialize(&unb64(v["certificate"].as_str().unwrap())).unwrap();
+    let root = PublicKey::deserialize(&unb64(v["trust_root"].as_str().unwrap())).unwrap();
+    let exp = v["expires_at"].as_u64().unwrap();
+    assert!(
+        cert.validate(&root, Timestamp::from_epoch_millis(exp - 1000))
+            .unwrap()
+    );
+    assert!(
+        !cert
+            .validate(&root, Timestamp::from_epoch_millis(exp + 1))
+            .unwrap()
+    );
+    assert_eq!(cert.sender_uuid().unwrap(), a.name);
+    assert_eq!(u32::from(cert.sender_device_id().unwrap()), 1);
+    assert_eq!(b64(&cert.key().unwrap().serialize()), ec_key(7));
+
+    // No Signal keys yet: nothing to certify.
+    let c = register(&srv, "nc").await;
+    assert_eq!(srv.get("/v1/certificate", &c.access).await.0, 409);
+    let (s, _) = srv.call("GET", "/v1/certificate", None, None).await;
+    assert_eq!(s, 401);
+}
+
+async fn sealed(srv: &Srv, key: Option<&[u8]>, to: &str, devices: Value) -> (StatusCode, Value) {
+    let mut r = srv
+        .http
+        .post(format!("{}/v1/messages/sealed", srv.base))
+        .json(&json!({ "to": to, "body": b64(b"sealed"), "ttl": 60, "devices": devices }));
+    if let Some(k) = key {
+        r = r.header("Unidentified-Access-Key", b64(k));
+    }
+    let res = r.send().await.unwrap();
+    let s = res.status();
+    (s, res.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn sealed_sends_need_the_recipients_access_key_and_carry_no_sender() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let key = [7u8; 16];
+    // No access key set yet: refused like any wrong key.
+    assert_eq!(sealed(&srv, Some(&key), &b.name, json!([1])).await.0, 401);
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/access-key",
+            Some(&b.access),
+            Some(json!({ "key": b64(&key) })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let (s, _) = srv
+        .call(
+            "PUT",
+            "/v1/access-key",
+            Some(&b.access),
+            Some(json!({ "key": b64(&[1u8; 8]) })),
+        )
+        .await;
+    assert_eq!(s, 400);
+
+    assert_eq!(sealed(&srv, None, &b.name, json!([1])).await.0, 401);
+    assert_eq!(
+        sealed(&srv, Some(&[8u8; 16]), &b.name, json!([1])).await.0,
+        401
+    );
+    assert_eq!(
+        sealed(&srv, Some(&key), "nobody.here", json!([1])).await.0,
+        401
+    );
+    let (s, v) = sealed(&srv, Some(&key), &b.name, json!([1, 2])).await;
+    assert_eq!((s.as_u16(), v["devices"].clone()), (409, json!([1])));
+
+    let mut wb = ws(&srv, &b.access).await;
+    let mut wa = ws(&srv, &a.access).await;
+    let (s, v) = sealed(&srv, Some(&key), &b.name, json!([1])).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["id"].as_str().unwrap().to_owned();
+    let f = next(&mut wb).await.unwrap();
+    assert_eq!(
+        (f["id"].as_str(), f["from"].clone()),
+        (Some(id.as_str()), Value::Null)
+    );
+    let inbox = srv.get("/v1/messages", &b.access).await.1;
+    assert_eq!(inbox["envelopes"][0]["from"], Value::Null);
+    // The database row has no sender either (read in an elevated session, past RLS).
+    let mut owner = <sqlx::PgConnection as sqlx::Connection>::connect(&owner_url())
+        .await
+        .unwrap();
+    sqlx::query("SELECT set_config('sky.system', 'on', false)")
+        .execute(&mut owner)
+        .await
+        .unwrap();
+    let sender: Option<Option<uuid::Uuid>> =
+        sqlx::query_scalar("SELECT sender FROM envelopes WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_optional(&mut owner)
+            .await
+            .unwrap();
+    assert_eq!(sender, Some(None));
+    // Acking a sealed envelope tells nobody.
+    srv.post("/v1/messages/ack", Some(&b.access), json!({ "ids": [id] }))
+        .await;
+    assert!(next(&mut wa).await.is_none());
+
+    // Rotating the key cuts off everyone holding the old one.
+    srv.call(
+        "PUT",
+        "/v1/access-key",
+        Some(&b.access),
+        Some(json!({ "key": b64(&[9u8; 16]) })),
+    )
+    .await;
+    assert_eq!(sealed(&srv, Some(&key), &b.name, json!([1])).await.0, 401);
+    assert_eq!(
+        sealed(&srv, Some(&[9u8; 16]), &b.name, json!([1])).await.0,
+        200
     );
 }

@@ -11,16 +11,39 @@
 //!   SKY_CORS_ORIGINS       optional, exact origins for the web preview, comma-separated
 //!   SKY_TRUSTED_PROXIES    optional, exact proxy IPs (e.g. 127.0.0.1) whose X-Forwarded-For
 //!                          gives the real client address for rate limits
+//!   SKY_SEALED_SENDER_KEY, SKY_SEALED_SENDER_CERT, SKY_SEALED_SENDER_TRUST_ROOT
+//!                          sealed-sender certificate keys, from `sky-server sealed-keys`
+//!                          (ADR-018). If none is set, a throwaway root is made at start:
+//!                          fine for development, but apps built with a pinned trust
+//!                          root will refuse its certificates and fall back to sending
+//!                          with the sender visible.
 //!   RUST_LOG               tracing filter, default "info"
+//!
+//! `sky-server sealed-keys` prints a new trust root and server certificate and exits.
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use sky_server::{AppState, app, crypto, sweep};
+use sky_server::{AppState, app, crypto, sealed, sweep};
 use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("sealed-keys") {
+        let k = sealed::generate();
+        println!("# Keep the trust root PRIVATE key offline (it signs new server certificates).");
+        println!("# Never put it on the server.");
+        println!("TRUST_ROOT_PRIVATE_KEY={}", k.trust_root_private);
+        println!();
+        println!("# Server environment:");
+        println!("SKY_SEALED_SENDER_KEY={}", k.server_key);
+        println!("SKY_SEALED_SENDER_CERT={}", k.server_cert);
+        println!("SKY_SEALED_SENDER_TRUST_ROOT={}", k.trust_root);
+        println!();
+        println!("# App build (pinned in the app):");
+        println!("EXPO_PUBLIC_SKY_TRUST_ROOT={}", k.trust_root);
+        return Ok(());
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -65,7 +88,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let state = AppState::new(db, secret);
+    let issuer = match (
+        std::env::var("SKY_SEALED_SENDER_KEY"),
+        std::env::var("SKY_SEALED_SENDER_CERT"),
+        std::env::var("SKY_SEALED_SENDER_TRUST_ROOT"),
+    ) {
+        (Ok(k), Ok(c), Ok(r)) => sealed::Issuer::from_parts(&k, &c, &r)?,
+        (Err(_), Err(_), Err(_)) => {
+            tracing::warn!(
+                "no sealed-sender keys set: using a throwaway trust root (development only)"
+            );
+            sealed::Issuer::ephemeral()
+        }
+        _ => return Err("set all three SKY_SEALED_SENDER_* variables, or none".into()),
+    };
+    let state = AppState::with_sealed(db, secret, issuer);
     let bind: SocketAddr = std::env::var("SKY_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()?;

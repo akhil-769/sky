@@ -1,0 +1,9 @@
+# cargo audit configuration. Every ignore needs a reason and is reviewed when
+# libsignal is upgraded.
+[advisories]
+ignore = [
+  # proc-macro-error2 is unmaintained (not a vulnerability). It is a compile-time
+  # proc-macro reached only through libsignal -> libcrux-ml-kem -> hax-lib-macros;
+  # no code from it runs in the server. Drop this when libsignal moves off it.
+  "RUSTSEC-2026-0173",
+]

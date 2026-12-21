@@ -13,6 +13,7 @@ pub mod error;
 pub mod hub;
 pub mod ratelimit;
 pub mod routes;
+pub mod sealed;
 pub mod username;
 
 use std::net::SocketAddr;
@@ -33,15 +34,23 @@ pub struct AppState {
     pub secret: [u8; 32],
     pub limiter: RateLimiter,
     pub hub: hub::Hub,
+    /// Issues sealed-sender certificates (ADR-018).
+    pub sealed: sealed::Issuer,
 }
 
 impl AppState {
+    /// With a throwaway sealed-sender root (development and tests).
     pub fn new(db: PgPool, secret: [u8; 32]) -> Shared {
+        Self::with_sealed(db, secret, sealed::Issuer::ephemeral())
+    }
+
+    pub fn with_sealed(db: PgPool, secret: [u8; 32], sealed: sealed::Issuer) -> Shared {
         Arc::new(AppState {
             db,
             secret,
             limiter: RateLimiter::default(),
             hub: hub::Hub::default(),
+            sealed,
         })
     }
 }

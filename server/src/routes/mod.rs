@@ -2,6 +2,7 @@ mod devices;
 pub mod identity;
 pub mod messaging;
 mod profile;
+mod sealed;
 mod signal;
 mod social;
 mod ws;
@@ -18,6 +19,7 @@ use crate::Shared;
 pub fn router() -> Router<Shared> {
     let big = Router::new()
         .route("/v1/messages", post(messaging::send).get(messaging::inbox))
+        .route("/v1/messages/sealed", post(sealed::send_sealed))
         .layer(RequestBodyLimitLayer::new(128 * 1024))
         .merge(
             Router::new()
@@ -62,6 +64,9 @@ fn small() -> Router<Shared> {
         .route("/v1/devices", get(devices::list_devices))
         .route("/v1/devices/{id}", delete(devices::revoke))
         .route("/v1/security-events", get(devices::security_events))
+        // sealed sender
+        .route("/v1/certificate", get(sealed::certificate))
+        .route("/v1/access-key", put(sealed::set_access_key))
         // profile
         .route(
             "/v1/me",

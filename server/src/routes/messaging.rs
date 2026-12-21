@@ -32,7 +32,7 @@ pub const MAX_BLOB: usize = 2 * 1024 * 1024;
 pub const TTL_MIN: i64 = 5;
 pub const TTL_MAX: i64 = 7 * 24 * 3600;
 
-fn ms(t: OffsetDateTime) -> i64 {
+pub fn ms(t: OffsetDateTime) -> i64 {
     (t.unix_timestamp_nanos() / 1_000_000) as i64
 }
 
@@ -180,7 +180,7 @@ pub async fn enqueue(
     Ok((id, sent, expires))
 }
 
-fn envelope_frame(
+pub fn envelope_frame(
     id: Uuid,
     from: Option<&str>,
     kind: &str,

@@ -11,6 +11,10 @@ base64 = "0.23.1"
 ed25519-dalek = "3"
 futures-util = "0.3.34"
 hmac = "0.12"
+# Signal's sealed-sender certificates. Newer than the apps' 0.86 line (Maven Central stops
+# there); the certificate format is the same protobuf, and the contract tests check it.
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.110.0" }
+rand = "0.9"
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
