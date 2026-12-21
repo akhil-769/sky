@@ -75,7 +75,8 @@
           "useSQLCipher": true
         }
       ],
-      "./modules/sky-signal/app.plugin.js"
+      "./modules/sky-signal/app.plugin.js",
+      "./plugins/withCertPinning.js"
     ],
     "updates": {
       "enabled": false

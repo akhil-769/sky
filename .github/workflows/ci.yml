@@ -29,7 +29,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx tsc --noEmit
-      - run: npx eslint src __tests__ testsupport modules/sky-signal/app.plugin.js
+      - run: npx eslint src __tests__ testsupport modules/sky-signal/app.plugin.js plugins
       - run: npx jest --ci
       # Fails on high/critical advisories in shipped dependencies. Moderate
       # findings are triaged in docs/security/DEPENDENCIES.md.
@@ -71,7 +71,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --ignore-scripts
+      # An https host so the certificate-pinning config is generated and compiled in.
       - run: npx expo prebuild -p android --no-install
+        env:
+          EXPO_PUBLIC_SKY_API: https://api.sky.example
       - name: Build
         working-directory: android
         run: |
