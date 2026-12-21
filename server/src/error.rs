@@ -18,6 +18,9 @@ pub enum ApiError {
     NotFound,
     #[error("conflict: {0}")]
     Conflict(&'static str),
+    /// The recipient's device list changed: re-encrypt for `0` and send again.
+    #[error("device mismatch")]
+    DeviceMismatch(Vec<i32>),
     #[error("rate limited")]
     RateLimited { retry_after_secs: u64 },
     #[error("internal: {0}")]
@@ -40,6 +43,7 @@ impl IntoResponse for ApiError {
             ApiError::Forbidden(c) => (StatusCode::FORBIDDEN, *c),
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::Conflict(c) => (StatusCode::CONFLICT, *c),
+            ApiError::DeviceMismatch(_) => (StatusCode::CONFLICT, "device_mismatch"),
             ApiError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             ApiError::Internal(msg) => {
                 tracing::error!(error = %msg, "internal error");
@@ -47,6 +51,9 @@ impl IntoResponse for ApiError {
             }
         };
         let mut body = json!({ "error": code });
+        if let ApiError::DeviceMismatch(devices) = &self {
+            body["devices"] = json!(devices);
+        }
         let retry = if let ApiError::RateLimited { retry_after_secs } = self {
             body["retry_after"] = json!(retry_after_secs);
             Some(retry_after_secs)

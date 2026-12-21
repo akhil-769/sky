@@ -1067,7 +1067,25 @@ use tokio_tungstenite::tungstenite::Message as WsMsg;
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+/// Two connected users, each with Signal keys published (Signal device 1).
 async fn pair(srv: &Srv) -> (User, User) {
+    let (a, b) = pair_bare(srv).await;
+    for u in [&a, &b] {
+        let (s, v) = srv
+            .call(
+                "PUT",
+                "/v1/keys",
+                Some(&u.access),
+                Some(signal_upload(u, &ec_key(7), 1)),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+    }
+    (a, b)
+}
+
+/// Two connected users without Signal keys.
+async fn pair_bare(srv: &Srv) -> (User, User) {
     let a = register(srv, "ma").await;
     let b = register(srv, "mb").await;
     srv.post(
@@ -1126,7 +1144,7 @@ async fn send(
     srv.post(
         "/v1/messages",
         Some(&from.access),
-        json!({ "to": to, "kind": kind, "body": b64(body), "ttl": ttl }),
+        json!({ "to": to, "kind": kind, "body": b64(body), "ttl": ttl, "devices": [1] }),
     )
     .await
 }
@@ -1178,7 +1196,7 @@ fn signal_upload(u: &User, identity: &str, one_time: u8) -> Value {
 #[tokio::test]
 async fn signal_keys_are_bound_to_the_device_and_only_for_connections() {
     let srv = server().await;
-    let (a, b) = pair(&srv).await;
+    let (a, b) = pair_bare(&srv).await;
     let stranger = register(&srv, "kst").await;
     let identity = ec_key(1);
 
@@ -1274,7 +1292,7 @@ async fn signal_keys_are_bound_to_the_device_and_only_for_connections() {
 #[tokio::test]
 async fn one_time_prekeys_are_never_handed_out_twice() {
     let srv = server().await;
-    let (a, b) = pair(&srv).await;
+    let (a, b) = pair_bare(&srv).await;
     srv.call(
         "PUT",
         "/v1/keys",
@@ -1829,4 +1847,66 @@ async fn rate_limits_use_the_real_client_behind_a_trusted_proxy() {
         assert_eq!(params_from(&srv, &format!("192.0.2.{i}")).await, 200);
     }
     assert_eq!(params_from(&srv, "192.0.2.200").await, 429);
+}
+
+#[tokio::test]
+async fn sends_must_name_the_recipients_live_devices() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let post = |devices: Value| {
+        srv.post(
+            "/v1/messages",
+            Some(&a.access),
+            json!({ "to": b.name, "kind": "message", "body": b64(b"x"), "ttl": 60, "devices": devices }),
+        )
+    };
+    let (s, v) = post(json!([2])).await;
+    assert_eq!(
+        (s, v["error"].clone(), v["devices"].clone()),
+        (StatusCode::CONFLICT, json!("device_mismatch"), json!([1]))
+    );
+    assert_eq!(
+        post(json!([1, 1])).await.0,
+        StatusCode::CONFLICT,
+        "duplicates are refused"
+    );
+    assert_eq!(post(json!([])).await.0, StatusCode::CONFLICT);
+    assert_eq!(post(json!([1])).await.0, StatusCode::OK);
+
+    // After B restores on a new phone, the old device is gone and the new one is 2.
+    let (s, v, new_key) = recover(&srv, &b.name, &b.recovery, None).await;
+    assert_eq!(s, 200, "{v}");
+    let b2 = User {
+        name: b.name.clone(),
+        key: new_key,
+        recovery: b.recovery,
+        device: v["device_id"].as_str().unwrap().into(),
+        access: v["access_token"].as_str().unwrap().into(),
+        refresh: v["refresh_token"].as_str().unwrap().into(),
+        sky_id: b.sky_id.clone(),
+    };
+    assert_eq!(
+        post(json!([1])).await.1["error"],
+        "no_keys",
+        "new phone hasn't published keys yet"
+    );
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/keys",
+            Some(&b2.access),
+            Some(signal_upload(&b2, &ec_key(8), 1)),
+        )
+        .await;
+    assert_eq!(
+        (s, v["device_id"].clone()),
+        (StatusCode::OK, json!(2)),
+        "{v}"
+    );
+    let (s, v) = post(json!([1])).await;
+    assert_eq!(
+        (s, v["devices"].clone()),
+        (StatusCode::CONFLICT, json!([2]))
+    );
+    assert_eq!(post(json!([2])).await.0, StatusCode::OK);
 }

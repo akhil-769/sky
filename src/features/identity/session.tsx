@@ -16,6 +16,7 @@ import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { b64url, fromB64url } from '@/lib/b64';
 import { ApiError, request } from '@/net/api';
 import { KEYS, deleteSecure, getSecure, setSecure, wipeIdentity } from '@/storage/secure';
+import { destroyEncryptedDb } from '@/storage/encryptedDb';
 import { createDeviceKey, deviceKeyFromSecret, signProof, type DeviceKey } from './deviceKey';
 import { pinVerifier, recoveryVerifier, type PinKdf } from './secrets';
 import type { AccountResponse, TokenResponse } from './types';
@@ -118,6 +119,8 @@ class Engine {
 
   async wipe() {
     this.key = this.account = this.refresh = this.access = null;
+    // Database first (while its key still exists to be deleted after it).
+    await destroyEncryptedDb().catch(() => {});
     await wipeIdentity();
   }
 }

@@ -86,6 +86,24 @@ pub struct SendReq {
     kind: String,
     body: String,
     ttl: i64,
+    /// The recipient's Signal device ids the body was encrypted for. Must match their
+    /// live devices, or the send is refused with `device_mismatch` and the list.
+    devices: Vec<i32>,
+}
+
+/// A connected account's live Signal device ids (elevated read: they're the peer's rows).
+pub async fn live_devices(db: &sqlx::PgPool, account: Uuid) -> Result<Vec<i32>, sqlx::Error> {
+    let mut tx = db::begin_system(db).await?;
+    let ids: Vec<i32> = sqlx::query_scalar(
+        "SELECT signal_device_id FROM devices
+          WHERE account_id = $1 AND revoked_at IS NULL AND signal_device_id IS NOT NULL
+          ORDER BY signal_device_id",
+    )
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(ids)
 }
 
 fn envelope_frame(
@@ -122,6 +140,16 @@ pub async fn send(
         // Not allowed by both people: dropped. The answer looks the same either way.
         tx.commit().await?;
         return Ok(Json(json!({ "accepted": true })));
+    }
+    let mut claimed = req.devices.clone();
+    claimed.sort_unstable();
+    claimed.dedup();
+    let live = live_devices(&st.db, peer).await?;
+    if live.is_empty() {
+        return Err(ApiError::Conflict("no_keys"));
+    }
+    if claimed != live || claimed.len() != req.devices.len() {
+        return Err(ApiError::DeviceMismatch(live));
     }
     let id = Uuid::new_v4();
     // No RETURNING: RLS (rightly) won't let the sender read its own envelope back.

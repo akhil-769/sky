@@ -1,5 +1,7 @@
 /**
- * The only persistent storage SKY uses in Phase 2: the OS keystore.
+ * The OS keystore: SKY's small secrets (device key, tokens, the Signal identity
+ * key and the database key). Everything else lives in the SQLCipher database
+ * (`encryptedDb.ts`), whose key is kept here.
  * iOS Keychain and Android Keystore-backed storage, via expo-secure-store, with
  * WHEN_UNLOCKED_THIS_DEVICE_ONLY: readable only while the phone is unlocked.
  * Nothing here is ever written to AsyncStorage or plain files, and the item
@@ -21,7 +23,11 @@ export const KEYS = {
   refresh: 'sky.session.refresh',
   account: 'sky.account',
   qrToken: 'sky.qr.token',
-  /** X25519 secret for interim message encryption (Phase 3; replaced by libsignal). */
+  /** Signal identity key pair + registration id (Phase 4). */
+  signalIdentity: 'sky.signal.identity',
+  /** 256-bit SQLCipher key for the on-device database. */
+  dbKey: 'sky.db.key',
+  /** Phase 3 interim key; still wiped on sign-out from phones that had one. */
   kxSecret: 'sky.kx.secret',
 } as const;
 
