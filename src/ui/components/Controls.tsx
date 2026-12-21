@@ -13,7 +13,7 @@ export function Toggle({ value, onChange, label }: { value: boolean; onChange: (
   useEffect(() => { x.value = reduceMotion ? withTiming(value ? 1 : 0, { duration: 0 }) : withSpring(value ? 1 : 0, { damping: 18, stiffness: 260 }); }, [value, reduceMotion, x]);
   const knob = useAnimatedStyle(() => ({ transform: [{ translateX: x.value * 22 }] }));
   return (
-    <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }} onPress={() => onChange(!value)} hitSlop={10}
+    <Pressable accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value }} aria-checked={value} onPress={() => onChange(!value)} hitSlop={10}
       style={{ width: 52, height: 30, borderRadius: 15, padding: 3, backgroundColor: value ? t.accent : t.surfaceAlt, borderWidth: 1, borderColor: value ? t.accent : t.line }}>
       <Animated.View style={[{ width: 22, height: 22, borderRadius: 11, backgroundColor: value ? t.onAccent : t.textMuted }, knob]} />
     </Pressable>

@@ -22,6 +22,7 @@ import { SessionProvider, useSession } from '@/features/identity/session';
 import { SessionBridge } from '@/features/identity/SessionBridge';
 import { ThemeProvider, useTheme } from '@/ui/theme/ThemeProvider';
 import { SheetProvider } from '@/ui/components/PhaseSheet';
+import { MessengerProvider } from '@/features/messaging/MessengerProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -38,11 +39,13 @@ export default function RootLayout() {
         <SessionProvider>
           <StoreProvider>
             <SessionBridge />
-            <ThemeProvider>
-              <SheetProvider>
-                <RootStack />
-              </SheetProvider>
-            </ThemeProvider>
+            <MessengerProvider>
+              <ThemeProvider>
+                <SheetProvider>
+                  <RootStack />
+                </SheetProvider>
+              </ThemeProvider>
+            </MessengerProvider>
           </StoreProvider>
         </SessionProvider>
       </SafeAreaProvider>

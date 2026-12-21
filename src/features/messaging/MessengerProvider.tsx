@@ -14,7 +14,7 @@
  *   person. The server separately requires both sides to allow them.
  * - The socket is closed whenever the app leaves the foreground.
  */
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { b64url, fromB64url } from '@/lib/b64';
 import { secureRandomBytes } from '@/lib/random';
@@ -56,7 +56,7 @@ export type Messenger = {
   /** Mark everything visible in this chat as seen (sends a read receipt if allowed). */
   markSeen: (chatId: string) => void;
   setViewing: (chatId: string | null) => void;
-  refreshConnections: () => Promise<void>;
+  refreshConnections: () => Promise<Set<string>>;
 };
 
 const Ctx = createContext<Messenger | null>(null);
@@ -73,10 +73,11 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const [active, setActive] = useState<string[]>([]);
 
   // Callbacks below run long after render; they read the latest state through refs.
+  // Layout effects run before any screen's passive effects, so screens never see stale state.
   const stateRef = useRef<State>(state);
-  useEffect(() => { stateRef.current = state; }, [state]);
+  useLayoutEffect(() => { stateRef.current = state; }, [state]);
   const sessionRef = useRef(session);
-  useEffect(() => { sessionRef.current = session; }, [session]);
+  useLayoutEffect(() => { sessionRef.current = session; }, [session]);
 
   const kx = useRef<KxKeyPair | null>(null);
   const peers = useRef(new Map<string, PeerKey>());
@@ -120,7 +121,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [a, call]);
 
   // ---- connections ------------------------------------------------------------
-  const refreshConnections = useCallback(async () => {
+  const refreshConnections = useCallback(async (): Promise<Set<string>> => {
     const r = await call<{ connections: Profile[] }>('GET', '/v1/connections');
     const names = new Set(r.connections.map((p) => p.username));
     for (const p of r.connections) {
@@ -129,6 +130,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     for (const c of Object.values(stateRef.current.chats)) {
       if (c.peer && !names.has(c.peer)) a.dropPeer(c.peer);
     }
+    return names;
   }, [a, call]);
 
   const openChatWith = useCallback((username: string) => {
@@ -230,10 +232,12 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const markSeen = useCallback((chatId: string) => {
     const s = stateRef.current;
     const chat = s.chats[chatId];
-    if (!chat?.peer || !enabledFor(s.ghost.readReceipts, chatId)) return;
+    if (!chat?.peer) return;
     const ids = (s.messages[chatId] ?? []).filter((m) => m.from !== 'me' && m.kind !== 'event' && !receipted.current.has(m.id)).map((m) => m.id);
     if (!ids.length) return;
+    // Seen while invisible stays unreceipted forever: turning receipts on later never reveals past reads.
     ids.forEach((id) => receipted.current.add(id));
+    if (!enabledFor(s.ghost.readReceipts, chatId)) return;
     deliver(chatId, { v: 1, t: 'read', ids: ids.slice(-200) }, 'receipt');
   }, [deliver]);
 
@@ -259,8 +263,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       case 'msg': {
         a.ensurePeerChat(from);
         const m = { ...w.body, id: w.id, chatId, from: who, sentAt, ttlMs: Math.max(1000, expiresAt - sentAt), ...(w.replyTo ? { replyTo: w.replyTo } : {}) } as Message;
-        a.addMessage(chatId, m, viewing.current !== chatId);
-        if (viewing.current === chatId) setTimeout(() => markSeen(chatId), 0);
+        a.addMessage(chatId, m, viewing.current !== chatId); // the open chat screen calls markSeen
         return;
       }
       case 'react': return a.remoteReact(chatId, w.id, who, w.emoji, w.on);
@@ -272,13 +275,14 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
         if (enabledFor(stateRef.current.ghost.readReceipts, chatId)) a.setStatus(chatId, w.ids, 'read');
         return;
     }
-  }, [a, markSeen]);
+  }, [a]);
 
   const onEnvelope = useCallback(async (e: Extract<RelayFrame, { type: 'envelope' }>) => {
     try {
       if (e.expires_at <= Date.now()) return;
-      if (!stateRef.current.contacts[peerId(e.from)]) await refreshConnections();
-      if (!stateRef.current.contacts[peerId(e.from)]) return; // not (or no longer) a connection
+      // Store updates land on the next render, so use the fresh list, not stateRef.
+      const known = !!stateRef.current.contacts[peerId(e.from)] || (await refreshConnections()).has(e.from);
+      if (!known) return; // not (or no longer) a connection
       const mine = await ensureMyKey();
       const body = fromB64url(e.body);
       let pt = open(body, (await peerKey(e.from)).kx, mine.secretKey);
@@ -322,7 +326,17 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   // ---- lifecycle: connect only while signed in AND in the foreground -------------
   const signedIn = session.status === 'signedIn';
   useEffect(() => {
-    if (!signedIn) return;
+    if (!signedIn) {
+      // Signed out / restored elsewhere: forget every key and id held in memory.
+      kx.current = null;
+      peers.current.clear();
+      sentEnvelopes.current.clear();
+      receipted.current.clear();
+      lastGrants.current.clear();
+      typingSentAt.current.clear();
+      ackQueue.current = [];
+      return;
+    }
     const r = new Relay(() => sessionRef.current.token(), onFrame, (st) => {
       setStatus(st);
       if (st === 'online') drain().catch(() => {});
@@ -334,7 +348,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       if (s === 'active') boot();
       else if (s === 'background') { r.stop(); setActive([]); setTypingMap({}); }
     });
-    return () => { sub.remove(); r.stop(); relay.current = null; };
+    return () => { sub.remove(); r.stop(); relay.current = null; setActive([]); setTypingMap({}); };
   }, [signedIn, onFrame, drain, ensureMyKey, refreshConnections]);
 
   // Close Circle presence: poll while online. Nothing is stored anywhere.
