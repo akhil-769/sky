@@ -4,8 +4,19 @@
  * The SignalCore contract, run on Signal's official library. The native modules
  * implement the same contract.
  */
-import { nodeSignalCore as core } from '../testsupport/nodeSignalCore';
-import type { PublicBundle } from '@/features/security/signal/core';
+import { writeFileSync } from 'node:fs';
+import { nodeSignalCore } from '../testsupport/nodeSignalCore';
+import { nodeNativeCall, type BridgeCall } from '../testsupport/nodeDispatch';
+import { bridgeCore } from '@/features/security/signal/bridge';
+import type { PublicBundle, SignalCore } from '@/features/security/signal/core';
+
+// The contract runs twice: on the library directly, and through the native
+// bridge's JSON format (bridge.ts → nodeDispatch.ts). With SKY_SIGNAL_BRIDGE set,
+// every bridge call is written there so the JVM tests can replay it on Kotlin.
+const transcript: BridgeCall[] = [];
+afterAll(() => { if (process.env.SKY_SIGNAL_BRIDGE) writeFileSync(process.env.SKY_SIGNAL_BRIDGE, JSON.stringify(transcript)); });
+const cores: [string, SignalCore][] = [['library', nodeSignalCore], ['bridge', bridgeCore(nodeNativeCall(transcript))]];
+let core: SignalCore = nodeSignalCore;
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -35,7 +46,8 @@ async function receive(p: Party, from: Party, session: Uint8Array | null, type: 
   return core.decrypt({ local: p.local, peer: { name: from.name, deviceId: 1 }, session, type, body, preKey, signedPreKeys: [p.spk.record], kyberPreKeys: [p.kyber.record] });
 }
 
-describe('Signal sessions (official libsignal)', () => {
+describe.each(cores)('Signal sessions (official libsignal, %s)', (_label, impl) => {
+  beforeAll(() => { core = impl; });
   it('starts a session from a bundle (PQXDH) and ratchets both ways', async () => {
     const alice = await party('alice'), bob = await party('bob');
     const m1 = await core.encrypt({ local: alice.local, peer: { name: 'bob', deviceId: 1 }, session: null, bundle: bob.bundle, plaintext: enc('hi bob'), now: NOW });
@@ -94,9 +106,10 @@ describe('Signal sessions (official libsignal)', () => {
     const b = await core.safetyNumber({ localName: 'bob', localIdentity: bob.id.identityKey, peerName: 'alice', peerIdentity: alice.id.identityKey });
     expect(a.digits).toMatch(/^\d{60}$/);
     expect(a.digits).toBe(b.digits);
-    expect(await core.compareScannable(a.scannable, b.scannable)).toBe(true);
+    expect(await core.compareScannable({ localName: 'alice', localIdentity: alice.id.identityKey, peerName: 'bob', peerIdentity: bob.id.identityKey, scanned: b.scannable })).toBe(true);
     const changed = await core.safetyNumber({ localName: 'alice', localIdentity: alice.id.identityKey, peerName: 'bob', peerIdentity: bob2.id.identityKey });
     expect(changed.digits).not.toBe(a.digits);
-    expect(await core.compareScannable(changed.scannable, b.scannable)).toBe(false);
+    expect(await core.compareScannable({ localName: 'alice', localIdentity: alice.id.identityKey, peerName: 'bob', peerIdentity: bob2.id.identityKey, scanned: b.scannable })).toBe(false);
+    expect(await core.compareScannable({ localName: 'alice', localIdentity: alice.id.identityKey, peerName: 'bob', peerIdentity: bob.id.identityKey, scanned: new Uint8Array([1, 2, 3]) })).toBe(false);
   });
 });

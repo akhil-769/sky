@@ -29,11 +29,59 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx tsc --noEmit
-      - run: npx eslint src __tests__ testsupport
+      - run: npx eslint src __tests__ testsupport modules/sky-signal/app.plugin.js
       - run: npx jest --ci
       # Fails on high/critical advisories in shipped dependencies. Moderate
       # findings are triaged in docs/security/DEPENDENCIES.md.
       - run: npm audit --omit=dev --audit-level=high
+
+  signal-native:
+    name: Signal native · Kotlin tests, Node interop, bridge replay
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Node makes keys and first messages, and records every call the JS bridge
+      # adapter makes; Kotlin decrypts, answers, starts its own session and replays
+      # the bridge calls; Node then reads Kotlin's messages. No test may be skipped.
+      - name: Node → Kotlin → Node
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export SKY_SIGNAL_FIXTURE="$RUNNER_TEMP/fixture.json" SKY_SIGNAL_REPLY="$RUNNER_TEMP/reply.json" SKY_SIGNAL_BRIDGE="$RUNNER_TEMP/bridge.json"
+          SKY_SIGNAL_INTEROP=make npx jest --ci __tests__/signalInterop.test.ts __tests__/signal.test.ts
+          modules/sky-signal/jvm/gradlew -p modules/sky-signal/jvm test --no-daemon
+          grep -q 'skipped="0"' modules/sky-signal/jvm/build/test-results/test/TEST-SignalCoreTest.xml
+          SKY_SIGNAL_INTEROP=check npx jest --ci __tests__/signalInterop.test.ts
+
+  android:
+    name: Android · prebuild and debug build (native modules, SQLCipher)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx expo prebuild -p android --no-install
+      - name: Build
+        working-directory: android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a --no-daemon
+      - name: The test-only libsignal library is not shipped
+        run: |
+          apk=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
+          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libsignal_jni.so'
+          ! unzip -l "$apk" | grep -q 'libsignal_jni_testing.so'
 
   server:
     name: Server · fmt, clippy, tests (real Postgres)

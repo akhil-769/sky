@@ -74,7 +74,8 @@
         {
           "useSQLCipher": true
         }
-      ]
+      ],
+      "./modules/sky-signal/app.plugin.js"
     ],
     "updates": {
       "enabled": false

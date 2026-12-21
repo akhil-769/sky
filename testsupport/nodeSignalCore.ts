@@ -71,6 +71,12 @@ class CallStores {
   }
 }
 
+function fingerprint(i: { localName: string; localIdentity: Bytes; peerName: string; peerIdentity: Bytes }) {
+  return S.Fingerprint.new(FINGERPRINT_ITERATIONS, FINGERPRINT_VERSION,
+    Buffer.from(i.localName, 'utf8'), S.PublicKey.deserialize(Buffer.from(i.localIdentity)),
+    Buffer.from(i.peerName, 'utf8'), S.PublicKey.deserialize(Buffer.from(i.peerIdentity)));
+}
+
 const address = (p: { name: string; deviceId: number }) => S.ProtocolAddress.new(p.name, p.deviceId);
 
 export const nodeSignalCore: SignalCore = {
@@ -150,15 +156,13 @@ export const nodeSignalCore: SignalCore = {
       usedPreKeyId: st.usedPreKeyId, usedKyberPreKeyId: st.usedKyberPreKeyId,
     };
   },
-  async safetyNumber({ localName, localIdentity, peerName, peerIdentity }) {
-    const f = S.Fingerprint.new(FINGERPRINT_ITERATIONS, FINGERPRINT_VERSION,
-      Buffer.from(localName, 'utf8'), S.PublicKey.deserialize(Buffer.from(localIdentity)),
-      Buffer.from(peerName, 'utf8'), S.PublicKey.deserialize(Buffer.from(peerIdentity)));
+  async safetyNumber(i) {
+    const f = fingerprint(i);
     return { digits: f.displayableFingerprint().toString(), scannable: u8(f.scannableFingerprint().toBuffer()) };
   },
-  async compareScannable(mine, scanned) {
+  async compareScannable(i) {
     try {
-      return S.ScannableFingerprint._fromBuffer(Buffer.from(mine)).compare(S.ScannableFingerprint._fromBuffer(Buffer.from(scanned)));
+      return fingerprint(i).scannableFingerprint().compare(S.ScannableFingerprint._fromBuffer(Buffer.from(i.scanned)));
     } catch { return false; }
   },
 };

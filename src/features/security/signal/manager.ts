@@ -243,9 +243,10 @@ export class SignalManager {
     return { ...n, verified: p.verified };
   }
   async verifyScanned(name: string, scanned: Bytes): Promise<boolean> {
-    const n = await this.safetyNumber(name);
-    if (!n) return false;
-    const ok = await this.core.compareScannable(n.scannable, scanned);
+    await this.loadLocal();
+    const p = await this.store.peer(name);
+    if (!p) return false;
+    const ok = await this.core.compareScannable({ localName: this.me.username, localIdentity: this.local!.identityKey, peerName: name, peerIdentity: p.identityKey, scanned });
     if (ok) await this.store.setVerified(name, true);
     return ok;
   }

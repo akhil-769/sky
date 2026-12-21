@@ -3,8 +3,8 @@ node_modules/
 dist/
 web-build/
 expo-env.d.ts
-ios/
-android/
+/ios/
+/android/
 *.jks
 *.p8
 *.p12
@@ -16,3 +16,8 @@ android/
 npm-debug.*
 .DS_Store
 coverage/
+
+# Gradle (modules/sky-signal/jvm test harness)
+.gradle/
+.kotlin/
+modules/sky-signal/jvm/build/

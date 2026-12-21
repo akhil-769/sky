@@ -55,8 +55,11 @@ export interface SignalCore {
 
   /** Signal's 60-digit safety number and the QR payload, same on both phones. */
   safetyNumber(i: { localName: string; localIdentity: Bytes; peerName: string; peerIdentity: Bytes }): Promise<{ digits: string; scannable: Bytes }>;
-  /** True if a scanned QR payload matches ours (and the keys are the same). */
-  compareScannable(mine: Bytes, scanned: Bytes): Promise<boolean>;
+  /**
+   * True if a scanned QR payload matches the safety number of these two keys
+   * (libsignal recomputes it and compares, including the format version).
+   */
+  compareScannable(i: { localName: string; localIdentity: Bytes; peerName: string; peerIdentity: Bytes; scanned: Bytes }): Promise<boolean>;
 }
 
 /** Signal's own parameters for safety numbers. */
