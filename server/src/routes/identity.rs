@@ -51,7 +51,7 @@ pub async fn challenge(
         .hit(&format!("challenge:{}", client_ip(&ci)), 60, MINUTE)?;
     if !matches!(
         req.purpose.as_str(),
-        "register" | "login" | "refresh" | "recover"
+        "register" | "login" | "refresh" | "recover" | "delete"
     ) {
         return Err(ApiError::BadRequest("bad_purpose"));
     }
@@ -71,7 +71,7 @@ pub async fn challenge(
 
 /// Burn a challenge and return its nonce (base64url). Fails if unknown, used,
 /// expired or issued for another purpose.
-async fn consume_challenge(tx: &mut Tx, id: Uuid, purpose: &str) -> ApiResult<String> {
+pub async fn consume_challenge(tx: &mut Tx, id: Uuid, purpose: &str) -> ApiResult<String> {
     let nonce: Option<Vec<u8>> = sqlx::query_scalar(
         "UPDATE challenges SET used_at = now()
           WHERE id = $1 AND purpose = $2 AND used_at IS NULL AND expires_at > now()
@@ -86,7 +86,7 @@ async fn consume_challenge(tx: &mut Tx, id: Uuid, purpose: &str) -> ApiResult<St
         .ok_or(ApiError::BadRequest("bad_challenge"))
 }
 
-fn sig(s: &str) -> ApiResult<[u8; 64]> {
+pub fn sig(s: &str) -> ApiResult<[u8; 64]> {
     unb64_fixed(s).ok_or(ApiError::BadRequest("bad_signature"))
 }
 
@@ -101,7 +101,7 @@ async fn argon2_hash(secret: Vec<u8>) -> ApiResult<String> {
         .map_err(ApiError::Internal)
 }
 
-async fn argon2_verify(secret: Vec<u8>, phc: String) -> ApiResult<bool> {
+pub async fn argon2_verify(secret: Vec<u8>, phc: String) -> ApiResult<bool> {
     tokio::task::spawn_blocking(move || crypto::argon2_verify(&secret, &phc))
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))
@@ -170,10 +170,6 @@ pub async fn register(
     let pk = key32(&req.public_key, "bad_public_key")?;
     let signature = sig(&req.signature)?;
     let recovery = key32(&req.recovery_verifier, "bad_recovery_verifier")?;
-    let lock = match &req.registration_lock {
-        Some(l) => Some(l.prepare().await?),
-        None => None,
-    };
 
     let mut tx = db::begin_anon(&st.db).await?;
     let nonce = consume_challenge(&mut tx, req.challenge_id, "register").await?;
@@ -181,6 +177,12 @@ pub async fn register(
     if !crypto::verify_ed25519(&pk, msg.as_bytes(), &signature) {
         return Err(ApiError::BadRequest("bad_signature"));
     }
+    // Only after the signature checks out: the server-side Argon2id is costly, and an
+    // unsigned request must not be able to make the server do that work.
+    let lock = match &req.registration_lock {
+        Some(l) => Some(l.prepare().await?),
+        None => None,
+    };
     db::elevate(&mut tx).await?;
     let account = Uuid::new_v4();
     let sky_id = crypto::sky_id(&pk);
@@ -352,6 +354,21 @@ pub async fn refresh(
     })))
 }
 
+/// Record a wrong Registration Lock PIN: the account's next PIN attempt (restore or
+/// changing the lock) must wait 2^failures seconds, capped at a day.
+pub async fn pin_failure(tx: &mut Tx, account: Uuid, failures: i32) -> Result<(), sqlx::Error> {
+    let delay = 2f64.powi(failures.min(17)).min(86_400.0);
+    sqlx::query(
+        "UPDATE accounts SET recovery_failures = recovery_failures + 1,
+                recovery_next_at = now() + make_interval(secs => $2) WHERE id = $1",
+    )
+    .bind(account)
+    .bind(delay)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn revoke_session(tx: &mut Tx, session: Uuid, reason: &str) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE sessions SET revoked_at = coalesce(revoked_at, now()), revoke_reason = coalesce(revoke_reason, $2) WHERE id = $1")
         .bind(session)
@@ -461,22 +478,23 @@ pub async fn recover(
         });
     }
 
+    // A wrong recovery key never touches the account's backoff. The key has 160 bits,
+    // so guessing it is hopeless anyway (and the per-IP limit still applies), and
+    // counting those failures would let any stranger who knows a username lock the
+    // real owner out of recovery. Only a right key with a wrong PIN, i.e. someone
+    // guessing the PIN, backs off.
     let key_ok = crypto::ct_eq(&sha256(&[&verifier]), &recovery_hash);
+    if !key_ok {
+        tx.commit().await?;
+        return Err(ApiError::Forbidden("recovery_failed"));
+    }
     let lock_ok = match (&lock_hash, lock_verifier) {
         (None, _) => true,
         (Some(phc), Some(v)) => argon2_verify(v.to_vec(), phc.clone()).await?,
         (Some(_), None) => false,
     };
-    if !(key_ok && lock_ok) {
-        let delay = 2f64.powi(failures.min(17)).min(86_400.0);
-        sqlx::query(
-            "UPDATE accounts SET recovery_failures = recovery_failures + 1,
-                    recovery_next_at = now() + make_interval(secs => $2) WHERE id = $1",
-        )
-        .bind(account)
-        .bind(delay)
-        .execute(&mut *tx)
-        .await?;
+    if !lock_ok {
+        pin_failure(&mut tx, account, failures).await?;
         tx.commit().await?;
         return Err(ApiError::Forbidden("recovery_failed"));
     }

@@ -9,7 +9,10 @@ use super::{AccountRow, public_profile};
 use crate::auth::Authed;
 use crate::db;
 use crate::error::{ApiError, ApiResult};
-use crate::routes::identity::LockReq;
+use uuid::Uuid;
+
+use crate::crypto;
+use crate::routes::identity::{self, LockReq};
 use crate::{Shared, username};
 
 pub async fn me(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> {
@@ -116,8 +119,34 @@ pub async fn update_me(
 }
 
 /// Delete the account and everything tied to it (devices, sessions, graph).
-pub async fn delete_me(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> {
+#[derive(Deserialize)]
+pub struct DeleteReq {
+    challenge_id: Uuid,
+    signature: String,
+}
+
+/// Deleting the account can't be undone, so a bearer token alone isn't enough: the
+/// device must also sign a fresh, single-use challenge with its identity key.
+pub async fn delete_me(
+    State(st): State<Shared>,
+    me: Authed,
+    Json(req): Json<DeleteReq>,
+) -> ApiResult<Json<Value>> {
+    let signature = identity::sig(&req.signature)?;
     let mut tx = db::begin_as(&st.db, me.account).await?;
+    let nonce = identity::consume_challenge(&mut tx, req.challenge_id, "delete").await?;
+    let pk: Vec<u8> = sqlx::query_scalar("SELECT public_key FROM devices WHERE id = $1")
+        .bind(me.device)
+        .fetch_one(&mut *tx)
+        .await?;
+    let pk: [u8; 32] = pk
+        .try_into()
+        .map_err(|_| ApiError::Internal("key length".into()))?;
+    let msg = identity::proof_message(&["delete", &nonce, &me.device.to_string()]);
+    if !crypto::verify_ed25519(&pk, msg.as_bytes(), &signature) {
+        tx.commit().await?; // keep the challenge burned
+        return Err(ApiError::BadRequest("bad_signature"));
+    }
     // Connections and requests have rows owned by the other side too.
     db::elevate(&mut tx).await?;
     sqlx::query("DELETE FROM accounts WHERE id = $1")
@@ -129,13 +158,73 @@ pub async fn delete_me(State(st): State<Shared>, me: Authed) -> ApiResult<Json<V
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(Deserialize)]
+pub struct SetLockReq {
+    salt: String,
+    verifier: String,
+    /// Required when a lock is already set: the current PIN's verifier.
+    current_verifier: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ClearLockReq {
+    current_verifier: Option<String>,
+}
+
+/// If a Registration Lock is set, check the current PIN before it can be changed or
+/// removed, so someone holding an unlocked phone can't quietly take the lock off.
+/// Wrong PINs share the restore backoff (2^n s, up to a day), so this can't be used
+/// to guess the PIN faster than a restore could.
+async fn check_current_pin(
+    tx: &mut db::Tx,
+    account: Uuid,
+    current: Option<&str>,
+) -> ApiResult<bool> {
+    let (hash, failures, wait): (Option<String>, i32, Option<f64>) = sqlx::query_as(
+        "SELECT reglock_hash, recovery_failures,
+                extract(epoch FROM recovery_next_at - now())::float8
+           FROM accounts WHERE id = $1 FOR UPDATE",
+    )
+    .bind(account)
+    .fetch_one(&mut **tx)
+    .await?;
+    let Some(phc) = hash else { return Ok(true) };
+    if let Some(w) = wait.filter(|w| *w > 0.0) {
+        return Err(ApiError::RateLimited {
+            retry_after_secs: w.ceil() as u64,
+        });
+    }
+    let current = current.ok_or(ApiError::BadRequest("pin_required"))?;
+    let v: [u8; 32] = crypto::unb64_fixed(current).ok_or(ApiError::BadRequest("bad_lock"))?;
+    if identity::argon2_verify(v.to_vec(), phc).await? {
+        sqlx::query(
+            "UPDATE accounts SET recovery_failures = 0, recovery_next_at = NULL WHERE id = $1",
+        )
+        .bind(account)
+        .execute(&mut **tx)
+        .await?;
+        return Ok(true);
+    }
+    identity::pin_failure(tx, account, failures).await?;
+    Ok(false)
+}
+
 pub async fn set_lock(
     State(st): State<Shared>,
     me: Authed,
-    Json(req): Json<LockReq>,
+    Json(req): Json<SetLockReq>,
 ) -> ApiResult<Json<Value>> {
-    let (salt, hash) = req.prepare().await?;
     let mut tx = db::begin_as(&st.db, me.account).await?;
+    if !check_current_pin(&mut tx, me.account, req.current_verifier.as_deref()).await? {
+        tx.commit().await?; // keep the failure on record
+        return Err(ApiError::Forbidden("wrong_pin"));
+    }
+    let (salt, hash) = LockReq {
+        salt: req.salt,
+        verifier: req.verifier,
+    }
+    .prepare()
+    .await?;
     sqlx::query("UPDATE accounts SET reglock_salt = $2, reglock_hash = $3 WHERE id = $1")
         .bind(me.account)
         .bind(salt)
@@ -146,8 +235,16 @@ pub async fn set_lock(
     Ok(Json(json!({ "registration_lock": true })))
 }
 
-pub async fn clear_lock(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> {
+pub async fn clear_lock(
+    State(st): State<Shared>,
+    me: Authed,
+    Json(req): Json<ClearLockReq>,
+) -> ApiResult<Json<Value>> {
     let mut tx = db::begin_as(&st.db, me.account).await?;
+    if !check_current_pin(&mut tx, me.account, req.current_verifier.as_deref()).await? {
+        tx.commit().await?;
+        return Err(ApiError::Forbidden("wrong_pin"));
+    }
     sqlx::query("UPDATE accounts SET reglock_salt = NULL, reglock_hash = NULL WHERE id = $1")
         .bind(me.account)
         .execute(&mut *tx)

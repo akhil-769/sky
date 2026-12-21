@@ -28,8 +28,10 @@ export function useSkyApi() {
     rotateQr: () => call<{ token: string; link: string }>('POST', '/v1/qr', {}),
     resolveQr: (token: string) => call<Profile>('POST', '/v1/qr/resolve', { token }),
     redeemQr: (token: string) => call<Profile>('POST', '/v1/qr/redeem', { token }),
-    setLock: (salt: string, verifier: string) => call<{ registration_lock: boolean }>('PUT', '/v1/me/registration-lock', { salt, verifier }),
-    clearLock: () => call<{ registration_lock: boolean }>('DELETE', '/v1/me/registration-lock'),
+    /** `current` = verifier of the PIN in use now; required when a lock is already set. */
+    setLock: (salt: string, verifier: string, current?: string) =>
+      call<{ registration_lock: boolean }>('PUT', '/v1/me/registration-lock', { salt, verifier, ...(current ? { current_verifier: current } : {}) }),
+    clearLock: (current: string) => call<{ registration_lock: boolean }>('DELETE', '/v1/me/registration-lock', { current_verifier: current }),
     createPairing: () => call<{ code: string; expires_in: number }>('POST', '/v1/pairing', {}),
     cancelPairing: () => call<{ ok: true }>('DELETE', '/v1/pairing'),
     redeemPairing: (code: string) => call<Profile>('POST', '/v1/pairing/redeem', { code }),

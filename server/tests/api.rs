@@ -812,8 +812,19 @@ async fn recovery_with_registration_lock_and_backoff() {
     );
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
 
-    // Wrong recovery key with right PIN → refused; delay doubles.
+    // Wrong recovery key → refused, but it never touches the backoff (no lockout by strangers).
     let (s, _, _) = recover(&srv, &name, &[0u8; 32], Some(pin_verifier.clone())).await;
+    assert_eq!(s, 403);
+    let failures: i32 =
+        sqlx::query_scalar("SELECT recovery_failures FROM accounts WHERE username = $1")
+            .bind(&name)
+            .fetch_one(&srv.db)
+            .await
+            .unwrap();
+    assert_eq!(failures, 1, "a wrong recovery key isn't counted");
+
+    // Right recovery key, wrong PIN → refused; delay doubles.
+    let (s, _, _) = recover(&srv, &name, &u.recovery, Some(b64(&[7u8; 32]))).await;
     assert_eq!(s, 403);
     let wait: f64 = sqlx::query_scalar("SELECT extract(epoch FROM recovery_next_at - now())::float8 FROM accounts WHERE username = $1")
         .bind(&name)
@@ -856,10 +867,29 @@ async fn account_deletion_removes_everything() {
         json!({ "username": b.name }),
     )
     .await;
-    assert_eq!(
+    // A bearer token alone can't delete: it needs a fresh device signature.
+    assert_ne!(
         srv.call("DELETE", "/v1/me", Some(&a.access), None).await.0,
         200
     );
+    let (cid, nonce) = srv.challenge("delete").await;
+    let forged = b64(&new_key()
+        .sign(&msg(&["delete", &nonce, &a.device]))
+        .to_bytes());
+    let (s, v) = srv
+        .call(
+            "DELETE",
+            "/v1/me",
+            Some(&a.access),
+            Some(json!({ "challenge_id": cid, "signature": forged })),
+        )
+        .await;
+    assert_eq!(
+        (s, v["error"].clone()),
+        (StatusCode::BAD_REQUEST, json!("bad_signature"))
+    );
+    assert_eq!(srv.get("/v1/me", &a.access).await.0, 200, "still there");
+    assert_eq!(delete_account(&srv, &a).await, 200);
     assert_eq!(srv.get("/v1/me", &a.access).await.0, 401);
     assert_eq!(
         srv.get("/v1/requests", &b.access).await.1["incoming"],
@@ -1515,4 +1545,130 @@ async fn rls_keeps_envelopes_from_their_own_sender() {
         .await;
     assert!(spoof.is_err(), "can't send as someone else");
     tx.rollback().await.unwrap();
+}
+
+async fn delete_account(srv: &Srv, u: &User) -> StatusCode {
+    let (cid, nonce) = srv.challenge("delete").await;
+    let sig = b64(&u.key.sign(&msg(&["delete", &nonce, &u.device])).to_bytes());
+    srv.call(
+        "DELETE",
+        "/v1/me",
+        Some(&u.access),
+        Some(json!({ "challenge_id": cid, "signature": sig })),
+    )
+    .await
+    .0
+}
+
+#[tokio::test]
+async fn strangers_cannot_lock_the_owner_out_of_recovery() {
+    let srv = server().await;
+    let salt = b64(&[3u8; 16]);
+    let pin = b64(&[5u8; 32]);
+    let name = uname("lockout");
+    let u = register_with(&srv, &name, Some(json!({ "salt": salt, "verifier": pin }))).await;
+    // A stranger who only knows the username hammers recovery with made-up keys.
+    for i in 0..8u8 {
+        let (s, _, _) = recover(&srv, &name, &[i; 32], Some(pin.clone())).await;
+        assert!(s == 403 || s == 429, "{s}");
+    }
+    // The real owner can still restore immediately.
+    let (s, v, _) = recover(&srv, &name, &u.recovery, Some(pin)).await;
+    assert_eq!(s, 200, "{v}");
+}
+
+#[tokio::test]
+async fn registration_lock_changes_need_the_current_pin() {
+    let srv = server().await;
+    let pin = b64(&[11u8; 32]);
+    let name = uname("lockchg");
+    let u = register_with(
+        &srv,
+        &name,
+        Some(json!({ "salt": b64(&[1u8; 16]), "verifier": pin })),
+    )
+    .await;
+    let path = "/v1/me/registration-lock";
+
+    // No PIN, or the wrong one: refused, and the lock stays on.
+    let (s, v) = srv
+        .call("DELETE", path, Some(&u.access), Some(json!({})))
+        .await;
+    assert_eq!(
+        (s, v["error"].clone()),
+        (StatusCode::BAD_REQUEST, json!("pin_required"))
+    );
+    let (s, _) = srv
+        .call(
+            "PUT",
+            path,
+            Some(&u.access),
+            Some(json!({ "salt": b64(&[2u8; 16]), "verifier": b64(&[12u8; 32]) })),
+        )
+        .await;
+    assert_eq!(s, 400, "changing without the current PIN is refused");
+    let (s, v) = srv
+        .call(
+            "DELETE",
+            path,
+            Some(&u.access),
+            Some(json!({ "current_verifier": b64(&[0u8; 32]) })),
+        )
+        .await;
+    assert_eq!(
+        (s, v["error"].clone()),
+        (StatusCode::FORBIDDEN, json!("wrong_pin"))
+    );
+    assert_eq!(
+        srv.get("/v1/me", &u.access).await.1["registration_lock"],
+        true
+    );
+
+    // Wrong PINs share the restore backoff: even the right PIN waits now.
+    let (s, _) = srv
+        .call(
+            "DELETE",
+            path,
+            Some(&u.access),
+            Some(json!({ "current_verifier": pin })),
+        )
+        .await;
+    assert_eq!(s, 429);
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+
+    // Right PIN → change works; then the new PIN is needed to turn it off.
+    let new_pin = b64(&[12u8; 32]);
+    let (s, v) = srv
+        .call(
+            "PUT",
+            path,
+            Some(&u.access),
+            Some(json!({ "salt": b64(&[2u8; 16]), "verifier": new_pin, "current_verifier": pin })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let (s, _) = srv
+        .call(
+            "DELETE",
+            path,
+            Some(&u.access),
+            Some(json!({ "current_verifier": new_pin })),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(
+        srv.get("/v1/me", &u.access).await.1["registration_lock"],
+        false
+    );
+
+    // With no lock, setting one needs no PIN.
+    let (s, _) = srv
+        .call(
+            "PUT",
+            path,
+            Some(&u.access),
+            Some(json!({ "salt": b64(&[4u8; 16]), "verifier": pin })),
+        )
+        .await;
+    assert_eq!(s, 200);
 }

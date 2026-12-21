@@ -40,7 +40,7 @@ export default function Identity() {
 
       <View style={{ marginTop: 14, padding: 16, borderRadius: 14, backgroundColor: t.surface, gap: 8 }}>
         <Tag kind="live" />
-        <T v="small" muted>Your phone just made an identity key. Your SKY ID is that key’s fingerprint. The private half is kept in the phone’s secure keystore and never leaves it. The server only sees the public half and your signatures.</T>
+        <T v="small" muted>Your phone just made an identity key. Your SKY ID is that key’s fingerprint, and it stays with your account if you ever restore on a new phone. The private half is kept in the phone’s secure keystore and never leaves it. The server only sees the public half and your signatures.</T>
       </View>
 
       <T v="label" muted style={{ marginTop: 32, marginBottom: 6 }}>Display name · optional</T>

@@ -57,8 +57,8 @@ POST   /v1/auth/refresh              rotate (reuse ⇒ session revoked)
 POST   /v1/auth/logout
 POST   /v1/recovery/params           {username} → Registration Lock salt + KDF
 POST   /v1/recovery                  recovery key (+ PIN verifier) → new device
-GET|PATCH|DELETE /v1/me
-PUT|DELETE /v1/me/registration-lock
+GET|PATCH|DELETE /v1/me          (DELETE needs a fresh 'delete' challenge signed by the device key)
+PUT|DELETE /v1/me/registration-lock   (needs current_verifier when a lock is set)
 GET    /v1/directory/{username}      exact match, uniform 404
 GET|POST /v1/requests ; POST /v1/requests/{id}/accept ; DELETE /v1/requests/{id}
 GET    /v1/connections ; DELETE /v1/connections/{username}
@@ -94,7 +94,8 @@ GET    /v1/ws                        WebSocket; first frame {"type":"auth","toke
 | directory | 30 / min / device, 500 / day / account |
 | connection requests | 50 / hour / account |
 | pairing redeem failures | 5 / 10 min / device, 20 / 10 min / IP |
-| recovery | 10 / hour / IP, plus per-account backoff 2ⁿ s (max 24 h) |
+| recovery | 10 / hour / IP. Per-account backoff 2ⁿ s (max 24 h) counts only wrong PINs with a correct recovery key, so strangers can't lock an owner out |
+| Registration Lock change | Same per-account PIN backoff as recovery |
 | access token | 15 min; refresh token idle limit 30 days |
 | messages | 120 / min / account; body ≤ 64 KiB; TTL 5 s – 7 days |
 | blobs | 60 uploads / hour / account; ≤ 2 MiB |

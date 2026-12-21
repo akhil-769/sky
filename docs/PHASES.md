@@ -128,6 +128,18 @@ reset on relaunch until the encrypted DB (Phase 4).
 | Registration limit | **Changed:** 10 → 30 per hour per IP | Schools, campuses and mobile carriers share one public IP between many real people. 30 still stops bulk sign-ups from one machine. Attestation comes in Phase 11. Tested. |
 | Other limits | **Keep** as in `server/README.md` | Directory 30/min/device, pairing 5 misses/10 min, recovery 10/hour/IP plus doubling backoff. Each is tested. |
 
+### Phase 2 re-review (2026-12-21): five fixes applied
+| Finding | Fix | Test |
+|---|---|---|
+| Anyone knowing a username could trigger the recovery backoff and lock the owner out for up to a day | Only a correct recovery key with a wrong PIN counts | `strangers_cannot_lock_the_owner_out_of_recovery` |
+| Registration Lock could be removed or changed without the PIN | Current PIN required, sharing the restore backoff; app asks for it | `registration_lock_changes_need_the_current_pin`, browser run |
+| Account deletion needed only a bearer token | Fresh device-key signature required (`delete` challenge, migration 0003) | `account_deletion_removes_everything`, browser run |
+| Sign-up ran Argon2id before checking the signature | Signature first | existing sign-up tests |
+| People sheet said a SKY ID proves "it's really them" | Reworded: it identifies the account and survives a restore; key changes are flagged in chat | n/a |
+
+Also: `server/build.rs` makes Cargo rebuild when a migration is added (`sqlx::migrate!`
+embeds them at compile time). Server: 9 unit + 24 integration tests. Browser: 5/5.
+
 ### Open questions (Phase 2 review)
 1. ~~libsignal licence~~: **decided, SKY is AGPL-3.0-only** (ADR-013).
 2. GIF provider (Phase 6): carried into Phase 3's questions.

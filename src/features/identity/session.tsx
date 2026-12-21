@@ -24,7 +24,7 @@ export type Account = { username: string; skyId: string; deviceId: string };
 export type SessionStatus = 'loading' | 'signedOut' | 'signedIn';
 
 type Challenge = { challenge_id: string; nonce: string };
-const challenge = (purpose: 'register' | 'login' | 'refresh' | 'recover') =>
+const challenge = (purpose: 'register' | 'login' | 'refresh' | 'recover' | 'delete') =>
   request<Challenge>('POST', '/v1/auth/challenge', { body: { purpose } });
 
 class Engine {
@@ -224,7 +224,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     },
 
     async deleteAccount() {
-      await engine.call('DELETE', '/v1/me');
+      // Irreversible, so the server also wants a fresh signature from this device's key.
+      const key = engine.key;
+      const device = engine.account?.deviceId;
+      if (!key || !device) throw new Error('no device key');
+      const c = await challenge('delete');
+      await engine.call('DELETE', '/v1/me', { challenge_id: c.challenge_id, signature: signProof(key, ['delete', c.nonce, device]) });
       await engine.wipe();
       await deleteSecure(KEYS.qrToken);
       setAccount(null);

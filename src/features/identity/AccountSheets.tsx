@@ -8,12 +8,12 @@ import { Row } from '@/ui/components/Controls';
 import { PinPad } from '@/ui/components/PinPad';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { useActions, useAppState } from '@/state/store';
-import { b64url } from '@/lib/b64';
+import { b64url, fromB64url } from '@/lib/b64';
 import { secureRandomBytes } from '@/lib/random';
-import { describeError } from '@/net/api';
+import { ApiError, describeError, request } from '@/net/api';
 import { persistsAcrossLaunches } from '@/storage/secure';
 import { useSkyApi } from './api';
-import { pinVerifier } from './secrets';
+import { pinVerifier, type PinKdf } from './secrets';
 import { useSession } from './session';
 
 export function RegistrationLockSheet({ close }: { close: () => void }) {
@@ -21,25 +21,64 @@ export function RegistrationLockSheet({ close }: { close: () => void }) {
   const { me } = useAppState();
   const a = useActions();
   const api = useSkyApi();
-  const [mode, setMode] = useState<'menu' | 'enter' | 'confirm' | 'working'>('menu');
+  const [mode, setMode] = useState<'menu' | 'current' | 'enter' | 'confirm' | 'working'>('menu');
+  const [intent, setIntent] = useState<'change' | 'off'>('change');
+  const [current, setCurrent] = useState<string | undefined>();
   const [first, setFirst] = useState('');
   const [error, setError] = useState<string | undefined>();
+
+  const failed = (e: unknown) => {
+    setError(describeError(e));
+    // A wrong current PIN sends you back to re-enter it; anything else to the start.
+    const pinProblem = e instanceof ApiError && (e.code === 'wrong_pin' || e.code === 'pin_required');
+    setCurrent(undefined);
+    setMode(pinProblem ? 'current' : 'menu');
+  };
+
+  /** The server checks the PIN in use now before the lock can change or go off. */
+  const withCurrent = async (pin: string) => {
+    setMode('working');
+    try {
+      const p = await request<{ registration_lock: boolean; salt?: string; kdf?: PinKdf }>('POST', '/v1/recovery/params', { body: { username: me.username } });
+      if (!p.salt || !p.kdf) throw new Error('no lock');
+      const v = b64url(await pinVerifier(pin, fromB64url(p.salt), p.kdf));
+      if (intent === 'off') {
+        await api.clearLock(v);
+        a.updateMe({ registrationLock: false });
+        close();
+        return;
+      }
+      setCurrent(v);
+      setError(undefined);
+      setMode('enter');
+    } catch (e) {
+      failed(e);
+    }
+  };
 
   const save = async (pin: string) => {
     setMode('working');
     try {
       const salt = secureRandomBytes(16);
       const verifier = await pinVerifier(pin, salt);
-      await api.setLock(b64url(salt), b64url(verifier));
+      await api.setLock(b64url(salt), b64url(verifier), current);
       a.updateMe({ registrationLock: true });
       close();
     } catch (e) {
-      setError(describeError(e));
-      setMode('enter');
+      failed(e);
     }
   };
 
   if (mode === 'working') return <T muted>Stretching your PIN on this phone…</T>;
+  if (mode === 'current') {
+    return (
+      <View style={{ gap: 12 }}>
+        <T v="bodyStrong">{intent === 'off' ? 'Enter your current PIN to turn the lock off' : 'Enter your current PIN'}</T>
+        <T v="small" muted>So someone holding your unlocked phone can’t quietly change it.</T>
+        <PinPad length={6} error={error} onComplete={withCurrent} />
+      </View>
+    );
+  }
   if (mode === 'enter' || mode === 'confirm') {
     return (
       <View style={{ gap: 12 }}>
@@ -58,13 +97,11 @@ export function RegistrationLockSheet({ close }: { close: () => void }) {
       <T>{me.registrationLock
         ? `On. Restoring @${me.username} on a new phone needs your recovery key and this PIN.`
         : `Off. Anyone with your recovery key could restore @${me.username} on their phone.`}</T>
-      <T v="small" muted>SKY stores only an Argon2id fingerprint of the PIN. Each wrong restore attempt doubles the wait, up to a day.</T>
+      <T v="small" muted>SKY stores only an Argon2id fingerprint of the PIN. Each wrong PIN, when restoring or changing it, doubles the wait, up to a day.</T>
       {error ? <T v="small" color={t.danger}>{error}</T> : null}
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Button label={me.registrationLock ? 'Change PIN' : 'Set a PIN'} size="m" icon="lock" onPress={() => setMode('enter')} />
-        {me.registrationLock ? <Button label="Turn off" size="m" variant="ghost" onPress={() => {
-          api.clearLock().then(() => { a.updateMe({ registrationLock: false }); close(); }).catch((e) => setError(describeError(e)));
-        }} /> : null}
+        <Button label={me.registrationLock ? 'Change PIN' : 'Set a PIN'} size="m" icon="lock" onPress={() => { setError(undefined); setIntent('change'); setMode(me.registrationLock ? 'current' : 'enter'); }} />
+        {me.registrationLock ? <Button label="Turn off" size="m" variant="ghost" onPress={() => { setError(undefined); setIntent('off'); setMode('current'); }} /> : null}
       </View>
     </View>
   );

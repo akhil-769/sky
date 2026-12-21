@@ -71,6 +71,8 @@ export function describeError(e: unknown): string {
   switch (e.code) {
     case 'username_taken': return 'That username was just taken. Pick another.';
     case 'recovery_failed': return 'That didn’t work. Check your username, recovery key and PIN.';
+    case 'wrong_pin': return 'That PIN isn’t right. Each wrong try doubles the wait.';
+    case 'pin_required': return 'Enter your current PIN first.';
     case 'not_found': return 'Not found.';
     case 'own_code': return 'That’s your own code.';
     case 'self': return 'That’s you.';

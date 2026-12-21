@@ -82,7 +82,11 @@ Each control below is covered by a test in `server/tests/api.rs`,
 | Learning who blocked you | Directory, requests and QR all answer as if the blocker doesn't exist. Blocks are never announced. |
 | Pairing-code brute force | 40-bit server-generated codes stored as HMAC (server secret), 5 min, single use. 5 failures/10 min/device and 20/IP, then 429 even for correct codes. |
 | QR token leakage | One live token per account, stored hashed. Rotating kills old links at once. A scan creates a request, never a connection. |
-| Account takeover via recovery | Recovery key verifier plus Registration Lock PIN (Argon2id). Per-account backoff 2ⁿ s up to 24 h, plus 10/hour/IP. Success revokes every device, session, QR token and pairing code, and the old phone is told. |
+| Account takeover via recovery | Recovery key verifier plus Registration Lock PIN (Argon2id). Per-account backoff 2ⁿ s up to 24 h for wrong PINs (with a correct key), plus 10/hour/IP. Success revokes every device, session, QR token and pairing code, and the old phone is told. |
+| Recovery lockout by strangers | A wrong recovery key (160-bit, unguessable) never counts toward the account backoff, so knowing a username isn't enough to block the owner's restore. Tested. |
+| Unlocked phone removes the lock | Changing or removing Registration Lock needs the current PIN, under the same backoff. Tested. |
+| Irreversible deletion with a token | `DELETE /v1/me` needs a fresh single-use challenge signed by the device key; a bearer token alone is refused. Tested. |
+| Unsigned requests burning server CPU | Sign-up checks the signature before the server-side Argon2id. |
 | Oversized / hostile input | 16 KiB body limit. `deny_unknown_fields` on profile updates. Text length and control-character checks. Avatar ≤ 2 KiB JSON object, sanitised again on the client. |
 | Cross-site use of the API | CORS off by default. Exact allow-list only for the web preview, never credentials. |
 | Device secrets at rest (client) | OS keystore, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, no iCloud/backup sync, `allowBackup=false`. |
