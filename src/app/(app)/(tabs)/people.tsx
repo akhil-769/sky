@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { useActions, useAppState, useContactName } from '@/state/store';
+import { peerId, useActions, useAppState, useContactName } from '@/state/store';
 import { validateUsername } from '@/features/identity/username';
 import { DEFAULT_AVATAR, sanitizeAvatar } from '@/features/avatar/config';
 import { useSkyApi } from '@/features/identity/api';
@@ -19,6 +19,7 @@ import { useTheme } from '@/ui/theme/ThemeProvider';
 import { radius, space } from '@/ui/theme/tokens';
 import { formatDuration } from '@/lib/time';
 import { useNow } from '@/ui/hooks';
+import { useMessenger } from '@/features/messaging/MessengerProvider';
 
 export default function People() {
   const { t } = useTheme();
@@ -40,7 +41,7 @@ export default function People() {
   }, [api]);
   useFocusEffect(refresh);
 
-  const friends = Object.values(state.contacts).filter((c) => c.relationship === 'friend');
+  const friends = Object.values(state.contacts).filter((c) => c.relationship === 'friend' && !c.id.startsWith('u_'));
 
   const search = async () => {
     const v = validateUsername(q);
@@ -172,7 +173,7 @@ export default function People() {
 
       <SectionLabel n="·">Demo friends</SectionLabel>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 8 }}>
-        <Tag kind="prototype" /><T v="small" muted style={{ flex: 1 }}>Sample people for trying chats. Real end-to-end encrypted chats with connections arrive in Phase 4.</T>
+        <Tag kind="prototype" /><T v="small" muted style={{ flex: 1 }}>Sample people for trying the app. Nothing you send them leaves your phone. Real, encrypted chats are with your connections above.</T>
       </View>
       {friends.map((c) => (
         <Press key={c.id} onPress={() => openFriend(c.id)} scaleTo={0.985} accessibilityLabel={`${nameOf(c.id)}, @${c.username}`}
@@ -198,7 +199,14 @@ function ConnectionSheet({ p, close, onChange }: { p: Profile; close: () => void
   const { t } = useTheme();
   const api = useSkyApi();
   const [confirm, setConfirm] = useState<'remove' | 'block' | null>(null);
-  const run = (fn: () => Promise<unknown>) => { fn().then(() => { onChange(); close(); }).catch(() => {}); };
+  const msgr = useMessenger();
+  const state = useAppState();
+  const a = useActions();
+  const cid = peerId(p.username);
+  const known = !!state.contacts[cid];
+  const inCircle = state.ghost.closeCircle.includes(cid);
+  const run = (fn: () => Promise<unknown>) => { fn().then(() => { onChange(); msgr.refreshConnections().catch(() => {}); close(); }).catch(() => {}); };
+  const message = () => { const chatId = msgr.openChatWith(p.username); close(); router.push(`/chat/${chatId}`); };
   return (
     <View style={{ gap: 14 }}>
       <T v="small" muted>@{p.username}</T>
@@ -208,6 +216,16 @@ function ConnectionSheet({ p, close, onChange }: { p: Profile; close: () => void
         <T v="small" muted>Compare it in person to be sure it’s really them. Full safety-number checks come with encrypted chats.</T>
       </View>
       {p.bio ? <T>{p.bio}</T> : null}
+      {!confirm ? <Button label={`Message @${p.username}`} icon="send" full onPress={message} /> : null}
+      {known && !confirm ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <View style={{ flex: 1 }}>
+            <T v="bodyStrong">Close Circle</T>
+            <T v="small" muted>Lets them see when you’re in SKY right now. Never “last seen”, never history.</T>
+          </View>
+          <Toggle label="Close Circle" value={inCircle} onChange={(v) => a.updateGhost((g) => ({ ...g, closeCircle: v ? [...g.closeCircle, cid] : g.closeCircle.filter((x) => x !== cid) }))} />
+        </View>
+      ) : null}
       {confirm ? (
         <View style={{ gap: 8 }}>
           <T v="bodyStrong">{confirm === 'block' ? `Block @${p.username}? They won’t be told, and they won’t be able to find or request you.` : `Remove @${p.username}? You can reconnect later.`}</T>

@@ -137,6 +137,10 @@ type Session = {
   revoked: boolean;
   account: Account | null;
   call: <T>(method: string, path: string, body?: unknown) => Promise<T>;
+  /** Fresh access token, for the WebSocket handshake. */
+  token: () => Promise<string>;
+  /** Sign a "SKY-v1|…" proof with this device's identity key (e.g. to publish the message key). */
+  sign: (parts: string[]) => string;
   register: (i: RegisterInput) => Promise<void>;
   recover: (i: { username: string; recoveryKey: string; pin?: string }) => Promise<RecoverResult>;
   signOut: () => Promise<void>;
@@ -163,6 +167,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     revoked,
     account,
     call: (m, p, b) => engine.call(m, p, b),
+    token: () => engine.token(),
+    sign: (parts) => {
+      if (!engine.key) throw new Error('no device key');
+      return signProof(engine.key, parts);
+    },
 
     async register({ username, key, recoveryVerifier: rv, regLock }) {
       const c = await challenge('register');

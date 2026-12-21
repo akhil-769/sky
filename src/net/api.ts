@@ -38,6 +38,31 @@ export async function request<T>(method: string, path: string, { body, token }: 
   return data as T;
 }
 
+/** Raw bytes in or out (encrypted attachments). Same error handling as `request`. */
+export async function requestBytes(method: 'GET' | 'POST', path: string, token: string, body?: Uint8Array): Promise<Uint8Array> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 60_000);
+  let res: Response;
+  try {
+    res = await fetch(API_BASE + path, {
+      method,
+      signal: ctl.signal,
+      credentials: 'omit',
+      headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/octet-stream' } : {}) },
+      body: body as BodyInit | undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'offline');
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: string; retry_after?: number } | null;
+    throw new ApiError(res.status, data?.error ?? 'error', data?.retry_after);
+  }
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 /** Friendly copy for an error, for UI. */
 export function describeError(e: unknown): string {
   if (!(e instanceof ApiError)) return 'Something went wrong.';

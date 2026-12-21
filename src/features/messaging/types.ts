@@ -13,14 +13,19 @@ type Base = {
   replyTo?: string;
   reactions?: Record<string, Sender[]>;
   editedAt?: number;
+  /** Real chats only, my messages: how far it got. Never shown unless Ghost Mode allows (`read`). */
+  status?: MessageStatus;
 };
+
+export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
 
 export type Message =
   | (Base & { kind: 'text'; text: string })
   | (Base & { kind: 'sticker'; stickerId: string })
   | (Base & { kind: 'avatarSticker'; expression: string; caption: string })
   | (Base & { kind: 'poll'; question: string; options: { id: string; label: string; votes: Sender[] }[] })
-  | (Base & { kind: 'vibe'; pattern: string; status: 'prototype-not-sent' })
+  | (Base & { kind: 'vibe'; pattern: string; vibeStatus: 'prototype-not-sent' })
+  | (Base & { kind: 'voice'; blob: string; key: string; ms: number })
   | (Base & { kind: 'event'; event: 'screenshot' | 'timer' | 'joined' | 'keyChange'; text: string });
 
 export type ChatKind = 'direct' | 'group';
@@ -28,6 +33,8 @@ export type ChatKind = 'direct' | 'group';
 export type Chat = {
   id: string;
   kind: ChatKind;
+  /** Set for real, end-to-end encrypted chats: the peer's username. Unset = local prototype chat. */
+  peer?: string;
   /** For direct chats: the contact. For groups: members (excluding me). */
   members: ContactId[];
   name?: string; // groups only

@@ -11,9 +11,13 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { DEFAULT_AVATAR, type AvatarConfig } from '@/features/avatar/config';
 import { freshGhostPrefs, type GhostPrefs } from '@/features/ghost/policy';
 import { DEFAULT_TTL_MS, pruneExpired, ttlLabel } from '@/features/messaging/expiry';
-import type { Chat, Message, Sender } from '@/features/messaging/types';
+import type { Chat, Message, MessageStatus, Sender } from '@/features/messaging/types';
 import { sampleChats, sampleContacts, sampleInvites, sampleMessages, sampleNotes, sampleRequests } from '@/data/sample';
 import type { Contact, Me, Settings, State, VaultNote } from './types';
+
+/** Real (server-backed) peers use their username in both ids, e.g. `u_mira.k`. */
+export const peerId = (username: string) => `u_${username}`;
+const STATUS_RANK: Record<MessageStatus, number> = { failed: 0, sending: 1, sent: 2, delivered: 3, read: 4 };
 
 let seq = 0;
 export const localId = (p: string) => `${p}_${Date.now().toString(36)}${(seq++).toString(36)}`;
@@ -58,11 +62,11 @@ function makeActions(set: Set) {
     updateGhost: (fn: (g: GhostPrefs) => GhostPrefs) => set((s) => ({ ...s, ghost: fn(s.ghost) })),
 
     // ---- messaging (local only in Phase 1) ----
-    send: (chatId: string, body: DistributiveOmit<Message, 'id' | 'chatId' | 'from' | 'sentAt' | 'ttlMs'>) =>
+    send: (chatId: string, body: DistributiveOmit<Message, 'id' | 'chatId' | 'from' | 'sentAt' | 'ttlMs'>, id?: string) =>
       set((s) => {
         const chat = s.chats[chatId];
         if (!chat) return s;
-        const msg = { ...body, id: localId('m'), chatId, from: 'me', sentAt: Date.now(), ttlMs: chat.ttlMs } as Message;
+        const msg = { ...body, id: id ?? localId('m'), chatId, from: 'me', sentAt: Date.now(), ttlMs: chat.ttlMs } as Message;
         return { ...s, messages: { ...s.messages, [chatId]: [...(s.messages[chatId] ?? []), msg] } };
       }),
     editMessage: (chatId: string, id: string, text: string) =>
@@ -156,10 +160,81 @@ function makeActions(set: Set) {
         };
       }),
 
+    // ---- real chats (Phase 3): only ever called with data that was decrypted and validated ----
+    upsertPeer: (p: { username: string; displayName: string; avatar: AvatarConfig; bio?: string }) =>
+      set((s) => {
+        const id = peerId(p.username);
+        const prev = s.contacts[id];
+        const contact: Contact = {
+          id, username: p.username, displayName: p.displayName, avatar: p.avatar, bio: p.bio, alias: prev?.alias, relationship: 'friend',
+          vibe: prev?.vibe ?? { enabledByMe: false, enabledByThem: false, theirAudience: 'friends', mutedByThem: false },
+        };
+        return { ...s, contacts: { ...s.contacts, [id]: contact } };
+      }),
+    /** Connection ended (removed, blocked, or account gone): forget the chat on this phone. */
+    dropPeer: (username: string) =>
+      set((s) => {
+        const id = peerId(username);
+        const contacts = { ...s.contacts }; delete contacts[id];
+        const chats = { ...s.chats }; delete chats[id];
+        const messages = { ...s.messages }; delete messages[id];
+        return { ...s, contacts, chats, messages };
+      }),
+    ensurePeerChat: (username: string) =>
+      set((s) => {
+        const id = peerId(username);
+        if (s.chats[id]) return s;
+        const chat: Chat = { id, kind: 'direct', peer: username, members: [id], ttlMs: DEFAULT_TTL_MS, personality: 'nightbloom', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 0 };
+        return { ...s, chats: { ...s.chats, [id]: chat }, messages: { ...s.messages, [id]: s.messages[id] ?? [] } };
+      }),
+    addMessage: (chatId: string, m: Message, countUnread: boolean) =>
+      set((s) => {
+        const chat = s.chats[chatId];
+        const list = s.messages[chatId] ?? [];
+        if (!chat || list.some((x) => x.id === m.id)) return s; // replay-safe
+        const next = [...list, m].sort((x, y) => x.sentAt - y.sentAt);
+        return { ...s, messages: { ...s.messages, [chatId]: next }, chats: countUnread ? { ...s.chats, [chatId]: { ...chat, unread: chat.unread + 1 } } : s.chats };
+      }),
+    /** Status only moves forward (sent → delivered → read), except to `failed` from `sending`. */
+    setStatus: (chatId: string, ids: string[], status: MessageStatus) =>
+      mapMessages(chatId, (m) => {
+        if (m.from !== 'me' || !ids.includes(m.id)) return m;
+        const cur = m.status ?? 'sent';
+        const ok = status === 'failed' ? cur === 'sending' : STATUS_RANK[status] > STATUS_RANK[cur];
+        return ok ? { ...m, status } : m;
+      }),
+    remoteReact: (chatId: string, id: string, who: Sender, emoji: string, on: boolean) =>
+      mapMessages(chatId, (m) => {
+        if (m.id !== id) return m;
+        const r = { ...(m.reactions ?? {}) };
+        const list = (r[emoji] ?? []).filter((x) => x !== who);
+        if (on) list.push(who);
+        if (list.length) r[emoji] = list; else delete r[emoji];
+        return { ...m, reactions: r };
+      }),
+    /** A peer may only edit or delete their own messages. */
+    remoteEdit: (chatId: string, id: string, who: Sender, text: string) =>
+      mapMessages(chatId, (m) => (m.id === id && m.from === who && m.kind === 'text' ? { ...m, text, editedAt: Date.now() } : m)),
+    remoteDelete: (chatId: string, id: string, who: Sender) =>
+      set((s) => ({ ...s, messages: { ...s.messages, [chatId]: (s.messages[chatId] ?? []).filter((m) => !(m.id === id && m.from === who)) } })),
+    remoteTimer: (chatId: string, ttlMs: number, who: Sender, name: string) =>
+      set((s) => {
+        const chat = s.chats[chatId];
+        if (!chat) return s;
+        const ev: Message = { id: localId('e'), chatId, from: who, sentAt: Date.now(), ttlMs: Math.max(ttlMs, DEFAULT_TTL_MS), kind: 'event', event: 'timer', text: `${name} set the timer to ${ttlLabel(ttlMs)}` };
+        return { ...s, chats: { ...s.chats, [chatId]: { ...chat, ttlMs } }, messages: { ...s.messages, [chatId]: [...(s.messages[chatId] ?? []), ev] } };
+      }),
+    addEvent: (chatId: string, event: 'keyChange', text: string) =>
+      set((s) => {
+        if (!s.chats[chatId]) return s;
+        const ev: Message = { id: localId('e'), chatId, from: 'me', sentAt: Date.now(), ttlMs: DEFAULT_TTL_MS, kind: 'event', event, text };
+        return { ...s, messages: { ...s.messages, [chatId]: [...(s.messages[chatId] ?? []), ev] } };
+      }),
+
     // ---- vibe ----
     recordVibe: (chatId: string, contactId: string, pattern: string) =>
       set((s) => {
-        const msg: Message = { id: localId('v'), chatId, from: 'me', sentAt: Date.now(), ttlMs: s.chats[chatId]?.ttlMs ?? DEFAULT_TTL_MS, kind: 'vibe', pattern, status: 'prototype-not-sent' };
+        const msg: Message = { id: localId('v'), chatId, from: 'me', sentAt: Date.now(), ttlMs: s.chats[chatId]?.ttlMs ?? DEFAULT_TTL_MS, kind: 'vibe', pattern, vibeStatus: 'prototype-not-sent' };
         return { ...s, lastVibeAt: { ...s.lastVibeAt, [contactId]: Date.now() }, messages: { ...s.messages, [chatId]: [...(s.messages[chatId] ?? []), msg] } };
       }),
 

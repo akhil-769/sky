@@ -8,7 +8,7 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 export type IconName =
   | 'back' | 'plus' | 'send' | 'close' | 'search' | 'lock' | 'qr' | 'timer' | 'more' | 'check'
   | 'ghost' | 'sticker' | 'camera' | 'image' | 'mic' | 'file' | 'vibe' | 'dice' | 'undo' | 'redo'
-  | 'chevron' | 'share' | 'reply' | 'trash' | 'edit';
+  | 'chevron' | 'share' | 'reply' | 'trash' | 'edit' | 'play' | 'pause' | 'stop';
 
 export function Icon({ name, size = 22, color, strokeWidth = 2 }: { name: IconName; size?: number; color: string; strokeWidth?: number }) {
   const p = { stroke: color, strokeWidth, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
@@ -24,6 +24,9 @@ export function Icon({ name, size = 22, color, strokeWidth = 2 }: { name: IconNa
       case 'qr': return <><Rect x={4} y={4} width={6} height={6} {...p} /><Rect x={14} y={4} width={6} height={6} {...p} /><Rect x={4} y={14} width={6} height={6} {...p} /><Path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 20h0M20 14h0" {...p} /></>;
       case 'timer': return <><Circle cx={12} cy={13} r={7.5} {...p} /><Path d="M12 9v4l2.5 2M10 2.5h4" {...p} /></>;
       case 'more': return <><Circle cx={5} cy={12} r={1.4} fill={color} /><Circle cx={12} cy={12} r={1.4} fill={color} /><Circle cx={19} cy={12} r={1.4} fill={color} /></>;
+      case 'play': return <Path d="M8 5.5v13l10.5-6.5z" {...p} fill={color} />;
+      case 'pause': return <Path d="M8.5 5.5v13M15.5 5.5v13" {...p} strokeWidth={strokeWidth + 1} />;
+      case 'stop': return <Rect x={6.5} y={6.5} width={11} height={11} rx={2} {...p} fill={color} />;
       case 'check': return <Path d="M5 12.5l4.5 4.5L19 7.5" {...p} />;
       case 'ghost': return <><Path d="M5 20V11a7 7 0 0114 0v9l-2.3-1.8L14.3 20 12 18.2 9.7 20l-2.4-1.8L5 20z" {...p} /><Circle cx={9.5} cy={11} r={1.1} fill={color} /><Circle cx={14.5} cy={11} r={1.1} fill={color} /></>;
       case 'sticker': return <Path d="M20 12.5V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2h6.5M20 12.5L12.5 20M20 12.5h-5.5a2 2 0 00-2 2V20" {...p} />;

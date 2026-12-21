@@ -10,6 +10,7 @@ export function previewText(m: Message | undefined, nameOf: (id: string) => stri
     case 'avatarSticker': return `${who}SKY Self · ${m.caption}`;
     case 'poll': return `poll · ${m.question}`;
     case 'vibe': return `${who}VIBE · ${m.pattern}`;
+    case 'voice': return `${who}voice note · ${Math.max(1, Math.round(m.ms / 1000))} s`;
     case 'event': return m.text.replace(/^chaos/, nameOf(m.from));
   }
 }

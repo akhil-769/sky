@@ -16,3 +16,9 @@ export function formatAgo(ms: number): string {
   if (ms < 45 * SECOND) return 'now';
   return `${formatDuration(ms)} ago`;
 }
+
+/** m:ss for short clips (voice notes). */
+export function formatClock(ms: number): string {
+  const t = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+}

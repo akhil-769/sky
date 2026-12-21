@@ -12,6 +12,7 @@ import { Press } from '@/ui/components/Press';
 import { ExpiryRing } from '@/ui/components/ExpiryRing';
 import type { Personality } from '@/ui/theme/themes';
 import { VibeWave } from './VibeWave';
+import { VoiceBubble } from './VoiceBubble';
 
 export type BubbleCtx = {
   p: Personality;
@@ -28,7 +29,13 @@ export type BubbleCtx = {
   onVote: (m: Message, optionId: string) => void;
   onReact: (m: Message, emoji: string) => void;
   onReplayVibe: (pattern: string) => void;
+  /** Real chats: fetch and decrypt a voice note. */
+  loadVoice?: (m: Extract<Message, { kind: 'voice' }>) => Promise<{ ext: string; audio: Uint8Array }>;
+  /** Real chats: retry a message that failed to send. */
+  onRetry?: (m: Message) => void;
 };
+
+const STATUS_TEXT = { sending: 'sending…', sent: 'sent', delivered: 'delivered', read: 'read', failed: 'not sent · tap to retry' } as const;
 
 export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleCtx; firstInRun: boolean }) {
   const { p } = ctx;
@@ -119,6 +126,11 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
       );
       break;
     }
+    case 'voice':
+      body = ctx.loadVoice
+        ? <VoiceBubble m={m} mine={mine} bg={mine ? p.mine : p.theirs} ink={ink} accent={p.accent} load={ctx.loadVoice} />
+        : <T v="small" color={p.meta}>Voice note</T>;
+      break;
   }
 
   const reactions = Object.entries(m.reactions ?? {});
@@ -128,7 +140,7 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
     <View style={{ alignItems: align, marginTop: firstInRun ? 12 : 3, paddingHorizontal: 14 }}>
       {ctx.isGroup && !mine && firstInRun ? <T v="label" color={ctx.nameColor(m.from)} style={{ marginBottom: 4, marginLeft: 6, letterSpacing: 0.6 }}>{ctx.nameOf(m.from)}</T> : null}
       <Press onLongPress={() => ctx.onLongPress(m)} delayLongPress={280} scaleTo={0.98} style={{ maxWidth: '82%' }}
-        accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' ? 'none' : 'button'}
+        accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' || m.kind === 'voice' ? 'none' : 'button'}
         accessibilityLabel={`${mine ? 'You' : ctx.nameOf(m.from)}: ${m.kind === 'text' ? m.text : m.kind}. ${formatDuration(remainingMs(m, ctx.now))} left. Long press for options.`}>
         {body}
       </Press>
@@ -146,6 +158,11 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, marginHorizontal: 6 }}>
         <ExpiryRing fraction={frac} size={11} color={p.meta} track={p.meta + '33'} />
         <T v="mono" color={p.meta} style={{ fontSize: 11 }}>{formatDuration(remainingMs(m, ctx.now))}{m.editedAt ? ' · edited' : ''}</T>
+        {mine && m.status ? (
+          <T v="mono" color={m.status === 'failed' ? p.accent : p.meta} style={{ fontSize: 11 }}
+            onPress={m.status === 'failed' && ctx.onRetry ? () => ctx.onRetry!(m) : undefined}
+            accessibilityRole={m.status === 'failed' ? 'button' : 'text'}>· {STATUS_TEXT[m.status]}</T>
+        ) : null}
       </View>
     </View>
   );

@@ -39,7 +39,7 @@ export default function Permissions() {
         </View>
       ))}
       {Platform.OS !== 'web' ? <Button label="Open system settings" variant="ghost" full icon="chevron" style={{ marginTop: 20 }} onPress={() => { Linking.openSettings().catch(() => {}); }} /> : null}
-      <T v="small" muted style={{ marginTop: 14 }}>On Android SKY declares only Vibration and Camera, and Camera is asked for only when you scan. Microphone, contacts, location and storage are blocked in the build. Android backups are disabled.</T>
+      <T v="small" muted style={{ marginTop: 14 }}>On Android SKY declares only Vibration, Camera and Microphone. Camera is asked for only when you scan; Microphone only when you tap Voice in a chat. Contacts, location and storage are blocked in the build. Android backups are disabled.</T>
     </Screen>
   );
 }

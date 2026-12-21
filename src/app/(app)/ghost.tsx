@@ -45,18 +45,19 @@ export default function GhostSettings() {
         right={<Toggle label="Typing indicators for everyone" value={g.typing.global} onChange={(v) => a.updateGhost((x) => ({ ...x, typing: { ...x.typing, global: v } }))} />} />
 
       <SectionLabel n="03">Per person</SectionLabel>
-      <T v="small" muted style={{ marginTop: 8 }}>A per-person choice overrides the global one. The tag shows what you’d actually see from them right now (prototype data).</T>
+      <T v="small" muted style={{ marginTop: 8 }}>A per-person choice overrides the global one. For demo friends the status uses sample data. For your real connections, SKY’s server never tells you their choice; you just see receipts when you both share.</T>
       {friends.map((c) => {
         const mine = enabledFor(g.readReceipts, c.id);
-        // Sample counterpart preferences: in Phase 3 the server shares only the reciprocal result, never their raw settings.
+        // Demo friends use sample counterpart preferences. For real connections the server enforces reciprocity and never reveals their setting.
         const theirs = { id: c.id, prefs: { ...freshGhostPrefs(), readReceipts: { global: c.id === 'c_alex' || c.id === 'c_noor', perContact: {} } } };
         const visible = canSeeReadReceipt({ id: 'me', prefs: g }, theirs);
+        const realPeer = c.id.startsWith('u_');
         return (
           <View key={c.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.line }}>
             <ContactAvatar avatar={c.avatar} size={38} />
             <View style={{ flex: 1 }}>
               <T v="bodyStrong">{nameOf(c.id)}</T>
-              <T v="small" muted>{visible ? 'You both share read receipts' : mine ? 'Waiting on them' : 'Read receipts off'}</T>
+              <T v="small" muted>{realPeer ? (mine ? 'On. You’ll see theirs only if they share too' : 'Read receipts off') : visible ? 'You both share read receipts' : mine ? 'Waiting on them' : 'Read receipts off'}</T>
             </View>
             <Toggle label={`Read receipts with ${nameOf(c.id)}`} value={mine}
               onChange={(v) => a.updateGhost((x) => ({ ...x, readReceipts: { ...x.readReceipts, perContact: { ...x.readReceipts.perContact, [c.id]: v } } }))} />

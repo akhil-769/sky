@@ -21,6 +21,8 @@ export const KEYS = {
   refresh: 'sky.session.refresh',
   account: 'sky.account',
   qrToken: 'sky.qr.token',
+  /** X25519 secret for interim message encryption (Phase 3; replaced by libsignal). */
+  kxSecret: 'sky.kx.secret',
 } as const;
 
 export const persistsAcrossLaunches = native;

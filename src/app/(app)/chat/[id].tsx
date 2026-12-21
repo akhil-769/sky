@@ -26,6 +26,8 @@ import { CHAT_FONTS, CHAT_TEXT_SIZES, effectiveChatFont, personalityById } from 
 import { CURSIVE_INPUT, fonts, palette } from '@/ui/theme/tokens';
 import { useNow } from '@/ui/hooks';
 import { MINUTE } from '@/lib/time';
+import { useMessenger } from '@/features/messaging/MessengerProvider';
+import { VoiceRecorder } from '@/features/media/VoiceRecorder';
 
 const QUICK_REACTIONS = ['❤️', '😂', '💀', '🔥', '😭', '👀'];
 const NAME_COLORS_DARK = [palette.lime, palette.pink, palette.lavender, '#00E5FF', palette.sunset];
@@ -46,10 +48,18 @@ export default function ChatScreen() {
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
   const [tray, setTray] = useState<'none' | 'attach' | 'stickers'>('none');
+  const [recording, setRecording] = useState(false);
+  const msgr = useMessenger();
+  const real = !!chat?.peer;
   const [mountedAt] = useState(() => Date.now());
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   useEffect(() => { if (chat?.unread) a.markRead(id); }, [id, chat?.unread, a]);
+
+  // Real chats: tell the messenger what's on screen, and send read receipts (if Ghost Mode allows).
+  const { setViewing, markSeen } = msgr;
+  useEffect(() => { setViewing(id); return () => setViewing(null); }, [id, setViewing]);
+  useEffect(() => { if (real) markSeen(id); }, [real, id, messages.length, markSeen]);
 
   const p = personalityById(chat?.personality ?? 'midnight');
   const font = effectiveChatFont(chat?.font ?? 'inter', cursive);
@@ -72,10 +82,17 @@ export default function ChatScreen() {
     findMessage: (mid) => messages.find((x) => x.id === mid),
     onLongPress: (m) => openActions(m),
     onVote: (m, o) => a.vote(id, m.id, o),
-    onReact: (m, e) => a.toggleReaction(id, m.id, e),
+    onReact: (m, e) => react(m, e),
+    loadVoice: real ? msgr.loadVoice : undefined,
+    onRetry: real ? msgr.retry : undefined,
     onReplayVibe: (pat) => previewPattern(VIBE_PATTERNS.find((v) => v.id === pat)?.timings ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [p, font, chat?.textSize, chat?.members, textScale, now, isGroup, nameOf, state.contacts, messages, id, a]);
+  }), [p, font, chat?.textSize, chat?.members, textScale, now, isGroup, nameOf, state.contacts, messages, id, a, real, msgr]);
+
+  function react(m: Message, e: string) {
+    if (!real) return a.toggleReaction(id, m.id, e);
+    msgr.sendReaction(id, m.id, e, !(m.reactions?.[e] ?? []).includes('me'));
+  }
 
   const openActions = useCallback((m: Message) => {
     sheet.sheet({
@@ -84,7 +101,7 @@ export default function ChatScreen() {
         <View style={{ gap: 14 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
             {QUICK_REACTIONS.map((e) => (
-              <Press key={e} onPress={() => { a.toggleReaction(id, m.id, e); close(); }} accessibilityLabel={`React ${e}`}
+              <Press key={e} onPress={() => { react(m, e); close(); }} accessibilityLabel={`React ${e}`}
                 style={{ width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF14' }}>
                 <T style={{ fontSize: 24, lineHeight: 30 }}>{e}</T>
               </Press>
@@ -92,12 +109,13 @@ export default function ChatScreen() {
           </View>
           {m.kind !== 'event' ? <Button label="Reply" variant="ghost" icon="reply" full onPress={() => { setReplyTo(m); setEditing(null); close(); input.current?.focus(); }} /> : null}
           {m.from === 'me' && m.kind === 'text' ? <Button label="Edit" variant="ghost" icon="edit" full onPress={() => { setEditing(m); setReplyTo(null); setText(m.text); close(); input.current?.focus(); }} /> : null}
-          {m.from === 'me' ? <Button label="Delete" variant="danger" icon="trash" full onPress={() => { a.deleteMessage(id, m.id); close(); }} /> : null}
-          <T v="small" muted>Forwarding is off for disappearing chats. Edits and deletes will sync to everyone in Phase 3.</T>
+          {m.from === 'me' && m.kind !== 'event' ? <Button label={real ? 'Delete for everyone' : 'Delete'} variant="danger" icon="trash" full onPress={() => { if (real) msgr.sendDelete(id, m.id); else a.deleteMessage(id, m.id); close(); }} /> : null}
+          <T v="small" muted>{real ? 'Forwarding is off for disappearing chats. Edits and deletes reach their phone too, but they may already have seen or screenshotted the original.' : 'Forwarding is off for disappearing chats. This is a demo chat: nothing here is sent.'}</T>
         </View>
       ),
     });
-  }, [a, id, nameOf, sheet]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a, id, nameOf, sheet, real, msgr]);
 
   if (!chat) {
     return (
@@ -110,20 +128,26 @@ export default function ChatScreen() {
   }
 
   const title = isGroup ? chat.name! : nameOf(chat.members[0]!);
-  const subtitle = isGroup ? chat.members.map((m) => nameOf(m)).join(', ') + ', you' : contact?.alias ? `your alias for @${contact.username}` : `@${contact?.username}`;
+  const peerTyping = real && (msgr.typing[chat.peer!] ?? 0) > now;
+  const peerActive = real && msgr.active.includes(chat.peer!);
+  const subtitle = peerTyping ? 'typing…' : peerActive ? `active now · @${contact?.username}` : isGroup ? chat.members.map((m) => nameOf(m)).join(', ') + ', you' : contact?.alias ? `your alias for @${contact.username}` : `@${contact?.username}`;
   const reversed = [...messages].reverse();
 
   const send = () => {
     const v = text.trim();
     if (!v) return;
-    if (editing) { a.editMessage(id, editing.id, v); setEditing(null); }
+    if (real) {
+      if (editing) { msgr.sendEdit(id, editing.id, v); setEditing(null); }
+      else { msgr.sendBody(id, { kind: 'text', text: v }, replyTo?.id); setReplyTo(null); }
+      msgr.setTyping(id, false);
+    } else if (editing) { a.editMessage(id, editing.id, v); setEditing(null); }
     else { a.send(id, { kind: 'text', text: v, replyTo: replyTo?.id }); setReplyTo(null); }
     setText('');
   };
 
   const openTimer = () => sheet.sheet({
     title: 'Disappearing timer',
-    render: (close) => <TimerPicker current={chat.ttlMs} onPick={(ms) => { a.setTimer(id, ms); close(); }} />,
+    render: (close) => <TimerPicker current={chat.ttlMs} onPick={(ms) => { if (real) msgr.sendTimer(id, ms); else a.setTimer(id, ms); close(); }} />,
   });
 
   const openMenu = () => sheet.sheet({
@@ -133,7 +157,7 @@ export default function ChatScreen() {
         <Row label="Chat personality" detail={`${p.name} · ${CHAT_FONTS[font].label} · fonts, symbols, effects`} onPress={() => { close(); router.push(`/personality/${id}`); }} />
         <Row label="Disappearing timer" detail={`${ttlLabel(chat.ttlMs)} from when each message is sent`} onPress={() => { close(); setTimeout(openTimer, 350); }} />
         {!isGroup && contact ? <Row label="Private alias" detail={contact.alias ? `You call them “${contact.alias}”` : 'Rename them just for you'} onPress={() => { close(); setTimeout(openAlias, 350); }} /> : null}
-        {!isGroup ? <Row label="Send a VIBE" detail="A real buzz on their phone (Phase 8)" onPress={() => { close(); router.push(`/vibe/${id}`); }} /> : null}
+        {!isGroup && !real ? <Row label="Send a VIBE" detail="A real buzz on their phone (Phase 8)" onPress={() => { close(); router.push(`/vibe/${id}`); }} /> : null}
         <Row label={chat.locked ? 'Unlock chat' : 'Lock chat'} detail={chat.locked ? 'Show in your inbox again' : 'Hide from inbox; open with PIN'} onPress={() => {
           a.patchChat(id, { locked: !chat.locked }); close(); if (!chat.locked) router.replace('/chats');
         }} />
@@ -153,10 +177,11 @@ export default function ChatScreen() {
 
   const attach = (kind: 'photo' | 'camera' | 'voice' | 'file') => {
     setTray('none');
+    if (kind === 'voice' && real) { setRecording(true); return; }
     const info = {
       photo: { title: 'Send a photo', phase: 5, body: 'Opens the system photo picker. No permission needed: you pick one image, SKY never sees your library.', points: ['Location and camera details (EXIF) stripped before sending', 'View once, twice, three or five times, or until it expires', 'Each file gets its own key; access links expire'] },
       camera: { title: 'SKY Camera', phase: 6, body: 'Camera permission is asked only when you tap this, with an explanation first. Say no and everything else still works.', points: ['Drop your SKY Self into the photo as a sticker layer', 'Text, doodles and stickers'] },
-      voice: { title: 'Voice notes', phase: 3, body: 'Microphone permission is asked the first time you tap record, never before.', points: ['Playback at 1×, 1.5×, 2×', 'Optional “listen once”, enforced by the server', 'Transcription only on your phone, and only if you turn it on'] },
+      voice: { title: 'Voice notes', phase: 3, body: 'Voice notes work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['Microphone permission is asked the first time you tap Voice, never before', 'Encrypted on your phone; the server stores only scrambled bytes until they expire'] },
       file: { title: 'Files', phase: 7, body: 'PDFs and documents, end-to-end encrypted with expiring or one-time access. No permanent public links.', points: ['Anyone you send a file to can keep a copy they download. SKY can’t take it back.'] },
     }[kind];
     sheet.show(info);
@@ -197,9 +222,11 @@ export default function ChatScreen() {
           ListFooterComponent={
             <View style={{ alignItems: 'center', paddingHorizontal: 30, paddingVertical: 20, gap: 8 }}>
               <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: p.meta, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}>
-                <T v="label" color={p.meta}>Prototype</T>
+                <T v="label" color={p.meta}>{real ? 'Encrypted · interim' : 'Prototype'}</T>
               </View>
-              <T v="small" color={p.meta} align="center">Messages here live only in this phone’s memory. They aren’t encrypted or sent anywhere yet. That arrives in Phases 3 and 4.</T>
+              <T v="small" color={p.meta} align="center">{real
+                ? 'Messages are encrypted on your phone before they leave it, and SKY’s server can’t read them. This is an interim scheme without forward secrecy; the Signal protocol replaces it in Phase 4. Messages are kept only in this phone’s memory for now, so closing SKY clears them.'
+                : 'This is a demo chat. Messages here live only in this phone’s memory and aren’t sent anywhere. Real chats start from People.'}</T>
               <T v="small" color={p.meta} align="center">Disappearing messages can still be screenshotted or photographed before they go.</T>
             </View>
           }
@@ -235,7 +262,7 @@ export default function ChatScreen() {
                   <Icon name={icon} size={17} color={p.onTheirs} /><T v="mono" color={p.onTheirs}>{label}</T>
                 </Press>
               ))}
-              {!isGroup ? (
+              {!isGroup && !real ? (
                 <Press onPress={() => { setTray('none'); router.push(`/vibe/${id}`); }} accessibilityLabel="VIBE" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.accent }}>
                   <Icon name="vibe" size={17} color="#0B0D17" /><T v="mono" color="#0B0D17">VIBE</T>
                 </Press>
@@ -246,29 +273,36 @@ export default function ChatScreen() {
           {tray === 'stickers' ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, alignItems: 'center' }} style={{ maxHeight: 120 }}>
               {AVATAR_OPTIONS.expression.map((e) => (
-                <Press key={e} onPress={() => { a.send(id, { kind: 'avatarSticker', expression: e, caption: { happy: 'heyyy', chill: 'ok.', smirk: 'sure jan', shocked: 'WAIT', laugh: 'LMAO', wink: 'ur welcome' }[e] }); setTray('none'); }}
+                <Press key={e} onPress={() => { const body = { kind: 'avatarSticker' as const, expression: e, caption: { happy: 'heyyy', chill: 'ok.', smirk: 'sure jan', shocked: 'WAIT', laugh: 'LMAO', wink: 'ur welcome' }[e] }; if (real) msgr.sendBody(id, body); else a.send(id, body); setTray('none'); }}
                   accessibilityLabel={`Send SKY Self sticker, ${e}`} style={{ alignItems: 'center' }}>
                   <SkySelf config={state.me.avatar} size={84} framing="head" expressionOverride={e} shadow="rgba(0,0,0,0.3)" />
                 </Press>
               ))}
               {STICKERS.map((s) => (
-                <Press key={s.id} onPress={() => { a.send(id, { kind: 'sticker', stickerId: s.id }); setTray('none'); }} accessibilityLabel={`Send sticker ${s.text}`}>
+                <Press key={s.id} onPress={() => { if (real) msgr.sendBody(id, { kind: 'sticker', stickerId: s.id }); else a.send(id, { kind: 'sticker', stickerId: s.id }); setTray('none'); }} accessibilityLabel={`Send sticker ${s.text}`}>
                   <StickerArt id={s.id} size={104} />
                 </Press>
               ))}
             </ScrollView>
           ) : null}
 
+          {recording ? (
+            <VoiceRecorder ink={p.onTheirs} meta={p.meta} bg={p.theirs} accent={p.accent}
+              onCancel={() => setRecording(false)}
+              onDenied={() => { setRecording(false); sheet.show({ title: 'Microphone is off', phase: 3, body: 'SKY needs the microphone only to record voice notes. You can allow it in your phone’s settings; everything else works without it.' }); }}
+              onDone={(audio, ms, ext) => { setRecording(false); msgr.sendVoice(id, audio, ms, ext).catch(() => sheet.show({ title: 'Voice note not sent', phase: 3, body: 'It couldn’t be uploaded. Check your connection and try again.' })); }} />
+          ) : (
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
             <IconButton name={tray === 'attach' ? 'close' : 'plus'} label={tray === 'attach' ? 'Close attachments' : 'Attach'} color={p.onTheirs} bg={p.theirs} onPress={() => setTray(tray === 'attach' ? 'none' : 'attach')} />
             <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end', backgroundColor: p.theirs, borderRadius: 22, paddingLeft: 16, paddingRight: 4, minHeight: 44 }}>
-              <TextInput ref={input} value={text} onChangeText={setText} placeholder={editing ? 'Edit message' : 'Say it before it fades'} placeholderTextColor={p.meta}
+              <TextInput ref={input} value={text} onChangeText={(v) => { setText(v); if (real) msgr.setTyping(id, v.trim().length > 0); }} placeholder={editing ? 'Edit message' : 'Say it before it fades'} placeholderTextColor={p.meta}
                 multiline maxLength={4000} accessibilityLabel="Message"
                 style={{ flex: 1, color: p.onTheirs, fontFamily: cursive ? CURSIVE_INPUT.fontFamily : fonts.body, fontSize: 16 * textScale * (cursive ? CURSIVE_INPUT.scale : 1), paddingVertical: 9, maxHeight: 120 }} />
               <IconButton name="sticker" label={tray === 'stickers' ? 'Close stickers' : 'Stickers'} size={40} color={tray === 'stickers' ? p.accent : p.meta} onPress={() => setTray(tray === 'stickers' ? 'none' : 'stickers')} />
             </View>
             <IconButton name={editing ? 'check' : 'send'} label={editing ? 'Save edit' : 'Send'} color={text.trim() ? '#0B0D17' : p.meta} bg={text.trim() ? p.accent : p.theirs} onPress={send} />
           </View>
+          )}
         </View>
       </KeyboardAvoidingView>
     </View>

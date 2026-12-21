@@ -13,7 +13,9 @@ type Item = { what: string; where: string; kept: string; status: 'live' | 'proto
 const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
   { n: '01', title: 'On this phone', intro: 'Readable only here, protected by keys in your phone’s secure hardware.', items: [
     { what: 'Your messages, decrypted', where: 'Encrypted database (SQLCipher)', kept: 'Until they expire. 24 h by default', status: 'planned', phase: 4 },
-    { what: 'Prototype messages', where: 'App memory only', kept: 'Until SKY closes', status: 'prototype' },
+    { what: 'Messages in real chats (for now)', where: 'App memory only, decrypted', kept: 'Until they expire or SKY closes, whichever is first. Moves to the encrypted database in Phase 4', status: 'live' },
+    { what: 'Demo chats', where: 'App memory only', kept: 'Until SKY closes', status: 'prototype' },
+    { what: 'Interim message key (private half)', where: 'OS keystore, this device only', kept: 'Until you sign out. Replaced by Signal protocol keys in Phase 4', status: 'live' },
     { what: 'Device identity key (private half)', where: 'OS keystore (Keychain / Android Keystore), this device only', kept: 'Until you sign out, restore elsewhere or delete the account', status: 'live' },
     { what: 'Session token', where: 'OS keystore; short-lived access token in memory only', kept: 'Rotated on every refresh', status: 'live' },
     { what: 'Encryption keys for messages', where: 'Keystore / Secure Enclave', kept: 'Until you delete the account', status: 'planned', phase: 4 },
@@ -21,7 +23,9 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
     { what: 'Vault', where: 'Separate encrypted store', kept: 'Until you delete items', status: 'planned', phase: 7 },
   ] },
   { n: '02', title: 'On SKY servers', intro: 'The server relays encrypted data it can’t read. It is built on the assumption it could be compromised.', items: [
-    { what: 'Encrypted messages waiting for delivery', where: 'Relay queue', kept: 'Deleted on delivery or at expiry, whichever comes first', status: 'planned', phase: 3 },
+    { what: 'Encrypted messages waiting for delivery', where: 'Relay queue (PostgreSQL), with sender, recipient and times', kept: 'Deleted when your phone confirms delivery, or at expiry, whichever comes first', status: 'live' },
+    { what: 'Encrypted voice notes', where: 'Relay storage, readable only by sender and recipient accounts', kept: 'Until the chat timer expires them. The key travels only inside the encrypted message', status: 'live' },
+    { what: 'Your Ghost Mode choices per connection', where: 'Relay (receipts, typing, Close Circle on/off only)', kept: 'Until you change them or the connection ends', status: 'live' },
     { what: 'Username, SKY ID, public device key', where: 'Identity server (PostgreSQL, row-level security)', kept: 'While your account exists. Deleting the account erases it', status: 'live' },
     { what: 'Profile you chose to share', where: 'Identity server', kept: 'Display name, bio and avatar settings. Strangers see only what you allow', status: 'live' },
     { what: 'Connections, requests and blocks', where: 'Identity server', kept: 'Until you remove them or delete the account', status: 'live' },
@@ -37,7 +41,7 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
   ] },
   { n: '04', title: 'What we can’t hide', intro: 'Honest limits. No messenger can fully hide these.', items: [
     { what: 'That your device talks to SKY', where: 'Your network / ISP', kept: 'Network Protection (Tor or proxy) can mask this; off by default', status: 'planned', phase: 7 },
-    { what: 'Approximate message timing and size', where: 'Server relay', kept: 'Not logged beyond delivery', status: 'planned', phase: 3 },
+    { what: 'Who messages whom, when, and roughly how much', where: 'Server relay', kept: 'Only on queued messages until delivery or expiry; not logged. Sealed sender (Phase 4) will hide the sender', status: 'live' },
     { what: 'Screenshots and photos of your screen', where: 'Their device', kept: 'Out of SKY’s control. Alerts where the phone supports them', status: 'planned', phase: 5 },
   ] },
 ];
@@ -50,7 +54,7 @@ export default function PrivacyDashboard() {
       <T v="mega" style={{ fontSize: 56, lineHeight: 54 }}>Where your{'\n'}stuff lives.</T>
       <View style={{ marginTop: 16, padding: 16, borderRadius: radius.m, backgroundColor: t.surface, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}><Tag kind="live" /><Tag kind="prototype" /><Tag kind="planned" /></View>
-        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 2: accounts, keys and connections are real; message encryption and delivery come in later phases. Nothing here is claimed before it’s built and tested.</T>
+        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 3: accounts, connections and encrypted 1:1 delivery are real. The encryption is an interim scheme without forward secrecy until the Signal protocol arrives in Phase 4. Nothing here is claimed before it’s built and tested.</T>
       </View>
       {SECTIONS.map((s) => (
         <View key={s.n}>
