@@ -43,6 +43,21 @@ export class UntrustedIdentityError extends Error {
   constructor(readonly name: string) { super(`identity for ${name} changed and needs approval`); }
 }
 
+/** A message from `from` that couldn't be decrypted. `duplicate`: already received
+ * (a replay or a resend), which needs no retry. */
+export class DecryptError extends Error {
+  constructor(readonly from: string, readonly duplicate: boolean, cause: unknown) {
+    super(`could not decrypt a message from ${from}`);
+    this.cause = cause;
+  }
+}
+
+/** libsignal's duplicate-message error, by name: Node (code), Java/Kotlin and Swift (class or message). */
+export function isDuplicateError(e: unknown): boolean {
+  const o = e as { code?: unknown; message?: unknown; name?: unknown } | null;
+  return /duplicate/i.test(`${o?.code ?? ''} ${o?.name ?? ''} ${o?.message ?? ''}`);
+}
+
 const ONE_TIME = 100;      // EC one-time prekeys kept on the server
 const KYBER_ONE_TIME = 20; // ML-KEM one-time prekeys (each record is ~5 KB)
 const REFILL_BELOW = 25;
@@ -245,14 +260,24 @@ export class SignalManager {
       if (!mine) return null;
       if (mine.type !== 'sealed') {
         if (from === null) throw new Error('unsealed envelope without a sender');
-        return { from, plaintext: await this.openInner({ name: from, deviceId: w.senderDevice }, mine.type, mine.body), sealed: false };
+        const peer = { name: from, deviceId: w.senderDevice };
+        return { from, plaintext: await this.guard(from, () => this.openInner(peer, mine.type as CipherType, mine.body)), sealed: false };
       }
       if (!this.trustRoot) throw new Error('no trust root for sealed sender');
       const o = await this.core.openSealed({ local: this.local!, body: mine.body, trustRoot: this.trustRoot, now: Date.now() });
       if (from !== null && from !== o.sender.name) throw new Error('sealed sender does not match the relay');
-      const plaintext = await this.openInner(o.sender, o.type, o.body, o.senderIdentity);
+      const plaintext = await this.guard(o.sender.name, () => this.openInner(o.sender, o.type, o.body, o.senderIdentity));
       return { from: o.sender.name, plaintext, sealed: true };
     });
+  }
+
+  private async guard<T>(from: string, fn: () => Promise<T>): Promise<T> {
+    try { return await fn(); } catch (e) { throw new DecryptError(from, isDuplicateError(e), e); }
+  }
+
+  /** This device's small key–value store in the encrypted database (sealed-sender state). */
+  get kv(): { getKv(k: string): Promise<Bytes | null>; setKv(k: string, v: Bytes): Promise<void> } {
+    return { getKv: (k) => this.store.getKv(k), setKv: (k, v) => this.store.setKv(k, v) };
   }
 
   private async openInner(peer: PeerAddress, type: CipherType, body: Bytes, certIdentity?: Bytes): Promise<Bytes> {

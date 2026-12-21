@@ -7,10 +7,12 @@
 import { API_BASE } from './api';
 
 export type RelayFrame =
-  | { type: 'envelope'; id: string; from: string; kind: 'message' | 'receipt'; body: string; sent_at: number; expires_at: number }
+  // `from` is null for a sealed-sender envelope: the relay doesn't know who sent it.
+  | { type: 'envelope'; id: string; from: string | null; kind: 'message' | 'receipt'; body: string; sent_at: number; expires_at: number }
   | { type: 'delivered'; id: string }
   | { type: 'typing'; from: string; on: boolean }
-  | { type: 'revoked' };
+  | { type: 'revoked' }
+  | { type: 'security'; id: string; kind: 'device_linked' | 'device_revoked' | 'recovered'; device_name: string | null; at: number };
 
 export type RelayStatus = 'offline' | 'connecting' | 'online';
 

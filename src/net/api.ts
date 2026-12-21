@@ -11,9 +11,9 @@ export class ApiError extends Error {
   get offline() { return this.status === 0; }
 }
 
-type Opts = { body?: unknown; token?: string };
+type Opts = { body?: unknown; token?: string; headers?: Record<string, string> };
 
-export async function request<T>(method: string, path: string, { body, token }: Opts = {}): Promise<T> {
+export async function request<T>(method: string, path: string, { body, token, headers }: Opts = {}): Promise<T> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 15_000);
   let res: Response;
@@ -25,6 +25,7 @@ export async function request<T>(method: string, path: string, { body, token }: 
       headers: {
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });

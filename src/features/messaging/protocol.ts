@@ -8,6 +8,9 @@ import { strFromU8, strToU8 } from './utf8';
 export const MAX_TEXT = 4000;
 const ID = /^[A-Za-z0-9_-]{16,32}$/;
 const EMOJI_MAX = 16;
+const ENVELOPE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ACCESS_KEY = /^[A-Za-z0-9_-]{22}$/; // 16 bytes, base64url
+const USERNAME = /^[a-z0-9._]{3,32}$/;
 
 export type WireBody =
   | { kind: 'text'; text: string }
@@ -21,7 +24,15 @@ export type Wire =
   | { v: 1; t: 'edit'; id: string; text: string }
   | { v: 1; t: 'delete'; id: string }
   | { v: 1; t: 'timer'; ttlMs: number }
-  | { v: 1; t: 'read'; ids: string[] };
+  | { v: 1; t: 'read'; ids: string[] }
+  /** My sealed-sender access key, for my connections only (ADR-018). */
+  | { v: 1; t: 'ak'; k: string }
+  /** End-to-end delivery receipt for message ids (sealed sends get no relay receipt). */
+  | { v: 1; t: 'dlv'; ids: string[] }
+  /** "I couldn't decrypt these envelopes": the sender resends them once on a fresh session. */
+  | { v: 1; t: 'retry'; ids: string[] }
+  /** From my own other device: a copy of what it sent to `to`. Accepted only from myself. */
+  | { v: 1; t: 'sync'; to: string; w: Wire };
 
 export function encodeWire(w: Wire): Uint8Array {
   return strToU8(JSON.stringify(w));
@@ -48,14 +59,14 @@ function body(b: unknown): WireBody | null {
 
 /** Parse and validate. Returns null for anything malformed or unknown. */
 export function decodeWire(bytes: Uint8Array): Wire | null {
-  let o: Record<string, unknown>;
-  try {
-    const v: unknown = JSON.parse(strFromU8(bytes));
-    if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
-    o = v as Record<string, unknown>;
-  } catch {
-    return null;
-  }
+  let v: unknown;
+  try { v = JSON.parse(strFromU8(bytes)); } catch { return null; }
+  return parse(v, true);
+}
+
+function parse(v: unknown, outer: boolean): Wire | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
   if (o.v !== 1) return null;
   switch (o.t) {
     case 'msg': {
@@ -74,6 +85,19 @@ export function decodeWire(bytes: Uint8Array): Wire | null {
       return typeof o.ttlMs === 'number' && o.ttlMs >= 5_000 && o.ttlMs <= 7 * 86_400_000 ? { v: 1, t: 'timer', ttlMs: Math.round(o.ttlMs) } : null;
     case 'read':
       return Array.isArray(o.ids) && o.ids.length > 0 && o.ids.length <= 200 && o.ids.every(isId) ? { v: 1, t: 'read', ids: o.ids as string[] } : null;
+    case 'ak':
+      return typeof o.k === 'string' && ACCESS_KEY.test(o.k) ? { v: 1, t: 'ak', k: o.k } : null;
+    case 'dlv':
+      return Array.isArray(o.ids) && o.ids.length > 0 && o.ids.length <= 200 && o.ids.every(isId) ? { v: 1, t: 'dlv', ids: o.ids as string[] } : null;
+    case 'retry':
+      return Array.isArray(o.ids) && o.ids.length > 0 && o.ids.length <= 50 && o.ids.every((x) => typeof x === 'string' && ENVELOPE_ID.test(x))
+        ? { v: 1, t: 'retry', ids: o.ids as string[] } : null;
+    case 'sync': {
+      // One level only, and only things a person sends in a chat.
+      if (!outer || typeof o.to !== 'string' || !USERNAME.test(o.to)) return null;
+      const w = parse(o.w, false);
+      return w && ['msg', 'react', 'edit', 'delete', 'timer'].includes(w.t) ? { v: 1, t: 'sync', to: o.to, w } : null;
+    }
     default:
       return null;
   }
