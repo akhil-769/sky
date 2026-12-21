@@ -4,8 +4,8 @@ Work goes one phase at a time, with a review stop at the end of each.
 
 | # | Phase | Status |
 |---|---|---|
-| 1 | Product design: brand, design system, navigation, onboarding, all main screens, interactive prototype | **Done — awaiting review** |
-| 2 | Identity: device keys, username service, SKY ID, QR, pairing, requests, CI security pipeline | Next |
+| 1 | Product design: brand, design system, navigation, onboarding, all main screens, interactive prototype | Done, reviewed |
+| 2 | Identity: device keys, username service, SKY ID, QR, pairing, requests, CI security pipeline | **Done: awaiting review** |
 | 3 | Messaging: real-time 1:1 over WebSockets, replies, reactions, voice notes, Ghost Mode server rules | |
 | 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | |
 | 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | |
@@ -15,6 +15,46 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 9 | Groups: MLS, invites, roles, group safety | |
 | 10 | Key transparency, backend hardening | |
 | 11 | Testing & release: MASTG/MobSF, pen test, independent crypto audit, bug bounty | |
+
+## Phase 2 deliverables
+
+| Deliverable | Where |
+|---|---|
+| Identity server (Rust, PostgreSQL + RLS) | `server/` ([README](../server/README.md)) |
+| Schema with row-level security | `server/migrations/0001_identity.sql` |
+| Device key, SKY ID, verifiers, session engine | `src/features/identity/`, `src/storage/secure.ts`, `src/net/api.ts` |
+| Onboarding on the server, restore on a new phone | `src/app/onboarding/` |
+| Directory, requests, connections, blocks | `people.tsx`, `requests.tsx`, `AccountSheets.tsx` |
+| QR (rotate, share, scan, paste, deep link) | `qr.tsx`, `scan.tsx`, `add/[token].tsx` |
+| Pairing codes | `pairing.tsx` |
+| CI security pipeline | `.github/workflows/ci.yml`, `docs/security/DEPENDENCIES.md` |
+| ADRs 008–012, threat model update | `docs/security/` |
+
+### How it was verified
+- **Server:** 7 unit tests and 12 end-to-end tests over real HTTP against PostgreSQL,
+  run as the unprivileged runtime role. They cover forged and replayed signatures,
+  refresh reuse revoking the session, directory hiding (hidden = blocked = missing),
+  pairing single use and throttling, recovery backoff with Registration Lock, account
+  deletion, CORS, and RLS refusing cross-account reads and writes straight from SQL.
+- **Client:** 51 Jest tests, including RFC 8032 and a SKY ID vector shared with the
+  server, base64url, recovery-key parsing, the Argon2id floor, and QR link parsing.
+- **Browser run:** four users went through the web build and the real server: sign up
+  with PIN → find → request → accept → pairing code → code reuse refused → restore on a
+  "new phone" with recovery key and PIN → connections intact → the old phone signed out
+  and told why. Screens: `docs/screens/phase2-identity.png`.
+- **Native build:** the Android Hermes bundle exports. **Not yet run on a physical
+  device** (needs a development build). The keystore, camera scanning and Argon2id speed
+  on a phone are untested.
+
+### Still prototype after Phase 2
+Chats, message requests and group invites use sample data and are not encrypted or
+sent (Phases 3–4). Lock screens and Vault accept any PIN (Phase 7). Settings and theme
+reset on relaunch until the encrypted DB (Phase 4).
+
+### Open questions for review
+1. **libsignal is AGPL-3.0** (ADR-002), still open and needed before Phase 4.
+2. GIF provider (Phase 6), still open.
+3. Hosting: Phase 3 needs a real deployment (TLS, managed Postgres, secrets). Where?
 
 ## Phase 1 deliverables
 
@@ -47,7 +87,5 @@ Work goes one phase at a time, with a review stop at the end of each.
 Nothing is encrypted, persisted or sent over the network. Lock screens and Vault accept
 any PIN. Unbuilt features open a phase sheet that says what they will do and when.
 
-### Open questions for review
-1. **libsignal is AGPL-3.0** (ADR-002): is an open-source client acceptable?
-2. Backend language for Phase 2 (Rust is suggested for shared crypto code with OpenMLS; Go is an alternative).
-3. GIF provider choice (licensing + privacy terms) for Phase 6.
+### Phase 1 open questions
+Backend language: resolved, Rust (ADR-008). libsignal licence and GIF provider: still open (above).

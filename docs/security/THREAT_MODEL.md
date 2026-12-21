@@ -54,8 +54,8 @@ malware; a recipient photographing the screen; global passive adversaries agains
 | Account lifecycle | Takeover via recovery → Registration Lock + rate limits + alerts | — | Security alerts to all devices | Deletion leaks reason → "deleted" only | — | — |
 | Client hardening | Repackaged app → Play Integrity / App Attest as risk signals | OTA tampering → signed updates or OTA disabled | — | Backups, logs, caches, clipboard → allowBackup=false, no sensitive logs, clipboard auto-clear | — | Deep-link injection → strict validation |
 
-## 5. Phase 1 controls already in place
-- No persistence; no network calls; no analytics/ads SDKs.
+## 5. Phase 1 controls (still in place)
+- No analytics/ads SDKs. Persistence is limited to the OS keystore (identity only).
 - `allowBackup=false`; minimal Android permissions; contacts/location/storage blocked.
 - OS CSPRNG for every code (`lib/random.ts`); no `Math.random` for identifiers.
 - Untrusted avatar configs sanitised; tests cover hostile input.
@@ -63,10 +63,62 @@ malware; a recipient photographing the screen; global passive adversaries agains
 - Locked-chat entry point always visible, so it doesn't reveal whether locked chats exist.
 - OTA updates disabled.
 
+## 5b. Phase 2 controls (identity server + client)
+
+Each control below is covered by a test in `server/tests/api.rs`,
+`__tests__/identity.test.ts`, or the browser run described in `docs/PHASES.md`.
+
+| Threat | Control |
+|---|---|
+| Server learns secrets | Only public keys, signatures, SHA-256 of the recovery verifier, and Argon2id of the PIN verifier reach the server. |
+| Replay of identity requests | 32-byte single-use challenges, 120 s TTL, bound to a purpose. Signatures cover the purpose, the nonce and every field that matters. |
+| Signature malleability / weak keys | `verify_strict` (rejects small-order keys and non-canonical signatures). |
+| Stolen refresh token | Refresh also needs a device-key signature. Rotation on every use. Reuse of an old token revokes the session. Idle limit 30 days. |
+| Stolen access token | 15 min TTL, stored hashed, deleted on refresh, logout or revocation. |
+| Token leakage in logs | Access log records method, route *template*, status and latency only: no paths, headers or bodies. |
+| SQL injection | sqlx 0.9 rejects non-static SQL at compile time. Every value is a bind parameter. |
+| Broken object-level authz | Handler checks plus **RLS with FORCE** on every per-user table. The runtime role `sky_app` owns nothing and has no DDL. Tested directly against Postgres. |
+| Username enumeration | Exact match only. Hidden, blocked and missing all give the same 404. 30 lookups/min/device and 500/day/account. Availability limited to 60/min/IP. |
+| Learning who blocked you | Directory, requests and QR all answer as if the blocker doesn't exist. Blocks are never announced. |
+| Pairing-code brute force | 40-bit server-generated codes stored as HMAC (server secret), 5 min, single use. 5 failures/10 min/device and 20/IP, then 429 even for correct codes. |
+| QR token leakage | One live token per account, stored hashed. Rotating kills old links at once. A scan creates a request, never a connection. |
+| Account takeover via recovery | Recovery key verifier plus Registration Lock PIN (Argon2id). Per-account backoff 2ⁿ s up to 24 h, plus 10/hour/IP. Success revokes every device, session, QR token and pairing code, and the old phone is told. |
+| Oversized / hostile input | 16 KiB body limit. `deny_unknown_fields` on profile updates. Text length and control-character checks. Avatar ≤ 2 KiB JSON object, sanitised again on the client. |
+| Cross-site use of the API | CORS off by default. Exact allow-list only for the web preview, never credentials. |
+| Device secrets at rest (client) | OS keystore, `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, no iCloud/backup sync, `allowBackup=false`. |
+| Camera misuse | Permission asked only when the person taps “Scan with camera”. Pasting a link works without it. |
+| Supply chain | CI pins actions to commit SHAs and runs gitleaks over full history, `npm audit`, `cargo audit` and an SPDX SBOM. |
+
+### Elevated database access (`sky.system`)
+
+These are the only places that lift RLS, each for one transaction:
+token lookup (`auth.rs`), registration, sign-in device lookup, refresh, recovery
+(`routes/identity.rs`), connecting two accounts (accept, mutual request, pairing), removing a
+connection, blocking (it clears the other side's rows), QR token lookup, pairing redemption,
+the block check (`db::blocked_between`), account deletion, and the expiry sweeper.
+
 ## 6. Known gaps (tracked)
-- No encryption anywhere yet (Phases 2–4). The UI states this on every chat.
+- No message encryption yet (Phases 3–4). The UI states this on every chat.
 - Lock screens and Vault are UI-only and accept any PIN (labelled).
 - libsignal licensing decision pending (ADR-002).
-- CI (SAST, dependency and secret scanning, SBOM) not set up yet: Phase 2 deliverable.
-- `npm audit` reports advisories in transitive dev/build dependencies; to be triaged
-  when CI is set up.
+- **Registration Lock vs a stolen database:** someone holding a copy of the database could
+  try all 10⁶ PINs offline (Argon2id on both sides makes this slow, not impossible).
+  They would also need the recovery key to use the PIN. A hardware-backed secure
+  value store (as in Signal's SVR) is the long-term fix. ADR-009.
+- **Rate limits are per process and in memory.** With several instances they multiply,
+  and a restart resets them. They move to a shared store in Phase 10.
+- **Client IP behind a proxy:** limits use the socket address. Production must pass the
+  real client IP from a trusted proxy before the limits are meaningful.
+- **Transport:** the dev server speaks plain HTTP on localhost. Production needs TLS 1.3
+  at the edge. Certificate pinning is Phase 4.
+- Access tokens are bearer tokens, not bound to the device key, so they are usable
+  for ≤ 15 min if stolen. Refresh needs the key.
+- No security alerts to other devices yet (only the restored-away phone is told). Phase 4.
+- iOS Keychain items can survive an app uninstall, so a reinstall may find the old
+  identity. This is acceptable for now; a first-launch marker that clears stale items is
+  planned with SQLCipher (Phase 4).
+- Argon2id (19 MiB) runs in pure JS. It has not yet been timed on low-end phones.
+- SKY ID is 60 bits: good for telling people apart, not a substitute for safety numbers
+  (Phase 4).
+- `npm audit` shows 25 moderate advisories in transitive build tooling. They are
+  triaged in `DEPENDENCIES.md`.

@@ -1,6 +1,6 @@
 /**
  * Username rules. Validation here is for UX only; the server re-validates
- * every rule (Phase 2) and never trusts the client.
+ * every rule (server/src/username.rs) and never trusts the client.
  */
 export const USERNAME_MIN = 3;
 export const USERNAME_MAX = 20;

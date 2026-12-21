@@ -1,0 +1,44 @@
+# Dependency security
+
+CI runs four dependency and secret gates on every push (`.github/workflows/ci.yml`):
+
+| Gate | Fails on |
+|---|---|
+| `npm audit --omit=dev --audit-level=high` | High or critical advisories in shipped JS dependencies |
+| `cargo audit --deny warnings` | Any RustSec advisory, including unmaintained or yanked crates |
+| gitleaks, full git history | Any detected secret |
+| SBOM (SPDX JSON, Syft) | Not a gate. Saved as a build artifact for every run |
+
+## Cryptography dependencies
+
+| Where | Crate / package | Used for |
+|---|---|---|
+| Client | `@noble/curves` 2.x | Ed25519 device key (sign) |
+| Client | `@noble/hashes` 2.x | SHA-256, HKDF, Argon2id |
+| Client | `expo-crypto` | OS CSPRNG |
+| Client | `expo-secure-store` | Keychain / Android Keystore |
+| Server | `ed25519-dalek` 3 / `curve25519-dalek` 5.1 | Signature verification (`verify_strict`) |
+| Server | `argon2` 0.5, `sha2`, `hmac`, `subtle` | Password hash, digests, MAC, constant-time compare |
+
+The noble libraries have had independent audits and have no dependencies.
+The dalek crates are the de-facto Rust Ed25519 implementation.
+
+## Triage log
+
+### 2026-12-21: RUSTSEC-2026-0620 (curve25519-dalek < 5.1.0, AVX-512 backend)
+SKY builds on stable Rust, where 4.1.3's AVX-512 backend is never compiled in, so the
+server was not exposed. We upgraded anyway, to `ed25519-dalek` 3.0 / `curve25519-dalek`
+5.1.0, so CI can keep `--deny warnings` with no exceptions.
+
+### 2026-12-21: 25 moderate npm advisories (accepted, monitored)
+All of them are transitive and come from build tooling, not from code that handles user
+input at runtime:
+
+- `glob`, `minimatch` (through `@expo/fingerprint`, `expo` CLI tooling): ReDoS and
+  ignore-pattern bypass when globbing *developer-supplied* patterns at build time.
+- `css-what` (through `react-native-svg` → `css-select`): parser stack exhaustion on
+  deeply nested CSS selectors. SKY never parses CSS from untrusted sources; SVGs are
+  drawn from code.
+
+They clear when Expo and react-native-svg update their dependencies. CI fails as soon as
+anything high or critical appears.

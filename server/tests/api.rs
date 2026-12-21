@@ -113,6 +113,12 @@ impl Srv {
     }
 }
 
+fn new_key() -> SigningKey {
+    let mut seed = [0u8; 32];
+    OsRng.fill_bytes(&mut seed);
+    SigningKey::from_bytes(&seed)
+}
+
 fn msg(parts: &[&str]) -> Vec<u8> {
     format!("SKY-v1|{}", parts.join("|")).into_bytes()
 }
@@ -128,7 +134,7 @@ struct User {
 }
 
 async fn register_with(srv: &Srv, name: &str, lock: Option<Value>) -> User {
-    let key = SigningKey::generate(&mut OsRng);
+    let key = new_key();
     let pk = b64(key.verifying_key().as_bytes());
     let mut recovery = [0u8; 32];
     OsRng.fill_bytes(&mut recovery);
@@ -236,8 +242,8 @@ async fn register_availability_and_me() {
 #[tokio::test]
 async fn registration_rejects_forgery_and_replay() {
     let srv = server().await;
-    let key = SigningKey::generate(&mut OsRng);
-    let other = SigningKey::generate(&mut OsRng);
+    let key = new_key();
+    let other = new_key();
     let pk = b64(key.verifying_key().as_bytes());
     let name = uname("rep");
     let body = |cid: &str, sig: String, name: &str| {
@@ -299,7 +305,7 @@ async fn registration_rejects_forgery_and_replay() {
     // Invalid and reserved usernames.
     for n in ["ab", "1abc", "a__b", "support", "Ünï"] {
         let (cid, nonce) = srv.challenge("register").await;
-        let k = SigningKey::generate(&mut OsRng);
+        let k = new_key();
         let p = b64(k.verifying_key().as_bytes());
         let sig = b64(&k.sign(&msg(&["register", &nonce, n, &p])).to_bytes());
         let (s, _) = srv
@@ -327,7 +333,7 @@ async fn refresh_rotates_and_reuse_revokes_session() {
     assert_eq!(srv.get("/v1/me", &access2).await.0, 200);
 
     // A stolen refresh token without the device key is useless.
-    let thief = SigningKey::generate(&mut OsRng);
+    let thief = new_key();
     assert_eq!(refresh(&srv, &thief, &refresh2).await.0, 401);
     assert_eq!(
         srv.get("/v1/me", &access2).await.0,
@@ -751,7 +757,7 @@ async fn recover(
     recovery: &[u8; 32],
     lock: Option<String>,
 ) -> (StatusCode, Value, SigningKey) {
-    let key = SigningKey::generate(&mut OsRng);
+    let key = new_key();
     let pk = b64(key.verifying_key().as_bytes());
     let (cid, nonce) = srv.challenge("recover").await;
     let sig = b64(&key.sign(&msg(&["recover", &nonce, name, &pk])).to_bytes());

@@ -29,11 +29,13 @@ Config plugins keep native config reviewable (`app.json`), with no hand-edited n
 **Revisit if:** the AGPL constraint is unacceptable, or MLS mobile bindings mature enough
 to make a single protocol cheaper to audit.
 
-## ADR-003 — Phase 1 keeps all state in memory
-**Decision:** No persistence in Phase 1.
+## ADR-003 — App state stays in memory until the encrypted DB (amended in Phase 2)
+**Decision:** No persistence in Phase 1. From Phase 2, identity alone persists, in the OS
+keystore (ADR-010). Chats and settings stay in memory until SQLCipher (Phase 4).
 **Why:** The spec forbids sensitive data in AsyncStorage or plain files, and the encrypted
 DB arrives in Phase 4. In-memory state can't leak to disk or backups.
-**Consequence:** onboarding repeats on each cold start. This is accepted for the prototype.
+**Consequence:** the account survives a relaunch. Themes and prototype chats reset,
+which is accepted for now.
 
 ## ADR-004 — OTA updates disabled
 **Decision:** `updates.enabled = false` until code-signed updates are configured and
@@ -54,3 +56,50 @@ receipts and typing are delivered only when the reciprocal rule in
 SKY Self is a small JSON config rendered on-device. Incoming configs are sanitised
 (`sanitizeAvatar`) as untrusted input. Selfie-assisted creation (Phase 6) is on-device
 only; selfies are never uploaded or retained, and no face geometry is stored.
+
+## ADR-008 — Backend in Rust (axum + sqlx + PostgreSQL)
+**Decision:** The SKY server is Rust. Phase 2 resolves the open Phase 1 question.
+**Why:** memory safety on the component that faces the internet; the same language as
+OpenMLS for the Phase 9 delivery service; RustCrypto / dalek crates for the server-side
+primitives. sqlx 0.9 refuses non-static SQL at compile time, which enforces
+"parameterised queries only" mechanically.
+**Consequence:** contributors need Rust. `cargo audit` gates CI.
+
+## ADR-009 — Recovery and Registration Lock verifiers
+**Decision:**
+- Recovery key: the client sends `HKDF-SHA256(key, salt="SKY-recovery-v1", info="verifier")`
+  and the server stores its SHA-256. The key has 160 bits, so no slow hash is needed.
+- Registration Lock PIN: the client sends `Argon2id(PIN, salt; m=19 MiB, t=2, p=1)` and
+  the server stores Argon2id of that, in PHC format.
+- The client refuses KDF parameters below that floor, so a hostile server cannot talk it
+  down.
+- Each failed recovery doubles the account's wait (1 s … 24 h). There is also a per-IP
+  limit.
+**Limit (documented, not hidden):** a 6-digit PIN can be brute-forced offline by
+someone holding a copy of the database. Argon2id slows that, but cannot stop it. The
+PIN is a second factor *on top of* the recovery key, not a replacement for it. A
+hardware-backed secure value store is the long-term fix and needs its own design review.
+
+## ADR-010 — Device identity key in the OS keystore
+**Decision:** Each install creates an Ed25519 key (`@noble/curves`) from the OS CSPRNG.
+The secret and refresh token are kept only in `expo-secure-store` with
+`WHEN_UNLOCKED_THIS_DEVICE_ONLY`.
+**Why not hardware-bound keys now:** Secure Enclave/StrongBox don't do Ed25519, and the
+Signal identity key (Phase 4) is a separate key anyway. The keystore *wraps* the secret,
+so it can't be read off a locked phone or a backup.
+**Revisit:** if a P-256 hardware-bound device key becomes useful for attestation.
+
+## ADR-011 — Opaque hashed tokens; refresh needs the device key
+**Decision:** Access (15 min) and refresh tokens are random 256-bit strings, stored as
+SHA-256 only. Refresh rotates on every use. It also needs a device signature over a
+fresh challenge and the token's hash. A reused refresh token revokes the session. The
+client refreshes single-flight, so it never trips reuse detection on its own.
+**Why not JWT:** nothing needs stateless verification, revocation must be instant, and
+opaque tokens leak nothing if logged by mistake.
+
+## ADR-012 — QR → request, pairing code → connection
+**Decision:** Scanning or pasting a QR link sends a request the owner must accept,
+because a QR token is long-lived and can be screenshotted or forwarded. Redeeming a
+pairing code connects both people at once, because the code is shown in person, lasts
+5 minutes and works once. Both paths respect blocks and preview the owner (SKY ID)
+before anything is sent.

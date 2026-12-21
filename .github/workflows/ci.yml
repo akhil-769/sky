@@ -1,0 +1,103 @@
+# SKY CI: app checks, server tests against real Postgres, and the security gates.
+# Third-party actions are pinned to full commit SHAs (tag in the comment), so a
+# moved tag cannot change what runs here. Least-privilege token: read-only.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App · typecheck, lint, tests, audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx tsc --noEmit
+      - run: npx eslint src __tests__
+      - run: npx jest --ci
+      # Fails on high/critical advisories in shipped dependencies. Moderate
+      # findings are triaged in docs/security/DEPENDENCIES.md.
+      - run: npm audit --omit=dev --audit-level=high
+
+  server:
+    name: Server · fmt, clippy, tests (real Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Throwaway credentials for an ephemeral CI database; not secrets.
+      PGPASSWORD: ci-only-not-a-secret
+      TEST_MIGRATE_URL: postgres://sky_owner:ci-owner@127.0.0.1:5432/sky
+      TEST_DATABASE_URL: postgres://sky_app:ci-app@127.0.0.1:5432/sky
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: server
+      - name: Create roles and database (same shape as scripts/dev-db.sh)
+        run: |
+          psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE sky_owner LOGIN PASSWORD 'ci-owner';
+          CREATE ROLE sky_app LOGIN PASSWORD 'ci-app';
+          CREATE DATABASE sky OWNER sky_owner;
+          SQL
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  security:
+    name: Security · secrets, advisories, SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan the whole history, not just the tip
+          persist-credentials: false
+      - name: Secret scan (gitleaks, full history)
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-audit
+      - name: Rust advisories (RustSec)
+        working-directory: server
+        run: cargo audit --deny warnings
+      - name: SBOM (SPDX) for app and server
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          artifact-name: sky-sbom.spdx.json

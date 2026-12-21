@@ -23,8 +23,10 @@ and `security/` for the threat model and decision records.
 | Animation | Reanimated 4 | UI-thread animations; `useReducedMotion` + app override. |
 | Graphics | react-native-svg | Avatars, stickers, QR, wallpapers are drawn, not shipped as images. |
 | Randomness | `expo-crypto` → OS CSPRNG | The only RNG used for codes/keys (`src/lib/random.ts`). |
+| Client crypto | `@noble/curves` (Ed25519), `@noble/hashes` (SHA-256, HKDF, Argon2id) | Audited, dependency-free, constant-time JS. No homemade primitives. |
+| Secure storage | `expo-secure-store` (Keychain / Android Keystore), `WHEN_UNLOCKED_THIS_DEVICE_ONLY` | Device key and refresh token only. Never AsyncStorage or files. |
 | Tests | Jest (`jest-expo`) | Domain rules are pure functions with unit tests. |
-| Backend (planned) | Rust or Go services · PostgreSQL (RLS) · WebSockets · object storage · KMS | See §5. Language decided in Phase 2 ADR. |
+| Backend | **Rust** · axum 0.8 · sqlx 0.9 (static SQL only) · PostgreSQL 16 with row-level security | `server/`. ADR-008. WebSockets, object storage and KMS arrive with the phases that need them. |
 | 1:1 E2EE (planned) | **libsignal** (X3DH/PQXDH + Double Ratchet, sealed sender) | Audited, forward secrecy + post-compromise security. See ADR-002. |
 | Group E2EE (planned) | **MLS (RFC 9420)** via OpenMLS with UniFFI bindings | Efficient member add/remove with key updates. |
 | Local DB (planned) | SQLCipher, key in Android Keystore / iOS Keychain (Secure Enclave-wrapped) | Phase 4. |
@@ -40,8 +42,12 @@ app/                      Routes only (Expo Router). No business logic.
   (app)/personality/[id]  Per-chat personality editor
   (app)/…                 qr, pairing, requests, new-group, ghost, privacy, vault, locked,
                           appearance, permissions, self
+  onboarding/restore      Restore on a new phone (recovery key + Registration Lock PIN)
+  (app)/scan, add/[token] Scan or paste a SKY QR; sky://add/… deep link (preview first)
 features/                 Domain modules — pure logic first, UI components second
-  identity/               username rules, recovery key, SKY ID preview, pairing codes
+  identity/               device key (Ed25519), SKY ID fingerprint, recovery/PIN verifiers,
+                          session engine (challenge signing, single-flight refresh),
+                          typed server API, username rules, account sheets
   messaging/              types, expiry rules, previews, MessageBubble, VibeWave
   ghost/                  Ghost Mode policy (single source of truth for visibility)
   vibe/                   patterns, consent/cooldown check, local preview
@@ -49,14 +55,16 @@ features/                 Domain modules — pure logic first, UI components sec
   stickers/               original typographic sticker pack
   safety/                 request filters
   onboarding/             onboarding draft (memory only)
-state/                    In-memory store (Phase 1). Replaced by encrypted DB in Phase 4.
+state/                    In-memory app state. Replaced by encrypted DB in Phase 4.
+storage/                  OS keystore wrapper: the only persistent storage today
+net/                      HTTP transport to the SKY server (JSON, timeout, no cookies)
 ui/                       Design system: tokens, themes, ThemeProvider, components
 lib/                      base32, secure random, time helpers
 data/                     Sample conversations for the prototype
 ```
 
 Planned additional modules (kept separate as the spec requires): `crypto/` (libsignal +
-MLS bindings), `storage/` (SQLCipher), `network/` (WebSocket client, pinning, proxy/Tor),
+MLS bindings), SQLCipher under `storage/`, WebSockets, pinning and proxy/Tor under `net/`,
 `push/` (FCM/APNs registration, content-free wake-ups), `media/` (EXIF stripping,
 per-file keys, secure temp files).
 
@@ -73,20 +81,44 @@ recipient device ◀─ fetch + decrypt ◀─ content-free push wake-up ◀─�
 Expiry is computed from **send time** on every device and the server; reading never
 resets it. The server deletes queued ciphertext at expiry even if undelivered.
 
-## 4. Phase 1 reality
+## 4. Phase 2 reality
 
-- All state is **in memory** (`state/store.tsx`); nothing is written to disk,
-  AsyncStorage, or the network. Closing the app erases it.
-- Real today: username validation, recovery-key/pairing-code/QR-token generation from the
-  OS CSPRNG, real scannable QR rendering, Ghost Mode visibility policy, Vibe consent
-  checks, avatar config sanitisation, local message expiry (1 s sweeper), local alias
-  mode, themes, personalities, reduced motion.
-- Prototype only (clearly labelled): lock screens (any PIN), Vault (not encrypted),
-  sending (local only), Vibe "send" (recorded as *Not sent*).
-- Android: `allowBackup=false`, only `VIBRATE` declared, contacts/location/storage
-  permissions blocked. OTA updates disabled (`updates.enabled=false`).
+- **Identity is real.** The phone makes an Ed25519 device key from the OS CSPRNG. The
+  private half lives only in the OS keystore. The server stores the public key and
+  checks a signature over a single-use challenge for registration, sign-in, token
+  refresh and recovery.
+- The **SKY ID** is the key's fingerprint, computed identically on phone and server
+  (shared test vector).
+- **Persisted** in the keystore: device secret, device id, refresh token, cached
+  username/SKY ID, current QR link. Everything else is still in memory (ADR-003): chats,
+  settings and theme reset on relaunch, while the account survives. The profile is
+  reloaded from the server.
+- **Server-backed:** username availability, registration, directory, requests,
+  connections, blocks, QR tokens, pairing codes, profile visibility, Registration Lock,
+  recovery, sign-out, account deletion.
+- **Still prototype** (labelled in the UI): chats and message requests use sample data
+  and are not encrypted or sent; lock screens and Vault accept any PIN.
+- Android: `allowBackup=false`; declares `VIBRATE` and `CAMERA` (QR scanning, asked on
+  tap). Contacts, location, storage, mic and overlay are blocked. OTA updates disabled.
+- **Web preview** has no keystore: identity is held in memory and lost on reload. It is
+  a design preview, not a supported client.
 
-## 5. Backend modules (planned)
+### Identity flows
+
+```
+register   phone: key ← CSPRNG; nonce ← POST /auth/challenge
+           sign("SKY-v1|register|nonce|username|pk") + HKDF(recovery key) + Argon2id(PIN, salt)?
+           server: verify sig, store pk, SHA-256(verifier), Argon2id(PIN verifier) → tokens
+refresh    sign("SKY-v1|refresh|nonce|b64(SHA-256(refresh))") → rotate; old token → history;
+           reuse of a history token revokes the session
+recover    new key; sign("SKY-v1|recover|nonce|username|newpk") + verifiers
+           server: backoff check → verify → revoke all old devices/sessions/QR/pairing → tokens
+```
+
+## 5. Backend modules
+
+Built in Phase 2 (`server/`): modules 1–6 and the recovery / Registration Lock / deletion
+parts of 17. The rest are planned.
 
 | # | Module | Notes |
 |---|---|---|
