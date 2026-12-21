@@ -39,6 +39,9 @@ import { openBlob, sealBlob } from '@/features/media/blobCrypto';
 import { createAppSignal, e2eeAvailable } from '@/features/security/signal/appSignal';
 import { DecryptError, UntrustedIdentityError, type IdentityEvent, type SignalManager } from '@/features/security/signal/manager';
 import { std } from '@/features/security/signal/bridge';
+import { nativeSignalCore } from '@/features/security/signal/nativeCore';
+import { approveLink } from '@/features/identity/linkDevice';
+import { KEYS, getSecure } from '@/storage/secure';
 import { peerId, useActions, useAppState } from '@/state/store';
 import type { State } from '@/state/types';
 import { packVoice, unpackVoice } from '@/features/media/packing';
@@ -96,6 +99,8 @@ export type Messenger = {
   /** Device changes seen this session (newest first), until cleared. */
   securityAlerts: SecurityAlert[];
   clearSecurityAlerts: () => void;
+  /** Approve the new device whose link QR was scanned (hands over keys and chats). */
+  linkDevice: (qr: string) => Promise<void>;
 };
 
 const Ctx = createContext<Messenger | null>(null);
@@ -590,10 +595,23 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   const clearSecurityAlerts = useCallback(() => setSecurityAlerts([]), []);
 
+  const linkDevice = useCallback(async (qr: string) => {
+    const m = await getSignal();
+    const core = nativeSignalCore();
+    const acct = sessionRef.current.account;
+    const saved = await getSecure(KEYS.signalIdentity);
+    if (!core || !acct || !saved) throw new ApiError(0, 'e2ee_unavailable');
+    const j = JSON.parse(saved) as { ikp: string; ik: string };
+    await approveLink(qr, {
+      core, signal: m, identity: { ikp: j.ikp, ik: j.ik }, account: { username: acct.username, skyId: acct.skyId },
+      state: stateRef.current, call, token: () => sessionRef.current.token(), sign: (parts) => sessionRef.current.sign(parts),
+    });
+  }, [call, getSignal]);
+
   const value = useMemo<Messenger>(() => ({
     status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice,
-    setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts,
-  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts]);
+    setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice,
+  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

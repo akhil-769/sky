@@ -13,6 +13,7 @@ import { radius } from '@/ui/theme/tokens';
 import { useActions, useAppState } from '@/state/store';
 import type { AutoDelete } from '@/state/types';
 import { useSkyApi } from '@/features/identity/api';
+import { useMessenger } from '@/features/messaging/MessengerProvider';
 import { BlockedSheet, LeaveSheet, RegistrationLockSheet } from '@/features/identity/AccountSheets';
 
 export default function Settings() {
@@ -21,6 +22,7 @@ export default function Settings() {
   const a = useActions();
   const sheet = useSheet();
   const api = useSkyApi();
+  const alerts = useMessenger().securityAlerts.length;
   const setDiscoverable = (discoverable: boolean) => {
     a.updateSettings({ discoverable });
     api.updateMe({ discoverable }).catch(() => a.updateSettings({ discoverable: !discoverable }));
@@ -48,12 +50,12 @@ export default function Settings() {
       <Row label="Recovery key" detail="The paper copy you wrote down" onPress={() => sheet.sheet({ title: 'Recovery key', render: () => (
         <View style={{ gap: 10 }}>
           <T>Your recovery key was shown once, when you joined. SKY never stored it, only a one-way fingerprint, so it can’t be shown again.</T>
-          <T v="small" muted>Lost it? While this phone still works your account is fine. Rotating the key to a new one comes with device transfer (Phase 4).</T>
+          <T v="small" muted>Lost it? While this phone works your account is fine, and a second linked device (Linked devices) keeps it reachable if this one is lost. Rotating the recovery key itself is planned.</T>
         </View>
       ) })} />
       <Row label="Registration Lock" detail={s.me.registrationLock ? 'On · PIN needed to restore' : 'Off'} tag={s.me.registrationLock ? <Tag kind="live" text="On" /> : undefined}
         onPress={() => sheet.sheet({ title: 'Registration Lock', render: (close) => <RegistrationLockSheet close={close} /> })} />
-      <Row label="Transfer to a new phone" onPress={planned('Device transfer', 4, 'Moves chats, aliases, themes, stickers, your avatar and the Vault. Uses a direct local link or an encrypted blob the server can’t read, confirmed on both phones with a verification code.', ['Expired messages are never transferred', 'Offers to wipe the old phone afterwards'])} />
+      <Row label="Linked devices" detail="Up to five · link a tablet, laptop or new phone" tag={<Tag kind="live" />} onPress={() => router.push('/devices')} />
       <View style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}><T v="bodyStrong">Delete account if inactive</T><Tag kind="planned" text="Server · Phase 7" /></View>
         <Segmented<AutoDelete> label="Auto-delete after inactivity" value={s.settings.autoDelete} onChange={(autoDelete) => a.updateSettings({ autoDelete })}
@@ -81,7 +83,7 @@ export default function Settings() {
       <Row label="Decoy PIN" detail="Opens a harmless decoy inbox" onPress={planned('Decoy PIN', 7, 'A second PIN opens a believable decoy inbox and Vault. Your real data stays encrypted under keys the decoy PIN can’t unlock.', ['Protects you socially, not against forensic analysis of the phone'])} />
       <Row label="Linked devices" detail="This phone only" onPress={planned('Linked devices', 4, 'Link a tablet or desktop by scanning its QR with this phone. Each device has its own keys; contacts see a security notice. Remove any device instantly.')} />
       <Row label="Safety numbers" detail="Verify contacts’ keys" onPress={planned('Safety numbers', 4, 'Compare numbers or scan codes in person. A key change shows a warning you can’t dismiss without looking. Backed by a key transparency log (Phase 10).')} />
-      <Row label="Security alerts" detail="New device, recovery, revocation" onPress={planned('Security alerts', 4, 'Every linked device is alerted when a device is added, a session is revoked, or the account is recovered.')} />
+      <Row label="Security alerts" detail={alerts ? `${alerts} new · devices added or removed, restores` : 'New device, removal, restore'} tag={<Tag kind="live" text={alerts ? `${alerts} new` : undefined} />} onPress={() => router.push('/devices')} />
 
       <SectionLabel n="04">Appearance</SectionLabel>
       <Row label="Theme, text size, motion" detail={`${APP_THEMES[s.settings.theme].name} · ${s.settings.reduceMotion === 'system' ? 'motion follows phone' : s.settings.reduceMotion === 'on' ? 'reduced motion' : 'full motion'}`} onPress={() => router.push('/appearance')} />

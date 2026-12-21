@@ -16,7 +16,11 @@ import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { b64url, fromB64url } from '@/lib/b64';
 import { ApiError, request } from '@/net/api';
 import { KEYS, deleteSecure, getSecure, setSecure, wipeIdentity } from '@/storage/secure';
-import { destroyEncryptedDb } from '@/storage/encryptedDb';
+import { destroyEncryptedDb, encryptedDbAvailable } from '@/storage/encryptedDb';
+import { secureRandomBytes } from '@/lib/random';
+import { nativeSignalCore } from '@/features/security/signal/nativeCore';
+import { encodeLinkQr, newRegistrationId, openLinkPayload } from './linking';
+import { importLinked } from './linkDevice';
 import { createDeviceKey, deviceKeyFromSecret, signProof, type DeviceKey } from './deviceKey';
 import { pinVerifier, recoveryVerifier, type PinKdf } from './secrets';
 import type { AccountResponse, TokenResponse } from './types';
@@ -25,7 +29,7 @@ export type Account = { username: string; skyId: string; deviceId: string };
 export type SessionStatus = 'loading' | 'signedOut' | 'signedIn';
 
 type Challenge = { challenge_id: string; nonce: string };
-const challenge = (purpose: 'register' | 'login' | 'refresh' | 'recover' | 'delete') =>
+const challenge = (purpose: 'register' | 'login' | 'refresh' | 'recover' | 'delete' | 'revoke') =>
   request<Challenge>('POST', '/v1/auth/challenge', { body: { purpose } });
 
 class Engine {
@@ -132,6 +136,9 @@ export type RegisterInput = {
   regLock?: { salt: Uint8Array; verifier: Uint8Array };
 };
 
+/** A pending link on a new device: show `qr`, then `poll` until it says linked. */
+export type PendingLink = { qr: string; expiresAt: number; poll: () => Promise<'pending' | 'linked'> };
+
 type RecoverResult = { ok: true } | { ok: false; needPin: true; salt: Uint8Array; kdf: PinKdf };
 
 export type Session = {
@@ -148,6 +155,10 @@ export type Session = {
   recover: (i: { username: string; recoveryKey: string; pin?: string }) => Promise<RecoverResult>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
+  /** New device: start linking to an account that's on another device. */
+  startLink: (name: string) => Promise<PendingLink>;
+  /** Remove another of my devices (needs a fresh signature from this one). */
+  revokeDevice: (deviceId: string) => Promise<void>;
 };
 
 const Ctx = createContext<Session | null>(null);
@@ -224,6 +235,47 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       await engine.wipe();
       setAccount(null);
       setStatus('signedOut');
+    },
+
+    async startLink(name) {
+      const core = nativeSignalCore();
+      if (!core || !encryptedDbAvailable()) throw new ApiError(0, 'e2ee_unavailable');
+      const key = createDeviceKey();
+      const prov = await core.newKeyPair();
+      const deviceKey = b64url(key.publicKey);
+      const r = await request<{ link_id: string; poll_token: string; expires_in: number }>('POST', '/v1/links', { body: { device_public_key: deviceKey, name } });
+      let done = false;
+      return {
+        qr: encodeLinkQr({ linkId: r.link_id, deviceKey, provisioningKey: prov.publicKey }),
+        expiresAt: Date.now() + r.expires_in * 1000,
+        poll: async () => {
+          if (done) return 'linked';
+          const p = await request<{ status: string; device_id?: string; sealed?: string }>('GET', `/v1/links/${r.link_id}?token=${encodeURIComponent(r.poll_token)}`);
+          if (p.status !== 'approved' || !p.device_id || !p.sealed) return 'pending';
+          done = true; // the server hands the payload over once
+          const payload = await openLinkPayload(core, prov.privateKey, fromB64url(p.sealed));
+          if (!payload) throw new ApiError(400, 'link_payload');
+          const c = await challenge('login');
+          const t = await request<TokenResponse>('POST', '/v1/auth/session', {
+            body: { device_id: p.device_id, challenge_id: c.challenge_id, signature: signProof(key, ['login', c.nonce, p.device_id]) },
+          });
+          // Same Signal identity as my other devices; a registration id of its own.
+          await setSecure(KEYS.signalIdentity, JSON.stringify({ ikp: payload.ikp, ik: payload.ik, reg: newRegistrationId(secureRandomBytes) }));
+          await importLinked(payload, t.access_token);
+          await engine.save({ ...t, username: payload.username, sky_id: payload.skyId, device_id: p.device_id } as AccountResponse, key);
+          setAccount(engine.account);
+          setRevoked(false);
+          setStatus('signedIn');
+          return 'linked';
+        },
+      };
+    },
+
+    async revokeDevice(deviceId) {
+      const key = engine.key;
+      if (!key) throw new Error('no device key');
+      const c = await challenge('revoke');
+      await engine.call('DELETE', `/v1/devices/${encodeURIComponent(deviceId)}`, { challenge_id: c.challenge_id, signature: signProof(key, ['revoke', c.nonce, deviceId]) });
     },
 
     async deleteAccount() {

@@ -47,6 +47,11 @@ export default function Restore() {
       <TopBar kicker="New phone" />
       <T v="h1">Back again?</T>
       <T muted style={{ marginTop: 8 }}>Bring your SKY to this phone with the recovery key you wrote down.</T>
+      <View style={{ marginTop: 14, padding: 14, borderRadius: 16, borderWidth: 1, borderColor: t.line, gap: 8 }}>
+        <T v="bodyStrong">Still have your other device?</T>
+        <T v="small" muted>Link this one to it instead: both keep working, and your chats come along.</T>
+        <Button label="Link to my SKY" size="m" variant="ghost" onPress={() => router.push('/onboarding/link')} />
+      </View>
 
       {needPin ? (
         <View style={{ marginTop: 24, gap: 12 }}>

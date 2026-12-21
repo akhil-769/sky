@@ -14,6 +14,7 @@ import { createDeviceKey, signProof, verifyProof, type DeviceKey } from '@/featu
 import { b64url, fromB64url } from '@/lib/b64';
 import { signalSend } from '@/features/messaging/signalSend';
 import { ApiError } from '@/net/api';
+import { encodeLinkQr, newRegistrationId, openLinkPayload, parseLinkQr, sealLinkPayload } from '@/features/identity/linking';
 
 jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(jest.requireActual('crypto').randomBytes(n)) }));
 
@@ -22,11 +23,11 @@ const it_ = API ? it : it.skip;
 
 // jest-expo stubs fetch, so talk HTTP with Node's own module.
 const http = jest.requireActual('http') as typeof import('http');
-function call<T>(method: string, path: string, token?: string, body?: unknown): Promise<{ status: number; json: T }> {
+function call<T>(method: string, path: string, token?: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: T }> {
   const data = body === undefined ? undefined : JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const req = http.request(API + path, {
-      method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(data ? { 'content-length': Buffer.byteLength(data) } : {}) },
+      method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(data ? { 'content-length': Buffer.byteLength(data) } : {}), ...headers },
     }, (res) => {
       let buf = '';
       res.on('data', (c) => { buf += c; });
@@ -50,9 +51,9 @@ async function register(name: string, key: DeviceKey = createDeviceKey()) {
 }
 type Acct = Awaited<ReturnType<typeof register>>;
 
-async function signalClient(a: Acct) {
+async function signalClient(a: Acct, linkedIdentity: string | null = null) {
   const db = memorySql(); await migrate(db);
-  let identity: string | null = null;
+  let identity: string | null = linkedIdentity;
   const m = new SignalManager(core, new SignalStore(db), {
     upload: async (b) => { const r = await call<any>('PUT', '/v1/keys', a.token, b); if (r.status !== 200) throw new Error(JSON.stringify(r.json)); return r.json; },
     count: async () => (await call<any>('GET', '/v1/keys/count', a.token)).json,
@@ -63,7 +64,7 @@ async function signalClient(a: Acct) {
     loadIdentity: async () => identity, saveIdentity: async (v) => { identity = v; },
   }, { enc: b64url, dec: fromB64url });
   await m.ensureReady();
-  return m;
+  return Object.assign(m, { identityJson: () => identity! });
 }
 
 async function send(from: Acct, m: SignalManager, to: string, text: string) {
@@ -127,4 +128,77 @@ it_('two real clients exchange Signal messages through the server, across a rest
   expect(await receive(b, mb)).toEqual(['are you on a new phone?']);
   await send(b, mb, a.name, 'yes');
   expect(await receive(a, ma)).toEqual(['yes']);
+}, 60_000);
+
+async function connect(a: Acct, b: Acct) {
+  await call('POST', '/v1/requests', a.token, { username: b.name });
+  const req = (await call<any>('GET', '/v1/requests', b.token)).json.incoming[0].id;
+  expect((await call('POST', `/v1/requests/${req}/accept`, b.token, {})).status).toBe(200);
+}
+
+async function inbox(me: Acct, m: SignalManager) {
+  const r = await call<{ envelopes: { id: string; from: string | null; body: string }[] }>('GET', '/v1/messages', me.token);
+  const out: { from: string; text: string; sealed: boolean; relayFrom: string | null }[] = [];
+  for (const e of r.json.envelopes) {
+    const x = await m.receive(e.from, fromB64url(e.body));
+    if (x) out.push({ from: x.from, text: new TextDecoder().decode(x.plaintext), sealed: x.sealed, relayFrom: e.from });
+  }
+  await call('POST', '/v1/messages/ack', me.token, { ids: r.json.envelopes.map((e) => e.id) });
+  return out;
+}
+
+it_('sealed sender with a server-issued certificate, then a linked device gets everything', async () => {
+  const a = await register(uniq('isa')); const b = await register(uniq('isb'));
+  await connect(a, b);
+  const ma = await signalClient(a); const mb = await signalClient(b);
+
+  // B's access key (shared with A end to end in the app; here directly).
+  const key = b64url(new Uint8Array(16).fill(4));
+  expect((await call('PUT', '/v1/access-key', b.token, { key })).status).toBe(200);
+  // A's certificate, from the server (libsignal v0.110 there, v0.86 here).
+  const cert = (await call<{ certificate: string; trust_root: string }>('GET', '/v1/certificate', a.token)).json;
+  mb.trustRoot = fromB64url(cert.trust_root);
+  const r = await signalSend(ma, b.name, new TextEncoder().encode('sealed through the relay'), async () => { throw new Error('should seal'); }, {
+    certificate: fromB64url(cert.certificate),
+    post: async (body, devices) => {
+      const res = await call<any>('POST', '/v1/messages/sealed', undefined, { to: b.name, body: b64url(body), ttl: 300, devices }, { 'Unidentified-Access-Key': key });
+      if (res.status !== 200) throw new ApiError(res.status, res.json.error);
+      return res.json;
+    },
+  });
+  expect(r.sealed).toBe(true);
+  expect(await inbox(b, mb)).toEqual([{ from: a.name, text: 'sealed through the relay', sealed: true, relayFrom: null }]);
+
+  // B links a laptop. New device: its own key, a provisioning key, a pending link.
+  const lk = createDeviceKey(); const prov = await core.newKeyPair();
+  const start = (await call<{ link_id: string; poll_token: string }>('POST', '/v1/links', undefined, { device_public_key: b64url(lk.publicKey), name: 'Laptop' })).json;
+  const qr = encodeLinkQr({ linkId: start.link_id, deviceKey: b64url(lk.publicKey), provisioningKey: prov.publicKey });
+  // Phone scans and approves, sealing the identity to the QR's key.
+  const q = parseLinkQr(qr)!;
+  const id = JSON.parse(mb.identityJson()) as { ikp: string; ik: string };
+  const sealed = await sealLinkPayload(core, q.provisioningKey, { v: 1, username: b.name, skyId: 'x', ikp: id.ikp, ik: id.ik, peers: [] });
+  const ok = await call('POST', `/v1/links/${q.linkId}/approve`, b.token, { device_public_key: q.deviceKey, signature: signProof(b.key, ['link', q.linkId, q.deviceKey]), sealed: b64url(sealed) });
+  expect(ok.status).toBe(200);
+  // Laptop polls, opens, signs in with its own key, keeps the shared identity.
+  const poll = (await call<{ status: string; device_id: string; sealed: string }>('GET', `/v1/links/${start.link_id}?token=${encodeURIComponent(start.poll_token)}`)).json;
+  expect(poll.status).toBe('approved');
+  const payload = (await openLinkPayload(core, prov.privateKey, fromB64url(poll.sealed)))!;
+  expect(payload.ik).toBe(id.ik);
+  const c = (await call<{ challenge_id: string; nonce: string }>('POST', '/v1/auth/challenge', undefined, { purpose: 'login' })).json;
+  const t = await call<{ access_token: string }>('POST', '/v1/auth/session', undefined, { device_id: poll.device_id, challenge_id: c.challenge_id, signature: signProof(lk, ['login', c.nonce, poll.device_id]) });
+  expect(t.status).toBe(200);
+  const laptop: Acct = { name: b.name, key: lk, token: t.json.access_token, device: poll.device_id };
+  const ml = await signalClient(laptop, JSON.stringify({ ikp: payload.ikp, ik: payload.ik, reg: newRegistrationId((n) => new Uint8Array(n).fill(9)) }));
+  expect(ml.deviceId).toBe(2);
+
+  // A's next message reaches both of B's devices (stale list → refetch, no key-change warning).
+  const changes: unknown[] = [];
+  ma.onIdentityChange = (e) => changes.push(e);
+  await send(a, ma, b.name, 'to every device');
+  expect(changes).toEqual([]);
+  expect((await inbox(b, mb)).map((x) => x.text)).toEqual(['to every device']);
+  expect((await inbox(laptop, ml)).map((x) => x.text)).toEqual(['to every device']);
+  // The phone's reply is copied to the laptop.
+  await send(b, mb, b.name, 'sync: replied to a');
+  expect(await inbox(laptop, ml)).toEqual([{ from: b.name, text: 'sync: replied to a', sealed: false, relayFrom: b.name }]);
 }, 60_000);
