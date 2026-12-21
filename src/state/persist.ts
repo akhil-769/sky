@@ -1,0 +1,71 @@
+/**
+ * What SKY keeps on the phone between launches, and only in the SQLCipher
+ * database: real (end-to-end) chats, their unexpired messages, real contacts,
+ * settings and Ghost Mode choices. Demo chats, the prototype vault and lock-screen
+ * flags are never saved. Expired messages are dropped on save and on load.
+ */
+import { pruneExpired } from '@/features/messaging/expiry';
+import type { Chat, Message } from '@/features/messaging/types';
+import type { AvatarConfig } from '@/features/avatar/config';
+import type { GhostPrefs } from '@/features/ghost/policy';
+import type { Contact, Settings, State } from './types';
+
+export const SNAPSHOT_VERSION = 1;
+
+export type Snapshot = {
+  v: typeof SNAPSHOT_VERSION;
+  settings: Settings;
+  ghost: GhostPrefs;
+  contacts: Contact[];
+  chats: Chat[];
+  messages: Record<string, Message[]>;
+  savedLooks: AvatarConfig[];
+};
+
+const isReal = (c: Chat) => !!c.peer;
+const realContact = (c: Contact) => c.id.startsWith('u_');
+
+export function takeSnapshot(s: State, now: number): Snapshot {
+  const chats = Object.values(s.chats).filter(isReal);
+  const messages: Record<string, Message[]> = {};
+  for (const c of chats) {
+    // A send still in flight is saved as failed, so after a restart it can be retried.
+    const kept = pruneExpired(s.messages[c.id] ?? [], now).map((m) => (m.from === 'me' && m.status === 'sending' ? { ...m, status: 'failed' as const } : m));
+    if (kept.length) messages[c.id] = kept;
+  }
+  return {
+    v: SNAPSHOT_VERSION, settings: s.settings, ghost: s.ghost,
+    contacts: Object.values(s.contacts).filter(realContact), chats, messages, savedLooks: s.savedLooks,
+  };
+}
+
+/** Parse what the database held; anything unexpected is ignored rather than trusted. */
+export function parseSnapshot(json: string): Snapshot | null {
+  try {
+    const o = JSON.parse(json) as Partial<Snapshot>;
+    if (o?.v !== SNAPSHOT_VERSION || !Array.isArray(o.chats) || !Array.isArray(o.contacts) || typeof o.messages !== 'object' || !o.messages) return null;
+    return o as Snapshot;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Bring a snapshot into the running state. What arrived since launch wins over
+ * the saved copy (same message id), and nothing expired comes back.
+ */
+export function mergeSnapshot(s: State, snap: Snapshot, now: number): State {
+  const contacts = { ...s.contacts };
+  for (const c of snap.contacts) if (realContact(c) && !contacts[c.id]) contacts[c.id] = c;
+  const chats = { ...s.chats };
+  for (const c of snap.chats) if (isReal(c)) chats[c.id] = { ...c, ...(s.chats[c.id] ?? {}) };
+  const messages = { ...s.messages };
+  for (const [chatId, saved] of Object.entries(snap.messages)) {
+    if (!chats[chatId]?.peer || !Array.isArray(saved)) continue;
+    const live = messages[chatId] ?? [];
+    const ids = new Set(live.map((m) => m.id));
+    const merged = [...saved.filter((m) => !ids.has(m.id)), ...live].sort((a, b) => a.sentAt - b.sentAt);
+    messages[chatId] = pruneExpired(merged, now);
+  }
+  return { ...s, settings: { ...s.settings, ...snap.settings }, ghost: snap.ghost ?? s.ghost, contacts, chats, messages, savedLooks: snap.savedLooks ?? s.savedLooks };
+}

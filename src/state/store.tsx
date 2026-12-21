@@ -1,11 +1,10 @@
 /**
  * App state.
  *
- * Deliberately IN MEMORY ONLY: SKY must never write chats, keys or settings to
- * AsyncStorage or plain files. Identity (device key, session) lives in the OS
- * keystore (src/features/identity/session.tsx); the account profile is reloaded
- * from the server at launch. Phase 4 adds an encrypted SQLCipher database
- * keyed from the Keystore/Keychain for chats and settings.
+ * Never written to AsyncStorage or plain files. Real chats, their messages and
+ * settings are saved only to the SQLCipher database (src/state/persist.ts and
+ * Persistence.tsx); demo data stays in memory. Identity lives in the OS keystore
+ * and the profile is reloaded from the server at launch.
  */
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_AVATAR, type AvatarConfig } from '@/features/avatar/config';
@@ -14,6 +13,7 @@ import { DEFAULT_TTL_MS, pruneExpired, ttlLabel } from '@/features/messaging/exp
 import type { Chat, Message, MessageStatus, Sender } from '@/features/messaging/types';
 import { sampleChats, sampleContacts, sampleInvites, sampleMessages, sampleNotes, sampleRequests } from '@/data/sample';
 import type { Contact, Me, Settings, State, VaultNote } from './types';
+import { mergeSnapshot, type Snapshot } from './persist';
 
 /** Real (server-backed) peers use their username in both ids, e.g. `u_mira.k`. */
 export const peerId = (username: string) => `u_${username}`;
@@ -22,7 +22,7 @@ const STATUS_RANK: Record<MessageStatus, number> = { failed: 0, sending: 1, sent
 let seq = 0;
 export const localId = (p: string) => `${p}_${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-function initialState(): State {
+export function initialState(): State {
   const now = Date.now();
   return {
     onboarded: false,
@@ -58,6 +58,8 @@ function makeActions(set: Set) {
     completeOnboarding: (me: Partial<Me>, theme: Settings['theme']) =>
       set((s) => ({ ...s, onboarded: true, me: { ...s.me, ...me }, settings: { ...s.settings, theme } })),
     updateMe: (patch: Partial<Me>) => set((s) => ({ ...s, me: { ...s.me, ...patch } })),
+    /** Merge what the encrypted database held at launch (see persist.ts). */
+    hydrate: (snap: Snapshot) => set((s) => mergeSnapshot(s, snap, Date.now())),
     updateSettings: (patch: Partial<Settings>) => set((s) => ({ ...s, settings: { ...s.settings, ...patch } })),
     updateGhost: (fn: (g: GhostPrefs) => GhostPrefs) => set((s) => ({ ...s, ghost: fn(s.ghost) })),
 

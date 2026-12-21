@@ -1,0 +1,59 @@
+/**
+ * What survives a restart (in the encrypted database), and what never does.
+ */
+import { initialState } from '@/state/store';
+import { mergeSnapshot, parseSnapshot, takeSnapshot } from '@/state/persist';
+import type { Chat, Message } from '@/features/messaging/types';
+import type { State } from '@/state/types';
+
+jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(jest.requireActual('crypto').randomBytes(n)) }));
+
+const NOW = 1_800_000_000_000;
+const chat = (peer: string): Chat => ({ id: `u_${peer}`, kind: 'direct', peer, members: [`u_${peer}`], ttlMs: 86_400_000, personality: 'nightbloom', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 0 } as Chat);
+const text = (id: string, chatId: string, sentAt: number, extra: Partial<Message> = {}): Message =>
+  ({ id, chatId, from: chatId, kind: 'text', text: id, sentAt, ttlMs: 3_600_000, ...extra } as Message);
+
+function withRealChat(): State {
+  const s = initialState();
+  const c = chat('mira');
+  return {
+    ...s,
+    contacts: { ...s.contacts, u_mira: { id: 'u_mira', username: 'mira', displayName: 'Mira' } as State['contacts'][string] },
+    chats: { ...s.chats, [c.id]: c },
+    messages: { ...s.messages, [c.id]: [
+      text('old', c.id, NOW - 7_200_000),            // expired
+      text('fresh', c.id, NOW - 60_000),
+      text('mine', c.id, NOW - 1000, { from: 'me', status: 'sending' }),
+    ] },
+  };
+}
+
+describe('saved state', () => {
+  it('keeps only real chats and unexpired messages; demo data is never saved', () => {
+    const snap = takeSnapshot(withRealChat(), NOW);
+    expect(snap.chats.map((c) => c.id)).toEqual(['u_mira']);
+    expect(snap.contacts.every((c) => c.id.startsWith('u_'))).toBe(true);
+    expect(snap.messages.u_mira!.map((m) => m.id)).toEqual(['fresh', 'mine']);
+    expect(snap.messages.u_mira![1]!.status).toBe('failed'); // in flight → retry after restart
+    expect(JSON.stringify(snap)).not.toContain('vault');
+    expect(JSON.stringify(snap)).not.toContain('unlocked');
+  });
+
+  it('round-trips, lets newer live messages win, and drops what expired meanwhile', () => {
+    const json = JSON.stringify(takeSnapshot(withRealChat(), NOW));
+    const snap = parseSnapshot(json)!;
+    const live = initialState();
+    live.chats.u_mira = { ...chat('mira'), unread: 2 };
+    live.messages.u_mira = [text('fresh', 'u_mira', NOW - 60_000, { text: 'edited' } as Partial<Message>), text('new', 'u_mira', NOW)];
+    const later = NOW + 3_570_000; // 'fresh' expires at NOW + 3_540_000
+    const merged = mergeSnapshot(live, snap, later);
+    expect(merged.messages.u_mira!.map((m) => m.id)).toEqual(['mine', 'new']);
+    expect(merged.chats.u_mira!.unread).toBe(2);
+    const early = mergeSnapshot(live, snap, NOW);
+    expect(early.messages.u_mira!.map((m) => [m.id, (m as { text?: string }).text])).toEqual([['fresh', 'edited'], ['mine', 'mine'], ['new', 'new']]);
+  });
+
+  it('ignores anything malformed', () => {
+    for (const bad of ['', 'null', '{"v":2}', '{"v":1,"chats":"x"}', '[]']) expect(parseSnapshot(bad)).toBeNull();
+  });
+});

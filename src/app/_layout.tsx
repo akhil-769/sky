@@ -20,6 +20,7 @@ import { PlayfairDisplay_400Regular_Italic } from '@expo-google-fonts/playfair-d
 import { StoreProvider } from '@/state/store';
 import { SessionProvider, useSession } from '@/features/identity/session';
 import { SessionBridge } from '@/features/identity/SessionBridge';
+import { Persistence } from '@/state/Persistence';
 import { ThemeProvider, useTheme } from '@/ui/theme/ThemeProvider';
 import { SheetProvider } from '@/ui/components/PhaseSheet';
 import { MessengerProvider } from '@/features/messaging/MessengerProvider';
@@ -39,6 +40,7 @@ export default function RootLayout() {
         <SessionProvider>
           <StoreProvider>
             <SessionBridge />
+            <Persistence />
             <MessengerProvider>
               <ThemeProvider>
                 <SheetProvider>

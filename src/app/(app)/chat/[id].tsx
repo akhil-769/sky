@@ -231,7 +231,7 @@ export default function ChatScreen() {
                 ? 'This is a demo chat. Messages here live only in this phone’s memory and aren’t sent anywhere. Real chats start from People.'
                 : msgr.e2ee === 'unavailable'
                   ? 'This preview can’t send or read real messages: end-to-end encryption runs only in the installed SKY app.'
-                  : 'Messages are encrypted on your phone with the Signal protocol (post-quantum PQXDH and the Double Ratchet) before they leave it. SKY’s server can’t read them. Check the safety number in chat options to be sure no one is in the middle. Messages are kept only in this phone’s memory for now, so closing SKY clears them.'}</T>
+                  : 'Messages are encrypted on your phone with the Signal protocol (post-quantum PQXDH and the Double Ratchet) before they leave it. SKY’s server can’t read them. Check the safety number in chat options to be sure no one is in the middle. On this phone they’re kept in an encrypted database until their timer runs out.'}</T>
               <T v="small" color={p.meta} align="center">Disappearing messages can still be screenshotted or photographed before they go.</T>
             </View>
           }
