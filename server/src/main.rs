@@ -9,10 +9,9 @@
 //!   RUST_LOG               tracing filter, default "info"
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::time::Duration;
 
-use sky_server::{AppState, RateLimiter, app, crypto, sweep};
+use sky_server::{AppState, app, crypto, sweep};
 use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
@@ -55,11 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let state = Arc::new(AppState {
-        db,
-        secret,
-        limiter: RateLimiter::default(),
-    });
+    let state = AppState::new(db, secret);
     let bind: SocketAddr = std::env::var("SKY_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()?;

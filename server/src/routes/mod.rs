@@ -1,13 +1,35 @@
 pub mod identity;
+pub mod messaging;
 mod profile;
 mod social;
+mod ws;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, post, put};
+use tower_http::limit::RequestBodyLimitLayer;
 
 use crate::Shared;
 
+/// Most routes take small JSON bodies (16 KiB). Message sends and blob uploads get
+/// their own, larger limits.
 pub fn router() -> Router<Shared> {
+    let big = Router::new()
+        .route("/v1/messages", post(messaging::send).get(messaging::inbox))
+        .layer(RequestBodyLimitLayer::new(128 * 1024))
+        .merge(
+            Router::new()
+                .route("/v1/blobs", post(messaging::put_blob))
+                .layer(DefaultBodyLimit::max(messaging::MAX_BLOB))
+                .layer(RequestBodyLimitLayer::new(messaging::MAX_BLOB)),
+        );
+    small()
+        .layer(RequestBodyLimitLayer::new(16 * 1024))
+        .merge(big)
+        .fallback(|| async { crate::error::ApiError::NotFound })
+}
+
+fn small() -> Router<Shared> {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         // identity & sessions
@@ -56,7 +78,14 @@ pub fn router() -> Router<Shared> {
             post(social::create_pairing).delete(social::cancel_pairing),
         )
         .route("/v1/pairing/redeem", post(social::redeem_pairing))
-        .fallback(|| async { crate::error::ApiError::NotFound })
+        // messaging
+        .route("/v1/keys", put(messaging::put_key))
+        .route("/v1/keys/{username}", get(messaging::get_keys))
+        .route("/v1/messages/ack", post(messaging::ack))
+        .route("/v1/blobs/{id}", get(messaging::get_blob))
+        .route("/v1/ghost/{username}", put(messaging::put_ghost))
+        .route("/v1/active", get(messaging::active))
+        .route("/v1/ws", get(ws::upgrade))
 }
 
 /// Account row with only the fields a profile response can contain.

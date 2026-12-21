@@ -125,6 +125,7 @@ pub async fn delete_me(State(st): State<Shared>, me: Authed) -> ApiResult<Json<V
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    st.hub.drop_account(me.account);
     Ok(Json(json!({ "ok": true })))
 }
 

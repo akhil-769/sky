@@ -1,12 +1,13 @@
-# sky-server — identity service (Phase 2)
+# sky-server — identity and relay (Phases 2–3)
 
 Rust (axum + sqlx) over PostgreSQL. It handles accounts, device keys, sessions,
 usernames, the directory, connection requests, QR tokens, pairing codes, blocks,
 and recovery with Registration Lock.
 
-The server **never sees message plaintext or private keys**. This phase has no
-message endpoints. Every identity action is proved by an Ed25519 signature made
-on the device.
+The server **never sees message plaintext or private keys**. It relays ciphertext
+envelopes it can't read, and deletes them on acknowledgement or at expiry,
+whichever comes first. Every identity action is proved by an Ed25519 signature
+made on the device.
 
 ## Run locally
 
@@ -64,7 +65,24 @@ GET    /v1/connections ; DELETE /v1/connections/{username}
 GET|POST /v1/blocks ; DELETE /v1/blocks/{username}
 POST   /v1/qr ; POST /v1/qr/resolve ; POST /v1/qr/redeem
 POST|DELETE /v1/pairing ; POST /v1/pairing/redeem
+PUT    /v1/keys                      X25519 key, signed "SKY-v1|kx|<device>|<key>"
+GET    /v1/keys/{username}           connections only
+POST   /v1/messages                  {to, kind: message|receipt, body (b64 ciphertext ≤ 64 KiB), ttl 5 s–7 d}
+GET    /v1/messages ; POST /v1/messages/ack
+POST   /v1/blobs?to=&ttl= ; GET /v1/blobs/{id}   encrypted attachments ≤ 2 MiB
+PUT    /v1/ghost/{username}          {receipts, typing, active} that I grant them
+GET    /v1/active                    connections online now who put me in Close Circle
+GET    /v1/ws                        WebSocket; first frame {"type":"auth","token":…}
 ```
+
+### Ghost Mode on the server
+
+| Signal | Relayed when | Stored |
+|---|---|---|
+| Read receipt (encrypted envelope, `kind: receipt`) | both people granted `receipts` to each other | until ack/expiry; otherwise dropped silently |
+| Typing (WebSocket) | both people granted `typing` | never |
+| Active now | the subject put the viewer in Close Circle **and** has a socket open | never: live sockets only, no history |
+| Delivered (to sender) | when the recipient acks | never |
 
 ## Limits (per process; see the threat model for the multi-instance caveat)
 
@@ -78,3 +96,7 @@ POST|DELETE /v1/pairing ; POST /v1/pairing/redeem
 | pairing redeem failures | 5 / 10 min / device, 20 / 10 min / IP |
 | recovery | 10 / hour / IP, plus per-account backoff 2ⁿ s (max 24 h) |
 | access token | 15 min; refresh token idle limit 30 days |
+| messages | 120 / min / account; body ≤ 64 KiB; TTL 5 s – 7 days |
+| blobs | 60 uploads / hour / account; ≤ 2 MiB |
+| typing | 60 / min / account |
+| WebSocket frames | ≤ 16 KiB; auth within 10 s; session re-checked every 60 s |

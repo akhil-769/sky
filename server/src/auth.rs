@@ -27,30 +27,52 @@ impl FromRequestParts<Shared> for Authed {
             .get(AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
-            .filter(|t| t.starts_with("sky_at_") && t.len() < 128)
             .ok_or(ApiError::Unauthorized)?;
-        let hash = sha256(&[token.as_bytes()]);
-        // Elevated: we do not know whose token this is until we look it up.
-        let mut tx = db::begin_system(&state.db).await?;
-        let row: Option<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-            "SELECT s.account_id, s.device_id, s.id
-               FROM access_tokens t
-               JOIN sessions s ON s.id = t.session_id
-               JOIN devices d ON d.id = s.device_id
-              WHERE t.token_hash = $1 AND t.expires_at > now()
-                AND s.revoked_at IS NULL AND d.revoked_at IS NULL",
-        )
-        .bind(&hash[..])
-        .fetch_optional(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        let (account, device, session) = row.ok_or(ApiError::Unauthorized)?;
-        Ok(Authed {
-            account,
-            device,
-            session,
-        })
+        lookup(state, token).await
     }
+}
+
+/// Resolve an access token to its live session. Used by the HTTP extractor and by
+/// the WebSocket handshake (where the token arrives in the first frame, never the URL).
+pub async fn lookup(state: &Shared, token: &str) -> Result<Authed, ApiError> {
+    if !token.starts_with("sky_at_") || token.len() >= 128 {
+        return Err(ApiError::Unauthorized);
+    }
+    let hash = sha256(&[token.as_bytes()]);
+    // Elevated: we do not know whose token this is until we look it up.
+    let mut tx = db::begin_system(&state.db).await?;
+    let row: Option<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+        "SELECT s.account_id, s.device_id, s.id
+           FROM access_tokens t
+           JOIN sessions s ON s.id = t.session_id
+           JOIN devices d ON d.id = s.device_id
+          WHERE t.token_hash = $1 AND t.expires_at > now()
+            AND s.revoked_at IS NULL AND d.revoked_at IS NULL",
+    )
+    .bind(&hash[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (account, device, session) = row.ok_or(ApiError::Unauthorized)?;
+    Ok(Authed {
+        account,
+        device,
+        session,
+    })
+}
+
+/// Is this session (and its device) still live? Long-lived sockets re-check this.
+pub async fn session_live(state: &Shared, session: Uuid) -> Result<bool, ApiError> {
+    let mut tx = db::begin_system(&state.db).await?;
+    let live: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sessions s JOIN devices d ON d.id = s.device_id
+                         WHERE s.id = $1 AND s.revoked_at IS NULL AND d.revoked_at IS NULL)",
+    )
+    .bind(session)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(live)
 }
 
 pub struct Tokens {

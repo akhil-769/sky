@@ -305,6 +305,9 @@ pub async fn refresh(
             tracing::warn!(%session, "refresh token reuse: session revoked");
         }
         tx.commit().await?;
+        if let Some(session) = reused {
+            st.hub.drop_sessions(&[session]);
+        }
         return Err(ApiError::Unauthorized);
     };
     if revoked {
@@ -314,6 +317,7 @@ pub async fn refresh(
     if idle {
         revoke_session(&mut tx, session, "idle").await?;
         tx.commit().await?;
+        st.hub.drop_sessions(&[session]);
         return Err(ApiError::Unauthorized);
     }
     let pk: [u8; 32] = pk
@@ -365,6 +369,7 @@ pub async fn logout(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Valu
     let mut tx = db::begin_as(&st.db, me.account).await?;
     revoke_session(&mut tx, me.session, "logout").await?;
     tx.commit().await?;
+    st.hub.drop_sessions(&[me.session]);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -485,8 +490,8 @@ pub async fn recover(
             .bind(account)
             .fetch_all(&mut *tx)
             .await?;
-    for s in sessions {
-        revoke_session(&mut tx, s, "recovered").await?;
+    for s in &sessions {
+        revoke_session(&mut tx, *s, "recovered").await?;
     }
     sqlx::query(
         "UPDATE devices SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL",
@@ -518,6 +523,7 @@ pub async fn recover(
         })?;
     let (_, tokens) = auth::open_session(&mut tx, account, device).await?;
     tx.commit().await?;
+    st.hub.drop_sessions(&sessions);
     let mut body = auth::token_json(&tokens);
     body["username"] = json!(name);
     body["sky_id"] = json!(sky_id);

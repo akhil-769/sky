@@ -1,4 +1,4 @@
-//! SKY identity server (Phase 2).
+//! SKY identity server and message relay (Phases 2–3).
 //!
 //! Scope: device-key accounts, sessions, usernames, directory, connection
 //! requests, QR and pairing codes, blocks, recovery with Registration Lock.
@@ -10,6 +10,7 @@ pub mod auth;
 pub mod crypto;
 pub mod db;
 pub mod error;
+pub mod hub;
 pub mod ratelimit;
 pub mod routes;
 pub mod username;
@@ -23,7 +24,6 @@ use axum::extract::{ConnectInfo, MatchedPath, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use sqlx::PgPool;
-use tower_http::limit::RequestBodyLimitLayer;
 
 pub use ratelimit::RateLimiter;
 
@@ -32,6 +32,18 @@ pub struct AppState {
     /// Server secret for HMAC of low-entropy codes. Never logged, never in git.
     pub secret: [u8; 32],
     pub limiter: RateLimiter,
+    pub hub: hub::Hub,
+}
+
+impl AppState {
+    pub fn new(db: PgPool, secret: [u8; 32]) -> Shared {
+        Arc::new(AppState {
+            db,
+            secret,
+            limiter: RateLimiter::default(),
+            hub: hub::Hub::default(),
+        })
+    }
 }
 
 pub type Shared = Arc<AppState>;
@@ -40,11 +52,9 @@ pub const ACCESS_TTL: Duration = Duration::from_secs(15 * 60);
 pub const REFRESH_IDLE_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 pub const CHALLENGE_TTL: Duration = Duration::from_secs(120);
 pub const PAIRING_TTL: Duration = Duration::from_secs(5 * 60);
-const BODY_LIMIT: usize = 16 * 1024;
 
 pub fn app(state: Shared) -> Router {
     routes::router()
-        .layer(RequestBodyLimitLayer::new(BODY_LIMIT))
         .layer(middleware::from_fn(access_log))
         .with_state(state)
 }
@@ -106,6 +116,13 @@ pub async fn sweep(db: &PgPool) -> Result<(), sqlx::Error> {
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM pairing_codes WHERE expires_at < now() - interval '1 hour'")
+        .execute(&mut *tx)
+        .await?;
+    // Expired ciphertext is deleted even if it was never delivered.
+    sqlx::query("DELETE FROM envelopes WHERE expires_at <= now()")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM blobs WHERE expires_at <= now()")
         .execute(&mut *tx)
         .await?;
     tx.commit().await

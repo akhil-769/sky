@@ -5,14 +5,13 @@
 //! TEST_MIGRATE_URL).
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use ed25519_dalek::{Signer, SigningKey};
 use rand_core::{OsRng, RngCore};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use sky_server::AppState;
 use sky_server::crypto::{b64, sha256};
-use sky_server::{AppState, RateLimiter};
 use sqlx::postgres::PgPoolOptions;
 
 fn app_url() -> String {
@@ -45,11 +44,7 @@ async fn server() -> Srv {
         .unwrap();
     let mut secret = [0u8; 32];
     OsRng.fill_bytes(&mut secret);
-    let state = Arc::new(AppState {
-        db: db.clone(),
-        secret,
-        limiter: RateLimiter::default(),
-    });
+    let state = AppState::new(db.clone(), secret);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -888,11 +883,7 @@ async fn cors_allows_only_configured_origins() {
         .connect(&app_url())
         .await
         .unwrap();
-    let state = Arc::new(AppState {
-        db,
-        secret: [0u8; 32],
-        limiter: RateLimiter::default(),
-    });
+    let state = AppState::new(db, [0u8; 32]);
     let router = sky_server::with_cors(sky_server::app(state), "http://localhost:8081");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -1031,4 +1022,497 @@ async fn registration_is_limited_per_ip_but_allows_a_shared_network() {
         .await;
     assert_eq!(s, 429, "{v}");
     assert!(v["retry_after"].as_u64().unwrap() > 0);
+}
+
+// ---- Phase 3: messaging ---------------------------------------------------------
+
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::Message as WsMsg;
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn pair(srv: &Srv) -> (User, User) {
+    let a = register(srv, "ma").await;
+    let b = register(srv, "mb").await;
+    srv.post(
+        "/v1/requests",
+        Some(&a.access),
+        json!({ "username": b.name }),
+    )
+    .await;
+    let id = srv.get("/v1/requests", &b.access).await.1["incoming"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        srv.post(
+            &format!("/v1/requests/{id}/accept"),
+            Some(&b.access),
+            json!({})
+        )
+        .await
+        .0,
+        200
+    );
+    (a, b)
+}
+
+async fn ws(srv: &Srv, token: &str) -> Ws {
+    let url = srv.base.replace("http://", "ws://") + "/v1/ws";
+    let (mut s, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    s.send(WsMsg::Text(
+        json!({ "type": "auth", "token": token }).to_string().into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next(&mut s).await.unwrap()["type"], "ready");
+    s
+}
+
+async fn next(s: &mut Ws) -> Option<Value> {
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_millis(1500), s.next()).await {
+            Ok(Some(Ok(WsMsg::Text(t)))) => return serde_json::from_str(t.as_str()).ok(),
+            Ok(Some(Ok(_))) => continue,
+            _ => return None,
+        }
+    }
+}
+
+async fn send(
+    srv: &Srv,
+    from: &User,
+    to: &str,
+    kind: &str,
+    body: &[u8],
+    ttl: i64,
+) -> (StatusCode, Value) {
+    srv.post(
+        "/v1/messages",
+        Some(&from.access),
+        json!({ "to": to, "kind": kind, "body": b64(body), "ttl": ttl }),
+    )
+    .await
+}
+
+async fn grant(srv: &Srv, who: &User, peer: &str, receipts: bool, typing: bool, active: bool) {
+    let (s, v) = srv
+        .call(
+            "PUT",
+            &format!("/v1/ghost/{peer}"),
+            Some(&who.access),
+            Some(json!({ "receipts": receipts, "typing": typing, "active": active })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+}
+
+#[tokio::test]
+async fn kx_keys_are_signed_by_the_device_and_only_for_connections() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let stranger = register(&srv, "kst").await;
+    let kx = b64(&[5u8; 32]);
+    let bad = b64(&new_key().sign(&msg(&["kx", &a.device, &kx])).to_bytes());
+    assert_eq!(
+        srv.call(
+            "PUT",
+            "/v1/keys",
+            Some(&a.access),
+            Some(json!({ "kx_public_key": kx, "signature": bad }))
+        )
+        .await
+        .0,
+        400
+    );
+    let sig = b64(&a.key.sign(&msg(&["kx", &a.device, &kx])).to_bytes());
+    assert_eq!(
+        srv.call(
+            "PUT",
+            "/v1/keys",
+            Some(&a.access),
+            Some(json!({ "kx_public_key": kx, "signature": sig }))
+        )
+        .await
+        .0,
+        200
+    );
+
+    let (s, v) = srv.get(&format!("/v1/keys/{}", a.name), &b.access).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["kx_public_key"], json!(kx));
+    assert_eq!(
+        v["public_key"],
+        json!(b64(a.key.verifying_key().as_bytes()))
+    );
+    // A connection can check the binding itself, without trusting the server.
+    let sigb: [u8; 64] =
+        sky_server::crypto::unb64_fixed(v["kx_signature"].as_str().unwrap()).unwrap();
+    assert!(sky_server::crypto::verify_ed25519(
+        a.key.verifying_key().as_bytes(),
+        &msg(&["kx", &a.device, &kx]),
+        &sigb
+    ));
+    assert_eq!(
+        srv.get(&format!("/v1/keys/{}", a.name), &stranger.access)
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        srv.get(&format!("/v1/keys/{}", b.name), &a.access).await.0,
+        409,
+        "no key published yet"
+    );
+}
+
+#[tokio::test]
+async fn relay_delivers_live_then_forgets_on_ack() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let stranger = register(&srv, "rst").await;
+    let mut wa = ws(&srv, &a.access).await;
+    let mut wb = ws(&srv, &b.access).await;
+
+    assert_eq!(
+        send(&srv, &stranger, &b.name, "message", b"x", 60).await.0,
+        404,
+        "strangers can't message"
+    );
+    let (s, v) = send(&srv, &a, &b.name, "message", b"ciphertext-1", 3600).await;
+    assert_eq!(s, 200, "{v}");
+    let id = v["id"].as_str().unwrap().to_owned();
+
+    let f = next(&mut wb).await.expect("pushed live");
+    assert_eq!(
+        (f["type"].clone(), f["from"].clone(), f["kind"].clone()),
+        (json!("envelope"), json!(a.name), json!("message"))
+    );
+    assert_eq!(f["body"], json!(b64(b"ciphertext-1")));
+    assert!(f["expires_at"].as_i64().unwrap() - f["sent_at"].as_i64().unwrap() >= 3_599_000);
+
+    // Still queued until acknowledged; the sender can't read it back.
+    assert_eq!(
+        srv.get("/v1/messages", &b.access).await.1["envelopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        srv.get("/v1/messages", &a.access).await.1["envelopes"],
+        json!([])
+    );
+
+    wb.send(WsMsg::Text(
+        json!({ "type": "ack", "ids": [id] }).to_string().into(),
+    ))
+    .await
+    .unwrap();
+    let d = next(&mut wa).await.expect("delivered signal");
+    assert_eq!(
+        (d["type"].clone(), d["id"].clone()),
+        (json!("delivered"), json!(id))
+    );
+    assert_eq!(
+        srv.get("/v1/messages", &b.access).await.1["envelopes"],
+        json!([]),
+        "gone after ack"
+    );
+
+    // Offline recipient: stays queued, fetched later, acked over REST.
+    drop(wb);
+    send(&srv, &a, &b.name, "message", b"later", 3600).await;
+    let (_, v) = srv.get("/v1/messages", &b.access).await;
+    let later = v["envelopes"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        srv.post(
+            "/v1/messages/ack",
+            Some(&b.access),
+            json!({ "ids": [later] })
+        )
+        .await
+        .1["deleted"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn relay_rejects_bad_sizes_ttls_and_unauthenticated_sockets() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    assert_eq!(
+        send(&srv, &a, &b.name, "message", b"x", 4).await.0,
+        400,
+        "below 5 s"
+    );
+    assert_eq!(
+        send(&srv, &a, &b.name, "message", b"x", 7 * 24 * 3600 + 1)
+            .await
+            .0,
+        400,
+        "above 7 days"
+    );
+    assert_eq!(
+        send(&srv, &a, &b.name, "message", &vec![0u8; 64 * 1024 + 1], 60)
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        send(&srv, &a, &b.name, "message", &vec![0u8; 64 * 1024], 60)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(send(&srv, &a, &b.name, "plaintext", b"x", 60).await.0, 400);
+
+    let url = srv.base.replace("http://", "ws://") + "/v1/ws";
+    let (mut s, _) = tokio_tungstenite::connect_async(url.clone()).await.unwrap();
+    s.send(WsMsg::Text(
+        json!({ "type": "auth", "token": "sky_at_forged" })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next(&mut s).await.unwrap()["error"], "unauthorized");
+    let (mut s, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    s.send(WsMsg::Text(json!({ "type": "ping" }).to_string().into()))
+        .await
+        .unwrap();
+    assert_eq!(next(&mut s).await.unwrap()["error"], "auth_required");
+}
+
+#[tokio::test]
+async fn expired_envelopes_are_never_delivered_and_are_purged() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    send(&srv, &a, &b.name, "message", b"fleeting", 5).await;
+    assert_eq!(
+        srv.get("/v1/messages", &b.access).await.1["envelopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(5200)).await;
+    assert_eq!(
+        srv.get("/v1/messages", &b.access).await.1["envelopes"],
+        json!([])
+    );
+    sky_server::sweep(&srv.db).await.unwrap();
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM envelopes WHERE expires_at <= now()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "purged from the database, not just hidden");
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn ghost_mode_receipts_and_typing_need_both_sides() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let mut wa = ws(&srv, &a.access).await;
+    let mut wb = ws(&srv, &b.access).await;
+
+    // Defaults: nothing allowed. A receipt is silently dropped, typing isn't forwarded.
+    let (s, v) = send(&srv, &b, &a.name, "receipt", b"r1", 3600).await;
+    assert_eq!((s, v.get("id").is_none()), (StatusCode::OK, true));
+    wb.send(WsMsg::Text(
+        json!({ "type": "typing", "to": a.name, "on": true })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    assert!(next(&mut wa).await.is_none(), "nothing reaches A");
+
+    // Only one side allows it: still nothing.
+    grant(&srv, &b, &a.name, true, true, false).await;
+    send(&srv, &b, &a.name, "receipt", b"r2", 3600).await;
+    wb.send(WsMsg::Text(
+        json!({ "type": "typing", "to": a.name, "on": true })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    assert!(next(&mut wa).await.is_none());
+
+    // Both sides: receipts and typing flow.
+    grant(&srv, &a, &b.name, true, true, false).await;
+    send(&srv, &b, &a.name, "receipt", b"r3", 3600).await;
+    let r = next(&mut wa).await.unwrap();
+    assert_eq!(
+        (r["kind"].clone(), r["body"].clone()),
+        (json!("receipt"), json!(b64(b"r3")))
+    );
+    wb.send(WsMsg::Text(
+        json!({ "type": "typing", "to": a.name, "on": true })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let t = next(&mut wa).await.unwrap();
+    assert_eq!(
+        (t["type"].clone(), t["from"].clone(), t["on"].clone()),
+        (json!("typing"), json!(b.name), json!(true))
+    );
+    assert_eq!(
+        srv.get("/v1/messages", &a.access).await.1["envelopes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "only the allowed receipt was stored"
+    );
+
+    // Removing the connection wipes the grants.
+    srv.call(
+        "DELETE",
+        &format!("/v1/connections/{}", a.name),
+        Some(&b.access),
+        None,
+    )
+    .await;
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM ghost_grants g JOIN accounts a ON a.id = g.owner WHERE a.username = ANY($1)")
+        .bind(vec![a.name.clone(), b.name.clone()])
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn active_status_only_for_close_circle_and_only_while_connected() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    assert_eq!(
+        srv.get("/v1/active", &a.access).await.1["active"],
+        json!([])
+    );
+    let wb = ws(&srv, &b.access).await;
+    assert_eq!(
+        srv.get("/v1/active", &a.access).await.1["active"],
+        json!([]),
+        "online but A isn't in B's Close Circle"
+    );
+    grant(&srv, &b, &a.name, false, false, true).await;
+    assert_eq!(
+        srv.get("/v1/active", &a.access).await.1["active"],
+        json!([b.name])
+    );
+    assert_eq!(
+        srv.get("/v1/active", &b.access).await.1["active"],
+        json!([]),
+        "not reciprocal: A didn't add B"
+    );
+    drop(wb);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        srv.get("/v1/active", &a.access).await.1["active"],
+        json!([]),
+        "gone the moment B leaves"
+    );
+}
+
+#[tokio::test]
+async fn encrypted_blobs_reach_only_the_two_parties() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let c = register(&srv, "bc").await;
+    let put = |to: String, data: Vec<u8>| {
+        srv.http
+            .post(format!("{}/v1/blobs?to={to}&ttl=3600", srv.base))
+            .bearer_auth(&a.access)
+            .body(data)
+            .send()
+    };
+    let r = put(b.name.clone(), b"opaque-voice".to_vec()).await.unwrap();
+    assert_eq!(r.status(), 200);
+    let id = r.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for (who, code) in [(&b, 200), (&a, 200), (&c, 404)] {
+        let r = srv
+            .http
+            .get(format!("{}/v1/blobs/{id}", srv.base))
+            .bearer_auth(&who.access)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), code);
+        if code == 200 {
+            assert_eq!(r.headers()["cache-control"], "no-store");
+            assert_eq!(&r.bytes().await.unwrap()[..], b"opaque-voice");
+        }
+    }
+    assert_eq!(
+        put(c.name.clone(), b"x".to_vec()).await.unwrap().status(),
+        404,
+        "strangers can't receive"
+    );
+    assert_eq!(
+        put(b.name.clone(), vec![0u8; 2 * 1024 * 1024 + 1])
+            .await
+            .unwrap()
+            .status(),
+        413
+    );
+}
+
+#[tokio::test]
+async fn recovery_closes_the_old_phones_socket() {
+    let srv = server().await;
+    let (a, _b) = pair(&srv).await;
+    let mut old = ws(&srv, &a.access).await;
+    let (s, _, _) = recover(&srv, &a.name, &a.recovery, None).await;
+    assert_eq!(s, 200);
+    assert_eq!(next(&mut old).await.unwrap()["type"], "revoked");
+}
+
+#[tokio::test]
+async fn rls_keeps_envelopes_from_their_own_sender() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    send(&srv, &a, &b.name, "message", b"secret-ish", 3600).await;
+    let id_of = |n: String| {
+        let db = srv.db.clone();
+        async move {
+            sqlx::query_scalar::<_, uuid::Uuid>("SELECT id FROM accounts WHERE username = $1")
+                .bind(n)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    let (ida, idb) = (id_of(a.name.clone()).await, id_of(b.name.clone()).await);
+    let mut tx = sky_server::db::begin_as(&srv.db, ida).await.unwrap();
+    let seen: i64 = sqlx::query_scalar("SELECT count(*) FROM envelopes")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(seen, 0, "sender can't read what it queued");
+    let forged = sqlx::query("INSERT INTO envelopes (id, recipient, sender, kind, body, expires_at) VALUES ($1, $2, $2, 'message', 'x', now())")
+        .bind(uuid::Uuid::new_v4())
+        .bind(ida)
+        .execute(&mut *tx)
+        .await;
+    assert!(forged.is_ok(), "own row is fine");
+    let spoof = sqlx::query("INSERT INTO envelopes (id, recipient, sender, kind, body, expires_at) VALUES ($1, $2, $3, 'message', 'x', now())")
+        .bind(uuid::Uuid::new_v4())
+        .bind(ida)
+        .bind(idb)
+        .execute(&mut *tx)
+        .await;
+    assert!(spoof.is_err(), "can't send as someone else");
+    tx.rollback().await.unwrap();
 }
