@@ -61,7 +61,7 @@ reset on relaunch until the encrypted DB (Phase 4).
 | Other limits | **Keep** as in `server/README.md` | Directory 30/min/device, pairing 5 misses/10 min, recovery 10/hour/IP plus doubling backoff. Each is tested. |
 
 ### Open questions for review
-1. **libsignal is AGPL-3.0** (ADR-002), still open and needed before Phase 4.
+1. ~~libsignal licence~~: **decided, SKY is AGPL-3.0-only** (ADR-013).
 2. GIF provider (Phase 6), still open.
 3. Hosting: Phase 3 needs a real deployment (TLS, managed Postgres, secrets). Where?
 
@@ -97,4 +97,4 @@ Nothing is encrypted, persisted or sent over the network. Lock screens and Vault
 any PIN. Unbuilt features open a phase sheet that says what they will do and when.
 
 ### Phase 1 open questions
-Backend language: resolved, Rust (ADR-008). libsignal licence and GIF provider: still open (above).
+Backend language: resolved, Rust (ADR-008). libsignal licence: resolved, AGPL-3.0-only (ADR-013). GIF provider: still open (above).

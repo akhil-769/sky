@@ -47,3 +47,7 @@ preview keeps your identity in memory only, so a reload signs you out.
 ## Principles
 No phone number, email or real name. No permissions at setup. Messages fade after 24 h.
 Ghost Mode for everyone. No homemade crypto. No claim without an implementation and a test.
+
+## License
+[AGPL-3.0-only](LICENSE). SKY uses [libsignal](https://github.com/signalapp/libsignal) for
+end-to-end encryption, which is AGPL too. See ADR-013 in `docs/security/DECISIONS.md`.

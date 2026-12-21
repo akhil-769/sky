@@ -19,14 +19,13 @@ Config plugins keep native config reviewable (`app.json`), with no hand-edited n
 - Cost: two protocols to maintain and audit. Mitigated by a single `crypto/` module with
   one envelope format and shared key-storage code.
 **Constraints to track:**
-- libsignal is **AGPL-3.0**. Shipping it means SKY's client must be AGPL-compatible
-  (open source), or a different audited library must be chosen. **This needs a product
-  and legal decision before Phase 4.**
+- libsignal is **AGPL-3.0**. **Decided 2026-12-21 by the project owner: SKY is licensed
+  AGPL-3.0-only** (client and server, `LICENSE`), so libsignal can be used as is. See ADR-013.
 - libsignal ships Swift and Java/Kotlin bindings, not React Native ones: we need an Expo
   native module wrapping them.
 - OpenMLS (MIT) needs UniFFI-generated Kotlin/Swift bindings; maturity of mobile bindings
   must be evaluated in Phase 9.
-**Revisit if:** the AGPL constraint is unacceptable, or MLS mobile bindings mature enough
+**Revisit if:** MLS mobile bindings mature enough
 to make a single protocol cheaper to audit.
 
 ## ADR-003 — App state stays in memory until the encrypted DB (amended in Phase 2)
@@ -103,3 +102,31 @@ because a QR token is long-lived and can be screenshotted or forwarded. Redeemin
 pairing code connects both people at once, because the code is shown in person, lasts
 5 minutes and works once. Both paths respect blocks and preview the owner (SKY ID)
 before anything is sent.
+
+## ADR-013 — SKY is AGPL-3.0-only
+**Decision (project owner, 2026-12-21):** the whole repository, both the app and the
+server, is licensed **AGPL-3.0-only**. This lets the client ship libsignal (AGPL-3.0)
+without a commercial licence.
+**Why:**
+- libsignal is the most audited 1:1 protocol library available. Swapping it out to
+  avoid the licence would cost security.
+- Public source supports the spec's rule of "no claim without an implementation and a
+  test": anyone can check the privacy claims.
+- Signal licenses its own app and server the same way.
+**Obligations:**
+- Anyone who receives the app, or who uses a modified server over a network, must be
+  able to get the matching source code. **Before the first public release, the
+  repository (or a release mirror) must be public.** The app should link to that source,
+  for example from Settings → About.
+- Every dependency must be AGPL-compatible. Checked on 2026-12-21:
+  - npm (shipped) and Rust are almost all permissive: MIT, ISC, BSD-2/3, Apache-2.0,
+    BlueOak, Unlicense, Zlib, Unicode-3.0, CC0 and 0BSD.
+  - There are 3 MPL-2.0 packages, which are compatible.
+  - Fonts are OFL-1.1.
+  - Tooling and data licences (CC-BY-4.0, Python-2.0) are permissive.
+  - Nothing proprietary or GPL-incompatible. New dependencies must be checked. GPL-incompatible
+  licences, such as proprietary SDKs and some "source-available" licences, are not
+  allowed.
+- Contributions are accepted under the same licence.
+**Not legal advice:** before release, have a lawyer confirm the app-store distribution
+terms and how the obligations above are met.
