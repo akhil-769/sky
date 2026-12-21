@@ -3,7 +3,7 @@
  *
  * Android: Signal's AAR ships a second, test-only native library
  * (libsignal_jni_testing.so, about 80 MB per ABI). Signal's own app drops it,
- * and so do we.
+ * and so do we. It also needs core library desugaring, which is switched on here.
  *
  * iOS (UNTESTED, no macOS in SKY's CI yet): LibSignalClient is not on the
  * CocoaPods trunk, so the Podfile takes it from Signal's repository at the
@@ -14,6 +14,7 @@
 const { withAppBuildGradle, withPodfile } = require('expo/config-plugins');
 
 const LIBSIGNAL_TAG = 'v0.86.5';
+const DESUGAR = '2.1.5';
 const MARK = '// sky-signal: drop libsignal test library';
 
 function withAndroid(config) {
@@ -21,9 +22,15 @@ function withAndroid(config) {
     if (!c.modResults.contents.includes(MARK)) {
       c.modResults.contents = c.modResults.contents.replace(
         /\nandroid\s*\{/,
-        `\nandroid {\n    ${MARK}\n    packaging { jniLibs { excludes += ['**/libsignal_jni_testing.so'] } }`,
+        `\nandroid {\n    ${MARK}\n    packaging { jniLibs { excludes += ['**/libsignal_jni_testing.so'] } }\n    compileOptions { coreLibraryDesugaringEnabled true }`,
       );
       if (!c.modResults.contents.includes(MARK)) throw new Error('sky-signal: could not find the android block in app/build.gradle');
+      // libsignal's AAR requires Java library desugaring (java.time etc. on older Android).
+      c.modResults.contents = c.modResults.contents.replace(
+        /\ndependencies\s*\{/,
+        `\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:${DESUGAR}'`,
+      );
+      if (!c.modResults.contents.includes('coreLibraryDesugaring')) throw new Error('sky-signal: could not find the dependencies block in app/build.gradle');
     }
     return c;
   });
