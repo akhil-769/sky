@@ -7,7 +7,7 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 1 | Product design: brand, design system, navigation, onboarding, all main screens, interactive prototype | Done, reviewed |
 | 2 | Identity: device keys, username service, SKY ID, QR, pairing, requests, CI security pipeline | Done, reviewed |
 | 3 | Messaging: real-time 1:1 over WebSockets, replies, reactions, voice notes, Ghost Mode server rules | **Done: awaiting review** |
-| 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | |
+| 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | **Part 1 done: awaiting review** (see below) |
 | 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | |
 | 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | |
 | 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | |
@@ -15,6 +15,42 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 9 | Groups: MLS, invites, roles, group safety | |
 | 10 | Key transparency, backend hardening | |
 | 11 | Testing & release: MASTG/MobSF, pen test, independent crypto audit, bug bounty | |
+
+## Phase 4, part 1 (review checkpoint)
+
+| Deliverable | Where |
+|---|---|
+| Signal protocol on Signal's libsignal 0.86, stateless core | `src/features/security/signal/`, ADR-017 |
+| Android native module (Kotlin, tested) + iOS (Swift, **untested**) | `modules/sky-signal/` |
+| Key directory: identity bound to the device key, one-time prekeys handed out once | `server/migrations/0004_signal.sql`, `server/src/routes/signal.rs` |
+| Sends must name the recipient's live devices (`device_mismatch`) | `routes/messaging.rs`, `signalSend.ts` |
+| Safety numbers (60 digits, QR scan), key-change notices, approval for verified people | `safety/[name].tsx`, `MessengerProvider.tsx` |
+| Signed-prekey rotation, prekey top-up | `manager.ts` (`maintain`) |
+| SQLCipher database: Signal state, real chats and settings survive restarts | `encryptedDb.ts`, `src/state/persist.ts`, `Persistence.tsx` |
+| Interim NaCl box removed (ADR-014 superseded) | |
+
+### How it was verified
+- **Contract tests** on Node's libsignal, and again through the native bridge's JSON format.
+- **Kotlin on the JVM (CI `signal-native`):** the same contract tests; decrypts sessions
+  Node started, starts sessions Node decrypts, same safety numbers; replays every bridge
+  call from the Jest run.
+- **Two real clients through the real server (CI):** messages both ways, the server never
+  holds plaintext, and a restore on a new phone triggers `device_mismatch` → fresh keys →
+  identity-change notice.
+- **Android app built in CI** (prebuild + Gradle), and the APK is checked to ship
+  libsignal without its test-only library.
+- Fixed on the way: incoming messages were acknowledged (deleted) even while offline.
+
+### Not done yet in Phase 4
+- **Sealed sender** (hide the sender from the relay): needs server-issued sender
+  certificates.
+- **Multi-device linking and transfer**, and the security alerts that go with it
+  (new device, revocation, recovery shown on every linked device).
+- **Certificate pinning.**
+- **iOS:** the Swift module has never been compiled; it needs a Mac to build and pass
+  the same interop and replay tests.
+- **On a phone:** neither platform has run on a real device yet.
+- Signal retry receipts (a message that fails to decrypt is dropped, not re-requested).
 
 ## Phase 3 deliverables
 
@@ -85,8 +121,7 @@ run as **one instance**.
 
 ### Open questions for review
 1. ~~Hosting~~: **A, one EU VM** (ADR-016). Provider, region and domain are yours to pick.
-2. Message keeping: memory-only until Phase 4 means closing SKY loses chats. Acceptable
-   for now, or should Phase 4's encrypted database come first?
+2. ~~Message keeping~~: real chats are now kept in the encrypted database until they expire.
 3. GIF provider (Phase 6), still open.
 
 ## Phase 2 deliverables
