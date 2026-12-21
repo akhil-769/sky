@@ -8,7 +8,7 @@ import { useTheme } from '@/ui/theme/ThemeProvider';
 
 const ASKED = [
   { name: 'Notifications', when: 'Only when you turn on notifications or Remote Vibe', why: 'Content-free wake-ups so SKY can fetch and decrypt new messages' },
-  { name: 'Camera', when: 'Only when you tap SKY Camera or live QR scan', why: 'Taking photos and scanning codes. Never in the background' },
+  { name: 'Camera', when: 'Only when you tap “Scan with camera” (and later, SKY Camera)', why: 'Scanning a friend’s SKY QR. Never in the background. Pasting a link works without it' },
   { name: 'Microphone', when: 'Only when you tap record on a voice note', why: 'Recording voice notes. Never in the background' },
 ];
 const NEVER = ['Contacts', 'Location', 'Your whole photo library or storage', 'Phone number or SIM', 'Advertising ID'];
@@ -25,7 +25,7 @@ export default function Permissions() {
         <View key={p.name} style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 4 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <T v="h3">{p.name}</T>
-            <Tag kind="live" text="Never requested" />
+            <Tag kind="live" text="Only on tap" />
           </View>
           <T v="small"><T v="small" muted>When · </T>{p.when}</T>
           <T v="small"><T v="small" muted>Why · </T>{p.why}</T>
@@ -39,7 +39,7 @@ export default function Permissions() {
         </View>
       ))}
       {Platform.OS !== 'web' ? <Button label="Open system settings" variant="ghost" full icon="chevron" style={{ marginTop: 20 }} onPress={() => { Linking.openSettings().catch(() => {}); }} /> : null}
-      <T v="small" muted style={{ marginTop: 14 }}>The phase 1 build declares only the Vibration permission on Android, and Android backups are disabled.</T>
+      <T v="small" muted style={{ marginTop: 14 }}>On Android SKY declares only Vibration and Camera, and Camera is asked for only when you scan. Microphone, contacts, location and storage are blocked in the build. Android backups are disabled.</T>
     </Screen>
   );
 }

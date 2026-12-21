@@ -875,6 +875,51 @@ async fn account_deletion_removes_everything() {
     assert_eq!(v["available"], true);
 }
 
+#[tokio::test]
+async fn cors_allows_only_configured_origins() {
+    let db = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&app_url())
+        .await
+        .unwrap();
+    let state = Arc::new(AppState {
+        db,
+        secret: [0u8; 32],
+        limiter: RateLimiter::default(),
+    });
+    let router = sky_server::with_cors(sky_server::app(state), "http://localhost:8081");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let http = reqwest::Client::new();
+    let preflight = |origin: &'static str| {
+        http.request(reqwest::Method::OPTIONS, format!("{base}/v1/me"))
+            .header("Origin", origin)
+            .header("Access-Control-Request-Method", "GET")
+            .header("Access-Control-Request-Headers", "authorization")
+            .send()
+    };
+    let ok = preflight("http://localhost:8081").await.unwrap();
+    assert_eq!(
+        ok.headers().get("access-control-allow-origin").unwrap(),
+        "http://localhost:8081"
+    );
+    assert!(
+        ok.headers()
+            .get("access-control-allow-credentials")
+            .is_none()
+    );
+    let evil = preflight("https://evil.example").await.unwrap();
+    assert!(evil.headers().get("access-control-allow-origin").is_none());
+}
+
 /// The database itself refuses cross-account access, even if a handler forgot a
 /// WHERE clause: this talks to Postgres directly as the runtime role.
 #[tokio::test]

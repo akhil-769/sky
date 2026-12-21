@@ -5,6 +5,7 @@
 //!   MIGRATE_DATABASE_URL   optional; if set, migrations run first as the schema owner
 //!   SKY_SERVER_SECRET      32 bytes, base64url; HMAC key for pairing codes (required)
 //!   SKY_BIND               listen address, default 127.0.0.1:8787
+//!   SKY_CORS_ORIGINS       optional, exact origins for the web preview, comma-separated
 //!   RUST_LOG               tracing filter, default "info"
 
 use std::net::SocketAddr;
@@ -64,9 +65,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse()?;
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(%bind, "sky-server listening");
+    let router = sky_server::with_cors(
+        app(state),
+        &std::env::var("SKY_CORS_ORIGINS").unwrap_or_default(),
+    );
     axum::serve(
         listener,
-        app(state).into_make_service_with_connect_info::<SocketAddr>(),
+        router.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;

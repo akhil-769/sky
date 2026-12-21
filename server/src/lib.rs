@@ -49,6 +49,32 @@ pub fn app(state: Shared) -> Router {
         .with_state(state)
 }
 
+/// CORS for the browser preview only (native apps don't send Origin). Exact
+/// origins from SKY_CORS_ORIGINS, comma-separated; no wildcard, no credentials.
+pub fn with_cors(router: Router, origins: &str) -> Router {
+    use axum::http::{HeaderValue, Method, header};
+    use tower_http::cors::CorsLayer;
+    let list: Vec<HeaderValue> = origins
+        .split(',')
+        .filter_map(|o| HeaderValue::from_str(o.trim()).ok())
+        .collect();
+    if list.is_empty() {
+        return router;
+    }
+    router.layer(
+        CorsLayer::new()
+            .allow_origin(list)
+            .allow_methods([
+                Method::GET,
+                Method::POST,
+                Method::PATCH,
+                Method::PUT,
+                Method::DELETE,
+            ])
+            .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]),
+    )
+}
+
 /// Logs method, route template, status and latency. Deliberately not the concrete
 /// path (it can hold usernames or codes), headers (tokens) or bodies.
 async fn access_log(req: Request, next: Next) -> Response {

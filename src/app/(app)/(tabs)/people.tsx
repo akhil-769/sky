@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useActions, useAppState, useContactName } from '@/state/store';
 import { validateUsername } from '@/features/identity/username';
-import { SAMPLE_DIRECTORY } from '@/data/sample';
-import { DEFAULT_AVATAR } from '@/features/avatar/config';
+import { DEFAULT_AVATAR, sanitizeAvatar } from '@/features/avatar/config';
+import { useSkyApi } from '@/features/identity/api';
+import type { ConnectionRequest, Profile } from '@/features/identity/types';
+import { ApiError, describeError } from '@/net/api';
 import { Screen } from '@/ui/components/Screen';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
@@ -26,16 +28,38 @@ export default function People() {
   const sheet = useSheet();
   const now = useNow(30_000);
   const [q, setQ] = useState('');
-  const [result, setResult] = useState<null | { kind: 'found'; username: string } | { kind: 'none' } | { kind: 'invalid'; reason: string }>(null);
+  const api = useSkyApi();
+  const [result, setResult] = useState<null | { kind: 'found'; profile: Profile } | { kind: 'none' } | { kind: 'invalid' | 'error'; reason: string }>(null);
+  const [connections, setConnections] = useState<Profile[]>([]);
+  const [incoming, setIncoming] = useState<ConnectionRequest[]>([]);
+  const [outgoing, setOutgoing] = useState<ConnectionRequest[]>([]);
+
+  const refresh = useCallback(() => {
+    api.connections().then((r) => setConnections(r.connections)).catch(() => {});
+    api.requests().then((r) => { setIncoming(r.incoming); setOutgoing(r.outgoing); }).catch(() => {});
+  }, [api]);
+  useFocusEffect(refresh);
 
   const friends = Object.values(state.contacts).filter((c) => c.relationship === 'friend');
-  const pending = Object.values(state.contacts).filter((c) => c.relationship === 'requested');
 
-  const search = () => {
+  const search = async () => {
     const v = validateUsername(q);
     if (!v.ok) return setResult({ kind: 'invalid', reason: v.reason });
     // Exact match only: no prefixes, no suggestions, no "people you may know".
-    setResult(SAMPLE_DIRECTORY.includes(v.normalized) ? { kind: 'found', username: v.normalized } : { kind: 'none' });
+    try {
+      setResult({ kind: 'found', profile: await api.directory(v.normalized) });
+    } catch (e) {
+      setResult(e instanceof ApiError && e.status === 404 ? { kind: 'none' } : { kind: 'error', reason: describeError(e) });
+    }
+  };
+  const request = async (p: Profile) => {
+    try {
+      const r = await api.sendRequest(p.username);
+      setResult({ kind: 'found', profile: { ...r, request: r.status === 'sent' ? 'outgoing' : 'none' } });
+      refresh();
+    } catch (e) {
+      setResult({ kind: 'error', reason: describeError(e) });
+    }
   };
 
   const openFriend = (id: string) => {
@@ -67,10 +91,10 @@ export default function People() {
             <T v="h3">Pairing code</T>
             <T v="small" muted>Expires in 5 min</T>
           </Press>
-          <Press onPress={() => router.push('/requests')} accessibilityLabel={`Requests, ${state.requests.length}`} scaleTo={0.97}
+          <Press onPress={() => router.push('/requests')} accessibilityLabel={`Requests, ${incoming.length + state.requests.length}`} scaleTo={0.97}
             style={{ flex: 1, backgroundColor: t.accent2, borderRadius: radius.l, padding: 14, justifyContent: 'space-between', flexDirection: 'row', alignItems: 'flex-end' }}>
             <T v="h3" color={t.onAccent2}>Requests</T>
-            <T v="h1" color={t.onAccent2} style={{ fontSize: 34, lineHeight: 34 }}>{state.requests.length}</T>
+            <T v="h1" color={t.onAccent2} style={{ fontSize: 34, lineHeight: 34 }}>{incoming.length + state.requests.length}</T>
           </Press>
         </View>
       </View>
@@ -82,37 +106,55 @@ export default function People() {
       </View>
       {result?.kind === 'found' ? (
         <View style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: radius.m, backgroundColor: t.surface }}>
-          <ContactAvatar avatar={Object.values(state.contacts).find((c) => c.username === result.username)?.avatar ?? DEFAULT_AVATAR} size={48} />
-          <View style={{ flex: 1 }}><T v="bodyStrong">@{result.username}</T><T v="small" muted>Only what they allow strangers to see</T></View>
-          {Object.values(state.contacts).some((c) => c.username === result.username && c.relationship !== 'none') ? <Tag kind="live" text="Requested" /> : (
-            <Button label="Request" size="s" onPress={() => {
-              const existing = Object.values(state.contacts).find((c) => c.username === result.username);
-              a.addContactRequest(existing ?? { id: `c_${result.username}`, username: result.username, displayName: result.username, avatar: DEFAULT_AVATAR, relationship: 'requested', vibe: { enabledByMe: false, enabledByThem: false, theirAudience: 'friends', mutedByThem: false } });
-            }} />
-          )}
+          <ContactAvatar avatar={avatarOf(result.profile)} size={48} />
+          <View style={{ flex: 1 }}>
+            <T v="bodyStrong">{result.profile.display_name ?? `@${result.profile.username}`}</T>
+            <T v="small" muted>{result.profile.display_name ? `@${result.profile.username} · ` : ''}{result.profile.sky_id}</T>
+          </View>
+          {result.profile.connected ? <Tag kind="live" text="Connected" />
+            : result.profile.request === 'outgoing' ? <Tag kind="live" text="Requested" />
+            : result.profile.request === 'incoming' ? <Button label="Accept" size="s" onPress={() => request(result.profile)} />
+            : result.profile.username === state.me.username ? <Tag kind="planned" text="That’s you" />
+            : <Button label="Request" size="s" onPress={() => request(result.profile)} />}
         </View>
       ) : result?.kind === 'none' ? (
         <T v="small" muted style={{ marginTop: 10 }}>No exact match. SKY never suggests similar names, which makes it hard to scrape. They may also have turned off discovery.</T>
-      ) : result?.kind === 'invalid' ? <T v="small" color={t.danger} style={{ marginTop: 10 }}>{result.reason}</T> : (
-        <T v="small" muted style={{ marginTop: 10 }}>Prototype directory. Try “rin.rin”. Lookups will be rate-limited on the server (Phase 2).</T>
+      ) : result?.kind === 'invalid' || result?.kind === 'error' ? <T v="small" color={t.danger} style={{ marginTop: 10 }}>{result.reason}</T> : (
+        <T v="small" muted style={{ marginTop: 10 }}>Type their exact username. The server allows only a few lookups a minute, so nobody can crawl the directory.</T>
       )}
 
-      {pending.length ? (
+      {outgoing.length ? (
         <>
           <SectionLabel n="02">Waiting on them</SectionLabel>
-          {pending.map((c) => (
-            <View key={c.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderColor: t.line }}>
-              <ContactAvatar avatar={c.avatar} size={42} />
-              <T v="bodyStrong" style={{ flex: 1 }}>@{c.username}</T>
-              <Tag kind="prototype" text="Requested" />
+          {outgoing.map((r) => (
+            <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderColor: t.line }}>
+              <ContactAvatar avatar={avatarOf(r.profile)} size={42} />
+              <T v="bodyStrong" style={{ flex: 1 }}>@{r.profile.username}</T>
+              <Button label="Cancel" size="s" variant="ghost" onPress={() => { api.dropRequest(r.id).then(refresh).catch(() => {}); }} />
             </View>
           ))}
         </>
       ) : null}
 
+      <SectionLabel n="·">Connections</SectionLabel>
+      {connections.length === 0 ? (
+        <T v="small" muted style={{ marginTop: 10 }}>Nobody yet. Share your QR, swap a pairing code, or look someone up.</T>
+      ) : connections.map((p) => (
+        <Press key={p.username} onPress={() => sheet.sheet({ title: p.display_name ?? `@${p.username}`, render: (close) => <ConnectionSheet p={p} close={close} onChange={refresh} /> })}
+          scaleTo={0.985} accessibilityLabel={`${p.display_name ?? p.username}, @${p.username}`}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderBottomWidth: 1, borderColor: t.line }}>
+          <ContactAvatar avatar={avatarOf(p)} size={48} />
+          <View style={{ flex: 1 }}>
+            <T v="h3">{p.display_name ?? `@${p.username}`}</T>
+            <T v="small" muted>@{p.username} · {p.sky_id}</T>
+          </View>
+          <Icon name="chevron" color={t.textMuted} size={18} />
+        </Press>
+      ))}
+
       {state.groupInvites.length ? (
         <>
-          <SectionLabel n={pending.length ? '03' : '02'}>Group invites</SectionLabel>
+          <SectionLabel n={outgoing.length ? '03' : '02'}>Group invites</SectionLabel>
           {state.groupInvites.map((g) => (
             <View key={g.id} style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
               <View>
@@ -128,7 +170,10 @@ export default function People() {
         </>
       ) : null}
 
-      <SectionLabel n="·">Friends</SectionLabel>
+      <SectionLabel n="·">Demo friends</SectionLabel>
+      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 8 }}>
+        <Tag kind="prototype" /><T v="small" muted style={{ flex: 1 }}>Sample people for trying chats. Real end-to-end encrypted chats with connections arrive in Phase 4.</T>
+      </View>
       {friends.map((c) => (
         <Press key={c.id} onPress={() => openFriend(c.id)} scaleTo={0.985} accessibilityLabel={`${nameOf(c.id)}, @${c.username}`}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderBottomWidth: 1, borderColor: t.line }}>
@@ -144,6 +189,40 @@ export default function People() {
         </Press>
       ))}
     </Screen>
+  );
+}
+
+const avatarOf = (p: Profile) => (p.avatar ? sanitizeAvatar(p.avatar) : DEFAULT_AVATAR);
+
+function ConnectionSheet({ p, close, onChange }: { p: Profile; close: () => void; onChange: () => void }) {
+  const { t } = useTheme();
+  const api = useSkyApi();
+  const [confirm, setConfirm] = useState<'remove' | 'block' | null>(null);
+  const run = (fn: () => Promise<unknown>) => { fn().then(() => { onChange(); close(); }).catch(() => {}); };
+  return (
+    <View style={{ gap: 14 }}>
+      <T v="small" muted>@{p.username}</T>
+      <View style={{ padding: 14, borderRadius: radius.m, backgroundColor: t.surfaceAlt, gap: 4 }}>
+        <T v="label" muted>SKY ID</T>
+        <T v="mono" selectable>{p.sky_id}</T>
+        <T v="small" muted>Compare it in person to be sure it’s really them. Full safety-number checks come with encrypted chats.</T>
+      </View>
+      {p.bio ? <T>{p.bio}</T> : null}
+      {confirm ? (
+        <View style={{ gap: 8 }}>
+          <T v="bodyStrong">{confirm === 'block' ? `Block @${p.username}? They won’t be told, and they won’t be able to find or request you.` : `Remove @${p.username}? You can reconnect later.`}</T>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Button label={confirm === 'block' ? 'Block' : 'Remove'} size="m" variant="danger" onPress={() => run(() => (confirm === 'block' ? api.block(p.username) : api.removeConnection(p.username)))} />
+            <Button label="Keep" size="m" variant="ghost" onPress={() => setConfirm(null)} />
+          </View>
+        </View>
+      ) : (
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Button label="Remove" size="m" variant="ghost" onPress={() => setConfirm('remove')} />
+          <Button label="Block" size="m" variant="danger" onPress={() => setConfirm('block')} />
+        </View>
+      )}
+    </View>
   );
 }
 

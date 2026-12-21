@@ -1,7 +1,7 @@
 import { Redirect } from 'expo-router';
-import { useAppState } from '@/state/store';
+import { useSession } from '@/features/identity/session';
 
 export default function Index() {
-  const { onboarded } = useAppState();
-  return <Redirect href={onboarded ? '/chats' : '/onboarding'} />;
+  const { status } = useSession();
+  return <Redirect href={status === 'signedIn' ? '/chats' : '/onboarding'} />;
 }

@@ -141,6 +141,8 @@ mod tests {
         assert_eq!(id, sky_id(&[7u8; 32]));
         assert_ne!(id, sky_id(&[8u8; 32]));
         assert_eq!(id.len(), 18);
+        // Shared vector with __tests__/identity.test.ts (computed independently in Python).
+        assert_eq!(id, "SKY-S5G0-R061-ZC1Y");
         assert!(id.starts_with("SKY-"));
     }
 

@@ -1,14 +1,28 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { DEFAULT_AVATAR, type AvatarConfig } from '@/features/avatar/config';
+import type { DeviceKey } from '@/features/identity/deviceKey';
 
-export type Draft = { username: string; displayName: string; skyId: string; avatar: AvatarConfig; regLock: boolean };
+/**
+ * Onboarding answers, in memory only, until the account is registered.
+ * Only the recovery key's verifier is kept, never the key itself, and only the
+ * PIN's Argon2id verifier, never the PIN.
+ */
+export type Draft = {
+  username: string;
+  displayName: string;
+  avatar: AvatarConfig;
+  key: DeviceKey | null;
+  recoveryVerifier: Uint8Array | null;
+  regLock: { salt: Uint8Array; verifier: Uint8Array } | null;
+};
 type Ctx = { draft: Draft; set: (p: Partial<Draft>) => void };
 const C = createContext<Ctx | null>(null);
 
-/** Onboarding answers live here, in memory, until "Enter SKY". */
 export function DraftProvider({ children }: { children: React.ReactNode }) {
-  const [draft, setDraft] = useState<Draft>({ username: '', displayName: '', skyId: '', avatar: DEFAULT_AVATAR, regLock: false });
-  return <C.Provider value={{ draft, set: (p) => setDraft((d) => ({ ...d, ...p })) }}>{children}</C.Provider>;
+  const [draft, setDraft] = useState<Draft>({ username: '', displayName: '', avatar: DEFAULT_AVATAR, key: null, recoveryVerifier: null, regLock: null });
+  const set = useCallback((p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p })), []);
+  const value = useMemo(() => ({ draft, set }), [draft, set]);
+  return <C.Provider value={value}>{children}</C.Provider>;
 }
 export function useDraft(): Ctx {
   const v = useContext(C);

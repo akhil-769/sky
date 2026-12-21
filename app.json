@@ -11,19 +11,24 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "app.sky.messenger",
-      "config": { "usesNonExemptEncryption": true }
+      "config": {
+        "usesNonExemptEncryption": true
+      }
     },
     "android": {
       "package": "app.sky.messenger",
       "allowBackup": false,
-      "permissions": ["VIBRATE"],
+      "permissions": [
+        "VIBRATE"
+      ],
       "blockedPermissions": [
         "android.permission.READ_CONTACTS",
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.SYSTEM_ALERT_WINDOW"
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECORD_AUDIO"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#070B1F",
@@ -33,9 +38,35 @@
       },
       "predictiveBackGestureEnabled": false
     },
-    "web": { "favicon": "./assets/favicon.png", "output": "single" },
-    "plugins": ["expo-router", "expo-font", "expo-splash-screen"],
-    "updates": { "enabled": false },
-    "experiments": { "typedRoutes": true }
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-splash-screen",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "SKY uses the camera only while you scan a SKY QR code.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ]
+    ],
+    "updates": {
+      "enabled": false
+    },
+    "experiments": {
+      "typedRoutes": true
+    }
   }
 }

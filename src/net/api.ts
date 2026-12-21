@@ -1,0 +1,60 @@
+/**
+ * HTTP transport to the SKY server. JSON only, 15 s timeout, no cookies.
+ * Tokens are passed in per call and never logged.
+ */
+export const API_BASE = (process.env.EXPO_PUBLIC_SKY_API ?? 'http://127.0.0.1:8787').replace(/\/$/, '');
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, public retryAfter?: number) {
+    super(code);
+  }
+  get offline() { return this.status === 0; }
+}
+
+type Opts = { body?: unknown; token?: string };
+
+export async function request<T>(method: string, path: string, { body, token }: Opts = {}): Promise<T> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 15_000);
+  let res: Response;
+  try {
+    res = await fetch(API_BASE + path, {
+      method,
+      signal: ctl.signal,
+      credentials: 'omit',
+      headers: {
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'offline');
+  } finally {
+    clearTimeout(timer);
+  }
+  const data = (await res.json().catch(() => null)) as (T & { error?: string; retry_after?: number }) | null;
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? 'error', data?.retry_after);
+  return data as T;
+}
+
+/** Friendly copy for an error, for UI. */
+export function describeError(e: unknown): string {
+  if (!(e instanceof ApiError)) return 'Something went wrong.';
+  if (e.offline) return 'Can’t reach the SKY server. Check your connection.';
+  if (e.status === 429) return `Too many tries. Wait ${formatWait(e.retryAfter ?? 60)} and try again.`;
+  switch (e.code) {
+    case 'username_taken': return 'That username was just taken. Pick another.';
+    case 'recovery_failed': return 'That didn’t work. Check your username, recovery key and PIN.';
+    case 'not_found': return 'Not found.';
+    case 'own_code': return 'That’s your own code.';
+    case 'self': return 'That’s you.';
+    default: return 'Something went wrong.';
+  }
+}
+
+function formatWait(s: number) {
+  if (s < 90) return `${s} s`;
+  if (s < 5400) return `${Math.ceil(s / 60)} min`;
+  return `${Math.ceil(s / 3600)} h`;
+}

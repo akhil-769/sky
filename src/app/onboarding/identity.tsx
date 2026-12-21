@@ -10,15 +10,18 @@ import { Field, Tag } from '@/ui/components/Controls';
 import { useSheet } from '@/ui/components/PhaseSheet';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { radius } from '@/ui/theme/tokens';
-import { generateSkyIdPreview } from '@/features/identity/codes';
-import { secureRandomBytes } from '@/lib/random';
+import { createDeviceKey } from '@/features/identity/deviceKey';
+import { skyIdFromPublicKey } from '@/features/identity/skyId';
 import { useDraft, STEPS } from '@/features/onboarding/draft';
 
 export default function Identity() {
   const { t, reduceMotion } = useTheme();
   const { draft, set } = useDraft();
   const sheet = useSheet();
-  useEffect(() => { if (!draft.skyId) set({ skyId: generateSkyIdPreview(secureRandomBytes) }); }, [draft.skyId, set]);
+  // The device identity key is born here, from the OS random generator. It stays in
+  // memory until registration, then moves to the OS keystore. It never leaves the phone.
+  useEffect(() => { if (!draft.key) set({ key: createDeviceKey() }); }, [draft.key, set]);
+  const skyId = draft.key ? skyIdFromPublicKey(draft.key.publicKey) : '';
 
   return (
     <Screen>
@@ -29,15 +32,15 @@ export default function Identity() {
       <Animated.View entering={reduceMotion ? undefined : FadeIn.duration(500)} style={{ backgroundColor: t.text, borderRadius: radius.l, padding: 22, gap: 14 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <T v="label" color={t.bg}>SKY ID</T>
-          <View style={{ backgroundColor: t.accent, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}><T v="label" color={t.onAccent} style={{ fontSize: 9.5 }}>Preview</T></View>
+          <View style={{ backgroundColor: t.accent, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}><T v="label" color={t.onAccent} style={{ fontSize: 9.5 }}>Your key</T></View>
         </View>
-        <T v="h2" color={t.bg} selectable>{draft.skyId || '…'}</T>
+        <T v="h2" color={t.bg} selectable>{skyId || '…'}</T>
         <T v="mono" color={t.bg + 'AA'}>@{draft.username}</T>
       </Animated.View>
 
       <View style={{ marginTop: 14, padding: 16, borderRadius: 14, backgroundColor: t.surface, gap: 8 }}>
-        <Tag kind="prototype" />
-        <T v="small" muted>From Phase 2, your phone creates an identity key pair in its secure hardware right here, and your SKY ID becomes that key’s fingerprint. For now the ID is random, made with your phone’s secure random generator, and no keys exist yet.</T>
+        <Tag kind="live" />
+        <T v="small" muted>Your phone just made an identity key. Your SKY ID is that key’s fingerprint. The private half is kept in the phone’s secure keystore and never leaves it. The server only sees the public half and your signatures.</T>
       </View>
 
       <T v="label" muted style={{ marginTop: 32, marginBottom: 6 }}>Display name · optional</T>

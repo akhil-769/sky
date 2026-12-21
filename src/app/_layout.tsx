@@ -17,7 +17,9 @@ import { Caveat_500Medium } from '@expo-google-fonts/caveat/500Medium';
 import { Caveat_700Bold } from '@expo-google-fonts/caveat/700Bold';
 import { PlayfairDisplay_700Bold_Italic } from '@expo-google-fonts/playfair-display/700Bold_Italic';
 import { PlayfairDisplay_400Regular_Italic } from '@expo-google-fonts/playfair-display/400Regular_Italic';
-import { StoreProvider, useAppState } from '@/state/store';
+import { StoreProvider } from '@/state/store';
+import { SessionProvider, useSession } from '@/features/identity/session';
+import { SessionBridge } from '@/features/identity/SessionBridge';
 import { ThemeProvider, useTheme } from '@/ui/theme/ThemeProvider';
 import { SheetProvider } from '@/ui/components/PhaseSheet';
 
@@ -28,27 +30,33 @@ export default function RootLayout() {
     SpaceGrotesk_500Medium, SpaceGrotesk_700Bold, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, DMSans_400Regular, DMSans_500Medium,
     Pacifico_400Regular, DancingScript_600SemiBold, Caveat_500Medium, Caveat_700Bold, PlayfairDisplay_700Bold_Italic, PlayfairDisplay_400Regular_Italic,
   });
-  useEffect(() => { if (loaded || error) SplashScreen.hideAsync().catch(() => {}); }, [loaded, error]);
   if (!loaded && !error) return null;
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <StoreProvider>
-          <ThemeProvider>
-            <SheetProvider>
-              <RootStack />
-            </SheetProvider>
-          </ThemeProvider>
-        </StoreProvider>
+        <SessionProvider>
+          <StoreProvider>
+            <SessionBridge />
+            <ThemeProvider>
+              <SheetProvider>
+                <RootStack />
+              </SheetProvider>
+            </ThemeProvider>
+          </StoreProvider>
+        </SessionProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
 
 function RootStack() {
-  const { onboarded } = useAppState();
+  const { status } = useSession();
   const { t, reduceMotion } = useTheme();
+  // Keep the splash up until the keystore has told us whether this phone has an identity.
+  useEffect(() => { if (status !== 'loading') SplashScreen.hideAsync().catch(() => {}); }, [status]);
+  if (status === 'loading') return null;
+  const onboarded = status === 'signedIn';
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg }, animation: reduceMotion ? 'none' : 'fade' }}>
       <Stack.Screen name="index" />

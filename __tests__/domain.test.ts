@@ -3,10 +3,7 @@ import { randomBytes } from 'crypto';
 import { encodeCrockford, normalizeCrockford } from '@/lib/base32';
 import { randomInt } from '@/lib/random';
 import { validateUsername } from '@/features/identity/username';
-import {
-  generateRecoveryKey, RECOVERY_KEY_ENTROPY_BITS, generatePairingCode, isPairingCodeExpired,
-  parsePairingCode, PAIRING_CODE_TTL_MS, generateSkyIdPreview,
-} from '@/features/identity/codes';
+import { generateRecoveryKey, RECOVERY_KEY_ENTROPY_BITS, parsePairingCode, formatPairingCode } from '@/features/identity/codes';
 import { DEFAULT_TTL_MS, isExpired, pruneExpired, remainingFraction, clampCustomTtl, CUSTOM_TTL_MAX_MS } from '@/features/messaging/expiry';
 import { GHOST_DEFAULTS, freshGhostPrefs, canSeeReadReceipt, canSeeTyping, canSeeActiveStatus } from '@/features/ghost/policy';
 import { canSendVibe, buildCustomPattern, VIBE_COOLDOWN_MS, CUSTOM_MAX_TOTAL_MS, type VibeCheckInput } from '@/features/vibe/patterns';
@@ -47,13 +44,7 @@ describe('identity codes', () => {
     expect(k).toMatch(/^([0-9A-HJKMNP-TV-Z]{4} ){7}[0-9A-HJKMNP-TV-Z]{4}$/);
     expect(generateRecoveryKey(rng)).not.toBe(k);
   });
-  it('SKY ID preview shape', () => expect(generateSkyIdPreview(rng)).toMatch(/^SKY-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/));
-  it('pairing codes expire after 5 minutes', () => {
-    const c = generatePairingCode(rng, 1000);
-    expect(c.code).toHaveLength(8);
-    expect(isPairingCodeExpired(c, 1000 + PAIRING_CODE_TTL_MS - 1)).toBe(false);
-    expect(isPairingCodeExpired(c, 1000 + PAIRING_CODE_TTL_MS)).toBe(true);
-  });
+  it('formats pairing codes 4-4', () => expect(formatPairingCode('K7Q29XMD')).toBe('K7Q2-9XMD'));
   it('parses pairing input leniently and rejects junk', () => {
     expect(parsePairingCode('k7q2-9xmd')).toBe('K7Q29XMD');
     expect(parsePairingCode('k7q2')).toBeNull();

@@ -8,6 +8,7 @@ import { Button } from '@/ui/components/Button';
 import { Wordmark } from '@/ui/components/Wordmark';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { palette } from '@/ui/theme/tokens';
+import { useSession } from '@/features/identity/session';
 
 /** Drifting shapes: decorative, frozen under reduced motion. */
 function Drift({ size, color, top, left, delay, shape }: { size: number; color: string; top: number; left: number; delay: number; shape: 'circle' | 'pill' | 'square' }) {
@@ -26,6 +27,7 @@ function Drift({ size, color, top, left, delay, shape }: { size: number; color: 
 export default function Welcome() {
   const { t, reduceMotion } = useTheme();
   const { width } = useWindowDimensions();
+  const { revoked } = useSession();
   const enter = (i: number) => (reduceMotion ? undefined : FadeInDown.delay(150 + i * 120).duration(600));
   return (
     <Screen scroll={false} bg={t.bg} dark>
@@ -36,6 +38,12 @@ export default function Welcome() {
         <Drift size={70} color={'#4FB3A9'} top={330} left={-20} delay={300} shape="circle" />
       </View>
       <View style={{ flex: 1, justifyContent: 'flex-end', gap: 22 }}>
+        {revoked ? (
+          <View style={{ padding: 14, borderRadius: 14, backgroundColor: palette.plum, gap: 4 }} accessibilityLiveRegion="assertive">
+            <T v="bodyStrong" color={palette.softWhite}>This phone was signed out.</T>
+            <T v="small" color={palette.softWhite}>Your account was restored on another phone, or deleted. If that wasn’t you, restore it here with your recovery key now: that signs the other phone out.</T>
+          </View>
+        ) : null}
         <Animated.View entering={enter(0)}><Wordmark size={112} color={palette.softWhite} dot={t.accent} /></Animated.View>
         <Animated.View entering={enter(1)}>
           <T v="h1" color={palette.softWhite} style={{ maxWidth: 330 }}>Say it.{'\n'}<T v="h1" color={t.accent}>Let it go.</T></T>
@@ -46,6 +54,7 @@ export default function Welcome() {
         </Animated.View>
         <Animated.View entering={enter(3)} style={{ gap: 12, marginTop: 12 }}>
           <Button label="Make my SKY" icon="chevron" full onPress={() => router.push('/onboarding/username')} />
+          <Button label="I already have a SKY" variant="ghost" full colors={{ bg: 'transparent', fg: palette.softWhite }} onPress={() => router.push('/onboarding/restore')} />
           <T v="small" color="#8C93BD" align="center">Nothing is requested from your phone. No permissions, no contacts.</T>
         </Animated.View>
       </View>

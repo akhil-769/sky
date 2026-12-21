@@ -1,24 +1,56 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { router } from 'expo-router';
 import { Share, View } from 'react-native';
 import { Screen, TopBar } from '@/ui/components/Screen';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
 import { QR } from '@/ui/components/QR';
 import { Field, SectionLabel, Tag, Toggle } from '@/ui/components/Controls';
-import { useSheet } from '@/ui/components/PhaseSheet';
 import { SkySelf } from '@/features/avatar/SkySelf';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { palette, radius } from '@/ui/theme/tokens';
 import { useActions, useAppState } from '@/state/store';
+import { useSkyApi } from '@/features/identity/api';
+import { KEYS, getSecure, setSecure } from '@/storage/secure';
+import { describeError } from '@/net/api';
 
 export default function QrProfile() {
   const { t } = useTheme();
   const { me, settings } = useAppState();
   const a = useActions();
-  const sheet = useSheet();
-  // The QR carries a revocable token, not just the username: regenerating it kills old codes (server-checked in Phase 2).
-  const payload = `sky://connect/v1?u=${encodeURIComponent(me.username)}&t=${me.qrToken}`;
-  const toggle = (k: keyof typeof settings.strangersSee) => (v: boolean) => a.updateSettings({ strangersSee: { ...settings.strangersSee, [k]: v } });
+  const api = useSkyApi();
+  const [link, setLink] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // The QR carries a revocable server token, not the username. Only its hash is on
+  // the server; the token itself is kept in the keystore so the code stays stable
+  // between launches until you regenerate it.
+  const rotate = async () => {
+    setError(null);
+    try {
+      const r = await api.rotateQr();
+      await setSecure(KEYS.qrToken, r.link);
+      setLink(r.link);
+    } catch (e) {
+      setError(describeError(e));
+    }
+  };
+  useEffect(() => {
+    let live = true;
+    getSecure(KEYS.qrToken).then((saved) => {
+      if (!live) return;
+      if (saved) setLink(saved);
+      else rotate();
+    });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per visit
+  }, []);
+
+  const toggle = (k: keyof typeof settings.strangersSee) => (v: boolean) => {
+    const strangersSee = { ...settings.strangersSee, [k]: v };
+    a.updateSettings({ strangersSee });
+    api.updateMe({ strangers_see: strangersSee }).catch(() => a.updateSettings({ strangersSee: settings.strangersSee }));
+  };
 
   return (
     <Screen>
@@ -35,26 +67,22 @@ export default function QrProfile() {
         </View>
         {me.bio ? <T color={t.onAccent} style={{ marginTop: 8 }}>{me.bio}</T> : null}
         <View style={{ alignItems: 'center', marginTop: 16, padding: 12, backgroundColor: palette.softWhite, borderRadius: radius.m, borderWidth: 3, borderColor: palette.ink }}>
-          <QR value={payload} size={220} bg={palette.softWhite} />
+          {link ? <QR value={link} size={220} bg={palette.softWhite} /> : <View style={{ width: 220, height: 220, alignItems: 'center', justifyContent: 'center' }}><T v="small" color={palette.ink}>{error ?? 'Making your code…'}</T></View>}
         </View>
         <T v="small" color={t.onAccent} align="center" style={{ marginTop: 10 }}>Scanning sends a request. You approve before anything connects.</T>
       </View>
 
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 16, flexWrap: 'wrap' }}>
-        <Button label="Share" size="m" icon="share" onPress={() => { Share.share({ message: `Add me on SKY: ${payload}` }).catch(() => {}); }} />
-        <Button label="Regenerate" size="m" variant="ghost" onPress={a.regenerateQr} accessibilityHint="Old QR codes stop working" />
-        <Button label="Scan / import" size="m" variant="outline" onPress={() => sheet.show({
-          title: 'Scan a SKY QR', phase: 2,
-          body: 'Import a QR screenshot through the system photo picker, which needs no permission, or scan live with SKY Camera. Camera access is asked only when you tap Scan.',
-          points: ['Every QR, link and code is validated before use', 'You can also enter a SKY ID by hand'],
-        })} />
+        <Button label="Share" size="m" icon="share" disabled={!link} onPress={() => { if (link) Share.share({ message: `Add me on SKY: ${link}` }).catch(() => {}); }} />
+        <Button label="Regenerate" size="m" variant="ghost" onPress={rotate} accessibilityHint="Old QR codes and links stop working" />
+        <Button label="Scan a code" size="m" variant="outline" onPress={() => router.push('/scan')} />
       </View>
-      <T v="small" muted style={{ marginTop: 8 }}>Regenerating revokes your old code. In this prototype it changes the token in the code; the server check arrives in Phase 2.</T>
+      <T v="small" muted style={{ marginTop: 8 }}>Regenerating kills your old code and every link you shared, straight away.</T>
 
       <SectionLabel n="01">Profile</SectionLabel>
       <T v="label" muted style={{ marginTop: 10, marginBottom: 6 }}>Bio</T>
-      <Field value={me.bio} onChangeText={(bio) => a.updateMe({ bio: bio.slice(0, 120) })} placeholder="optional" accessibilityLabel="Bio" />
-      <T v="label" muted style={{ marginTop: 14, marginBottom: 6 }}>Temporary status · clears in 24 h</T>
+      <Field value={me.bio} onChangeText={(bio) => a.updateMe({ bio: bio.slice(0, 120) })} onEndEditing={() => { api.updateMe({ bio: me.bio }).catch(() => {}); }} placeholder="optional" accessibilityLabel="Bio" />
+      <T v="label" muted style={{ marginTop: 14, marginBottom: 6 }}>Temporary status · on this phone only for now</T>
       <Field value={me.status} onChangeText={(status) => a.updateMe({ status: status.slice(0, 40) })} placeholder="e.g. exam week, slow replies" accessibilityLabel="Temporary status" />
 
       <SectionLabel n="02">What strangers see</SectionLabel>

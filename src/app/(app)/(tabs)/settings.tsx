@@ -12,12 +12,19 @@ import { APP_THEMES } from '@/ui/theme/themes';
 import { radius } from '@/ui/theme/tokens';
 import { useActions, useAppState } from '@/state/store';
 import type { AutoDelete } from '@/state/types';
+import { useSkyApi } from '@/features/identity/api';
+import { BlockedSheet, LeaveSheet, RegistrationLockSheet } from '@/features/identity/AccountSheets';
 
 export default function Settings() {
   const { t } = useTheme();
   const s = useAppState();
   const a = useActions();
   const sheet = useSheet();
+  const api = useSkyApi();
+  const setDiscoverable = (discoverable: boolean) => {
+    a.updateSettings({ discoverable });
+    api.updateMe({ discoverable }).catch(() => a.updateSettings({ discoverable: !discoverable }));
+  };
   const planned = (title: string, phase: number, body: string, points?: string[]) => () => sheet.show({ title, phase, body, points });
 
   return (
@@ -38,8 +45,14 @@ export default function Settings() {
 
       <SectionLabel n="01">Account</SectionLabel>
       <Row label="SKY Self" detail="Your avatar, stickers, saved looks" onPress={() => router.push('/self')} />
-      <Row label="Recovery key" detail="The only way back on a new phone" onPress={planned('Recovery key', 2, 'View or rotate your recovery key after confirming with your PIN or device authentication. Recovery attempts are rate-limited with growing delays.')} />
-      <Row label="Registration Lock" detail="PIN-protect your username" onPress={planned('Registration Lock', 2, 'Stops anyone registering @' + s.me.username + ' on a new phone without your PIN. The server stores only an Argon2id-derived verifier.')} />
+      <Row label="Recovery key" detail="The paper copy you wrote down" onPress={() => sheet.sheet({ title: 'Recovery key', render: () => (
+        <View style={{ gap: 10 }}>
+          <T>Your recovery key was shown once, when you joined. SKY never stored it, only a one-way fingerprint, so it can’t be shown again.</T>
+          <T v="small" muted>Lost it? While this phone still works your account is fine. Rotating the key to a new one comes with device transfer (Phase 4).</T>
+        </View>
+      ) })} />
+      <Row label="Registration Lock" detail={s.me.registrationLock ? 'On · PIN needed to restore' : 'Off'} tag={s.me.registrationLock ? <Tag kind="live" text="On" /> : undefined}
+        onPress={() => sheet.sheet({ title: 'Registration Lock', render: (close) => <RegistrationLockSheet close={close} /> })} />
       <Row label="Transfer to a new phone" onPress={planned('Device transfer', 4, 'Moves chats, aliases, themes, stickers, your avatar and the Vault. Uses a direct local link or an encrypted blob the server can’t read, confirmed on both phones with a verification code.', ['Expired messages are never transferred', 'Offers to wipe the old phone afterwards'])} />
       <View style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}><T v="bodyStrong">Delete account if inactive</T><Tag kind="planned" text="Server · Phase 7" /></View>
@@ -51,7 +64,7 @@ export default function Settings() {
       <SectionLabel n="02">Privacy</SectionLabel>
       <Row label="Ghost Mode" detail="Active by default. Read receipts, typing, Close Circle" tag={<Tag kind="live" text="On" />} onPress={() => router.push('/ghost')} />
       <Row label="Privacy dashboard" detail="What’s stored, where and for how long" onPress={() => router.push('/privacy')} />
-      <Row label="Discoverable by username" detail="Exact-match search only" right={<Toggle label="Discoverable by username" value={s.settings.discoverable} onChange={(discoverable) => a.updateSettings({ discoverable })} />} />
+      <Row label="Discoverable by username" detail="Exact-match search only" right={<Toggle label="Discoverable by username" value={s.settings.discoverable} onChange={setDiscoverable} />} />
       <Row label="Message requests & filters" detail={`${s.settings.requestFilters.length} filters`} onPress={() => router.push('/requests')} />
       <Row label="Group invites from non-friends" right={<Toggle label="Group invites from non-friends" value={s.settings.groupInvitesFromStrangers} onChange={(groupInvitesFromStrangers) => a.updateSettings({ groupInvitesFromStrangers })} />} />
       <View style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
@@ -60,9 +73,7 @@ export default function Settings() {
           options={[{ value: 'everyone', label: 'Everyone' }, { value: 'friends', label: 'Friends only' }, { value: 'nobody', label: 'Nobody' }]} />
         <T v="small" muted>Even then, both of you must allow Vibes for each other.</T>
       </View>
-      <Row label="Blocked" detail={s.blocked.length ? s.blocked.map((b) => '@' + b.username).join(', ') : 'Nobody'} onPress={() => sheet.sheet({
-        title: 'Blocked', render: (close) => s.blocked.length ? <View>{s.blocked.map((b) => <Row key={b.id} label={'@' + b.username} right={<T v="label" accessibilityRole="button" onPress={() => { a.unblock(b.id); close(); }}>Unblock</T>} />)}</View> : <T muted>Nobody is blocked.</T>,
-      })} />
+      <Row label="Blocked" detail="People who can’t find or request you" onPress={() => sheet.sheet({ title: 'Blocked', render: () => <BlockedSheet /> })} />
       <Row label="Network Protection" detail="Tor or a proxy · off by default" onPress={planned('Network Protection', 7, 'Route SKY through Tor (Arti/Orbot on Android) or your own SOCKS5/HTTPS proxy. It hides your IP address from SKY’s servers.', ['Slower delivery and delayed push notifications', 'iOS has limits on system-wide Tor', 'Not complete anonymity. Nothing is.'])} />
 
       <SectionLabel n="03">Security</SectionLabel>
@@ -82,9 +93,13 @@ export default function Settings() {
       <SectionLabel n="06">Permissions</SectionLabel>
       <Row label="Every permission, explained" detail="Nothing granted. Nothing requested." onPress={() => router.push('/permissions')} />
 
+      <SectionLabel n="07">Leave</SectionLabel>
+      <Row label="Sign out of this phone" onPress={() => sheet.sheet({ title: 'Sign out?', render: (close) => <LeaveSheet kind="signout" close={close} /> })} />
+      <Row label="Delete account" detail="Erase everything on SKY’s server" onPress={() => sheet.sheet({ title: 'Delete your account?', render: (close) => <LeaveSheet kind="delete" close={close} /> })} />
+
       <View style={{ marginTop: 30, gap: 4 }}>
-        <T v="label" muted>SKY · v0.1.0 · Phase 1 prototype</T>
-        <T v="small" muted>Interface preview. Messages aren’t encrypted or sent yet. See docs/PHASES.md for the roadmap.</T>
+        <T v="label" muted>SKY · v0.2.0 · Phase 2</T>
+        <T v="small" muted>Accounts, device keys and connections are real. Chats are still a local prototype and aren’t encrypted or sent yet. See docs/PHASES.md.</T>
       </View>
     </Screen>
   );

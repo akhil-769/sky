@@ -14,13 +14,19 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
   { n: '01', title: 'On this phone', intro: 'Readable only here, protected by keys in your phone’s secure hardware.', items: [
     { what: 'Your messages, decrypted', where: 'Encrypted database (SQLCipher)', kept: 'Until they expire. 24 h by default', status: 'planned', phase: 4 },
     { what: 'Prototype messages', where: 'App memory only', kept: 'Until SKY closes', status: 'prototype' },
-    { what: 'Identity private keys', where: 'Keystore / Secure Enclave', kept: 'Until you delete the account', status: 'planned', phase: 2 },
+    { what: 'Device identity key (private half)', where: 'OS keystore (Keychain / Android Keystore), this device only', kept: 'Until you sign out, restore elsewhere or delete the account', status: 'live' },
+    { what: 'Session token', where: 'OS keystore; short-lived access token in memory only', kept: 'Rotated on every refresh', status: 'live' },
+    { what: 'Encryption keys for messages', where: 'Keystore / Secure Enclave', kept: 'Until you delete the account', status: 'planned', phase: 4 },
     { what: 'Aliases, themes, avatar, filters', where: 'On-device; synced end-to-end to your devices', kept: 'Until you change them', status: 'prototype' },
     { what: 'Vault', where: 'Separate encrypted store', kept: 'Until you delete items', status: 'planned', phase: 7 },
   ] },
   { n: '02', title: 'On SKY servers', intro: 'The server relays encrypted data it can’t read. It is built on the assumption it could be compromised.', items: [
     { what: 'Encrypted messages waiting for delivery', where: 'Relay queue', kept: 'Deleted on delivery or at expiry, whichever comes first', status: 'planned', phase: 3 },
-    { what: 'Username, public keys, prekeys', where: 'Directory + key transparency log', kept: 'While your account exists', status: 'planned', phase: 2 },
+    { what: 'Username, SKY ID, public device key', where: 'Identity server (PostgreSQL, row-level security)', kept: 'While your account exists. Deleting the account erases it', status: 'live' },
+    { what: 'Profile you chose to share', where: 'Identity server', kept: 'Display name, bio and avatar settings. Strangers see only what you allow', status: 'live' },
+    { what: 'Connections, requests and blocks', where: 'Identity server', kept: 'Until you remove them or delete the account', status: 'live' },
+    { what: 'Recovery key and PIN', where: 'Identity server holds one-way fingerprints only', kept: 'Never the key or PIN themselves', status: 'live' },
+    { what: 'Prekeys and key transparency log', where: 'Directory', kept: 'While your account exists', status: 'planned', phase: 4 },
     { what: 'Encrypted media & files', where: 'Encrypted object storage, signed short-lived links', kept: 'Until expiry or view limit', status: 'planned', phase: 5 },
     { what: 'Push tokens', where: 'Push service', kept: 'While the device is linked', status: 'planned', phase: 8 },
     { what: 'Presence, last seen, read history', where: 'Nowhere', kept: 'Never stored', status: 'live' },
@@ -44,7 +50,7 @@ export default function PrivacyDashboard() {
       <T v="mega" style={{ fontSize: 56, lineHeight: 54 }}>Where your{'\n'}stuff lives.</T>
       <View style={{ marginTop: 16, padding: 16, borderRadius: radius.m, backgroundColor: t.surface, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}><Tag kind="live" /><Tag kind="prototype" /><Tag kind="planned" /></View>
-        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 1: the interface is real, while encryption and servers come in later phases. Nothing here is claimed before it’s built and tested.</T>
+        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 2: accounts, keys and connections are real; message encryption and delivery come in later phases. Nothing here is claimed before it’s built and tested.</T>
       </View>
       {SECTIONS.map((s) => (
         <View key={s.n}>

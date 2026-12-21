@@ -2,7 +2,6 @@ import type { AvatarConfig } from '@/features/avatar/config';
 import type { GhostPrefs } from '@/features/ghost/policy';
 import type { Chat, ContactId, Message } from '@/features/messaging/types';
 import type { VibeAudience } from '@/features/vibe/patterns';
-import type { PairingCode } from '@/features/identity/codes';
 import type { AppThemeId } from '@/ui/theme/themes';
 import type { DisplayFontId } from '@/ui/theme/tokens';
 
@@ -56,7 +55,7 @@ export type Me = {
   useAvatarAsPhoto: boolean;
   bio: string;
   status: string;
-  qrToken: string;
+  registrationLock: boolean;
 };
 
 export type State = {
@@ -75,5 +74,4 @@ export type State = {
   lastVibeAt: Record<ContactId, number>;
   /** PROTOTYPE session flags for the UI-only lock screens. Phase 7 replaces these with real key unlocks. */
   unlocked: { lockedChats: boolean; vault: boolean };
-  pairing: PairingCode | null;
 };

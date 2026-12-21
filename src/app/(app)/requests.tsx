@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Screen, TopBar } from '@/ui/components/Screen';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
-import { Field, SectionLabel } from '@/ui/components/Controls';
+import { Field, SectionLabel, Tag } from '@/ui/components/Controls';
 import { Press } from '@/ui/components/Press';
 import { ContactAvatar } from '@/ui/components/People';
 import { useSheet } from '@/ui/components/PhaseSheet';
@@ -15,6 +16,10 @@ import type { MessageRequest } from '@/state/types';
 import { matchesFilter } from '@/features/safety/filters';
 import { formatAgo } from '@/lib/time';
 import { useNow } from '@/ui/hooks';
+import { useSkyApi } from '@/features/identity/api';
+import type { ConnectionRequest } from '@/features/identity/types';
+import { DEFAULT_AVATAR, sanitizeAvatar } from '@/features/avatar/config';
+import { describeError } from '@/net/api';
 
 export default function Requests() {
   const { t } = useTheme();
@@ -24,12 +29,45 @@ export default function Requests() {
   const [showFiltered, setShowFiltered] = useState(false);
   const clean = requests.filter((r) => !matchesFilter(r, settings.requestFilters));
   const filtered = requests.filter((r) => matchesFilter(r, settings.requestFilters));
+  const api = useSkyApi();
+  const [incoming, setIncoming] = useState<ConnectionRequest[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    api.requests().then((r) => { setIncoming(r.incoming); setError(null); }).catch((e) => setError(describeError(e)));
+  }, [api]);
+  useFocusEffect(load);
+  const act = (fn: () => Promise<unknown>) => { fn().then(load).catch((e) => setError(describeError(e))); };
 
   return (
     <Screen>
-      <TopBar kicker="Message requests" />
+      <TopBar kicker="Requests" />
       <T v="h1">Requests</T>
-      <T muted style={{ marginTop: 6 }}>From people you haven’t added. They can’t see whether you’ve read anything, and images stay blurred until you tap.</T>
+      <T muted style={{ marginTop: 6 }}>People who want to connect. Nothing reaches you until you accept, and declining is silent.</T>
+
+      <SectionLabel n="01">Want to connect</SectionLabel>
+      {error ? <T v="small" color={t.danger} style={{ marginTop: 10 }}>{error}</T> : null}
+      {incoming?.length === 0 ? <T v="small" muted style={{ marginTop: 10 }}>No one waiting.</T> : null}
+      {incoming?.map((r) => (
+        <View key={r.id} style={{ marginTop: 12, padding: 16, borderRadius: radius.l, backgroundColor: t.surface, gap: 12 }}>
+          <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <ContactAvatar avatar={r.profile.avatar ? sanitizeAvatar(r.profile.avatar) : DEFAULT_AVATAR} size={44} />
+            <View style={{ flex: 1 }}>
+              <T v="bodyStrong">{r.profile.display_name ?? `@${r.profile.username}`}</T>
+              <T v="small" muted>{r.profile.display_name ? `@${r.profile.username} · ` : ''}{r.profile.sky_id} · {r.via === 'qr' ? 'scanned your QR' : 'found your username'}</T>
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Button label="Accept" size="s" onPress={() => act(() => api.accept(r.id))} />
+            <Button label="Decline" size="s" variant="ghost" onPress={() => act(() => api.dropRequest(r.id))} />
+            <Button label="Block" size="s" variant="danger" onPress={() => act(() => api.block(r.profile.username))} />
+          </View>
+        </View>
+      ))}
+
+      <SectionLabel n="02">Message requests</SectionLabel>
+      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 8 }}>
+        <Tag kind="prototype" /><T v="small" muted style={{ flex: 1 }}>Sample messages. Real message requests need encrypted messaging (Phase 4). Readers can’t see whether you’ve read them, and images stay blurred until you tap.</T>
+      </View>
 
       {clean.length === 0 && filtered.length === 0 ? <T v="h3" style={{ marginTop: 40 }}>All clear.</T> : null}
       {clean.map((r) => <RequestCard key={r.id} r={r} />)}
@@ -43,7 +81,7 @@ export default function Requests() {
         </>
       ) : null}
 
-      <SectionLabel n="01">Keyword & emoji filters</SectionLabel>
+      <SectionLabel n="03">Keyword & emoji filters</SectionLabel>
       <T v="small" muted style={{ marginTop: 8 }}>Filters run on your phone. Matching requests are tucked away here, and the sender isn’t told.</T>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
         {settings.requestFilters.map((f) => (

@@ -1,30 +1,28 @@
 /**
- * App state for the Phase 1 prototype.
+ * App state.
  *
  * Deliberately IN MEMORY ONLY: SKY must never write chats, keys or settings to
- * AsyncStorage or plain files. Phase 4 replaces this with an encrypted
- * SQLCipher database keyed from the Keystore/Keychain.
+ * AsyncStorage or plain files. Identity (device key, session) lives in the OS
+ * keystore (src/features/identity/session.tsx); the account profile is reloaded
+ * from the server at launch. Phase 4 adds an encrypted SQLCipher database
+ * keyed from the Keystore/Keychain for chats and settings.
  */
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_AVATAR, type AvatarConfig } from '@/features/avatar/config';
 import { freshGhostPrefs, type GhostPrefs } from '@/features/ghost/policy';
 import { DEFAULT_TTL_MS, pruneExpired, ttlLabel } from '@/features/messaging/expiry';
 import type { Chat, Message, Sender } from '@/features/messaging/types';
-import { generatePairingCode } from '@/features/identity/codes';
-import { encodeCrockford } from '@/lib/base32';
-import { secureRandomBytes } from '@/lib/random';
 import { sampleChats, sampleContacts, sampleInvites, sampleMessages, sampleNotes, sampleRequests } from '@/data/sample';
 import type { Contact, Me, Settings, State, VaultNote } from './types';
 
 let seq = 0;
 export const localId = (p: string) => `${p}_${Date.now().toString(36)}${(seq++).toString(36)}`;
-const newQrToken = () => encodeCrockford(secureRandomBytes(10));
 
 function initialState(): State {
   const now = Date.now();
   return {
     onboarded: false,
-    me: { username: '', displayName: '', skyId: '', avatar: DEFAULT_AVATAR, useAvatarAsPhoto: true, bio: '', status: '', qrToken: newQrToken() },
+    me: { username: '', displayName: '', skyId: '', avatar: DEFAULT_AVATAR, useAvatarAsPhoto: true, bio: '', status: '', registrationLock: false },
     settings: {
       theme: 'nightbloom', displayFont: 'script', cursive: true, textScale: 1, reduceMotion: 'system', effects: true, discoverable: true,
       groupInvitesFromStrangers: false, vibeAudience: 'friends', autoDelete: 'off',
@@ -41,7 +39,6 @@ function initialState(): State {
     savedLooks: [],
     lastVibeAt: {},
     unlocked: { lockedChats: false, vault: false },
-    pairing: null,
   };
 }
 
@@ -57,7 +54,6 @@ function makeActions(set: Set) {
     completeOnboarding: (me: Partial<Me>, theme: Settings['theme']) =>
       set((s) => ({ ...s, onboarded: true, me: { ...s.me, ...me }, settings: { ...s.settings, theme } })),
     updateMe: (patch: Partial<Me>) => set((s) => ({ ...s, me: { ...s.me, ...patch } })),
-    regenerateQr: () => set((s) => ({ ...s, me: { ...s.me, qrToken: newQrToken() } })),
     updateSettings: (patch: Partial<Settings>) => set((s) => ({ ...s, settings: { ...s.settings, ...patch } })),
     updateGhost: (fn: (g: GhostPrefs) => GhostPrefs) => set((s) => ({ ...s, ghost: fn(s.ghost) })),
 
@@ -177,10 +173,6 @@ function makeActions(set: Set) {
       set((s) => ({ ...s, vault: { notes: [{ id: localId('n'), title, body, createdAt: Date.now() } as VaultNote, ...s.vault.notes] } })),
     deleteNote: (id: string) => set((s) => ({ ...s, vault: { notes: s.vault.notes.filter((n) => n.id !== id) } })),
     setUnlocked: (key: keyof State['unlocked'], value: boolean) => set((s) => ({ ...s, unlocked: { ...s.unlocked, [key]: value } })),
-
-    // ---- pairing ----
-    newPairingCode: () => set((s) => ({ ...s, pairing: generatePairingCode(secureRandomBytes, Date.now()) })),
-    revokePairingCode: () => set((s) => ({ ...s, pairing: null })),
   };
 }
 
