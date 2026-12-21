@@ -1,6 +1,7 @@
 pub mod identity;
 pub mod messaging;
 mod profile;
+mod signal;
 mod social;
 mod ws;
 
@@ -79,8 +80,9 @@ fn small() -> Router<Shared> {
         )
         .route("/v1/pairing/redeem", post(social::redeem_pairing))
         // messaging
-        .route("/v1/keys", put(messaging::put_key))
-        .route("/v1/keys/{username}", get(messaging::get_keys))
+        .route("/v1/keys", put(signal::upload))
+        .route("/v1/keys/count", get(signal::count))
+        .route("/v1/keys/{username}", get(signal::bundles))
         .route("/v1/messages/ack", post(messaging::ack))
         .route("/v1/blobs/{id}", get(messaging::get_blob))
         .route("/v1/ghost/{username}", put(messaging::put_ghost))

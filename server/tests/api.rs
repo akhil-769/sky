@@ -1143,52 +1143,105 @@ async fn grant(srv: &Srv, who: &User, peer: &str, receipts: bool, typing: bool, 
     assert_eq!(s, 200, "{v}");
 }
 
+fn ec_key(n: u8) -> String {
+    let mut k = [n; 33];
+    k[0] = 0x05;
+    b64(&k)
+}
+fn kyber_key(n: u8) -> String {
+    let mut k = vec![n; 1569];
+    k[0] = 0x08;
+    b64(&k)
+}
+fn fake_sig(n: u8) -> String {
+    b64(&[n; 64])
+}
+
+/// A device's Signal keys. The server checks shapes and the identity binding; the
+/// XEd25519 prekey signatures are verified by libsignal on the phone.
+fn signal_upload(u: &User, identity: &str, one_time: u8) -> Value {
+    let sig = b64(&u
+        .key
+        .sign(&msg(&["signal-id", &u.device, identity]))
+        .to_bytes());
+    json!({
+        "registration_id": 1234,
+        "identity_key": identity,
+        "identity_signature": sig,
+        "signed_prekey": { "id": 1, "public_key": ec_key(2), "signature": fake_sig(3) },
+        "kyber_last_resort": { "id": 1, "public_key": kyber_key(4), "signature": fake_sig(5) },
+        "prekeys": (1..=one_time).map(|i| json!({ "id": i, "public_key": ec_key(10 + i) })).collect::<Vec<_>>(),
+        "kyber_prekeys": (1..=one_time).map(|i| json!({ "id": 100 + i as i32, "public_key": kyber_key(20 + i), "signature": fake_sig(6) })).collect::<Vec<_>>(),
+    })
+}
+
 #[tokio::test]
-async fn kx_keys_are_signed_by_the_device_and_only_for_connections() {
+async fn signal_keys_are_bound_to_the_device_and_only_for_connections() {
     let srv = server().await;
     let (a, b) = pair(&srv).await;
     let stranger = register(&srv, "kst").await;
-    let kx = b64(&[5u8; 32]);
-    let bad = b64(&new_key().sign(&msg(&["kx", &a.device, &kx])).to_bytes());
+    let identity = ec_key(1);
+
+    // The identity key must be signed by this device's key.
+    let mut forged = signal_upload(&a, &identity, 2);
+    forged["identity_signature"] = json!(b64(&new_key()
+        .sign(&msg(&["signal-id", &a.device, &identity]))
+        .to_bytes()));
     assert_eq!(
-        srv.call(
-            "PUT",
-            "/v1/keys",
-            Some(&a.access),
-            Some(json!({ "kx_public_key": kx, "signature": bad }))
-        )
-        .await
-        .0,
+        srv.call("PUT", "/v1/keys", Some(&a.access), Some(forged))
+            .await
+            .0,
         400
     );
-    let sig = b64(&a.key.sign(&msg(&["kx", &a.device, &kx])).to_bytes());
+    // Wrong shapes are refused.
+    let mut bad = signal_upload(&a, &identity, 0);
+    bad["kyber_last_resort"]["public_key"] = json!(ec_key(4));
     assert_eq!(
-        srv.call(
+        srv.call("PUT", "/v1/keys", Some(&a.access), Some(bad))
+            .await
+            .0,
+        400
+    );
+    // The first upload must be complete.
+    let mut partial = signal_upload(&a, &identity, 1);
+    partial.as_object_mut().unwrap().remove("signed_prekey");
+    assert_eq!(
+        srv.call("PUT", "/v1/keys", Some(&a.access), Some(partial))
+            .await
+            .1["error"],
+        "incomplete_keys"
+    );
+
+    let (s, v) = srv
+        .call(
             "PUT",
             "/v1/keys",
             Some(&a.access),
-            Some(json!({ "kx_public_key": kx, "signature": sig }))
+            Some(signal_upload(&a, &identity, 2)),
         )
-        .await
-        .0,
-        200
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["device_id"], 1);
+    assert_eq!(
+        (v["prekeys"].clone(), v["kyber_prekeys"].clone()),
+        (json!(2), json!(2))
     );
 
-    let (s, v) = srv.get(&format!("/v1/keys/{}", a.name), &b.access).await;
-    assert_eq!(s, 200, "{v}");
-    assert_eq!(v["kx_public_key"], json!(kx));
+    // The identity can't be swapped later (a new identity means a new device).
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/keys",
+            Some(&a.access),
+            Some(signal_upload(&a, &ec_key(9), 0)),
+        )
+        .await;
     assert_eq!(
-        v["public_key"],
-        json!(b64(a.key.verifying_key().as_bytes()))
+        (s, v["error"].clone()),
+        (StatusCode::CONFLICT, json!("identity_mismatch"))
     );
-    // A connection can check the binding itself, without trusting the server.
-    let sigb: [u8; 64] =
-        sky_server::crypto::unb64_fixed(v["kx_signature"].as_str().unwrap()).unwrap();
-    assert!(sky_server::crypto::verify_ed25519(
-        a.key.verifying_key().as_bytes(),
-        &msg(&["kx", &a.device, &kx]),
-        &sigb
-    ));
+
+    // Strangers get nothing; connections get a bundle.
     assert_eq!(
         srv.get(&format!("/v1/keys/{}", a.name), &stranger.access)
             .await
@@ -1196,10 +1249,75 @@ async fn kx_keys_are_signed_by_the_device_and_only_for_connections() {
         404
     );
     assert_eq!(
-        srv.get(&format!("/v1/keys/{}", b.name), &a.access).await.0,
-        409,
-        "no key published yet"
+        srv.get(&format!("/v1/keys/{}", b.name), &a.access).await.1["error"],
+        "no_keys"
     );
+    let (s, v) = srv.get(&format!("/v1/keys/{}", a.name), &b.access).await;
+    assert_eq!(s, 200, "{v}");
+    let d = &v["devices"][0];
+    assert_eq!(d["identity_key"], json!(identity));
+    assert_eq!(
+        d["device_key"],
+        json!(b64(a.key.verifying_key().as_bytes()))
+    );
+    assert_eq!(d["registration_id"], 1234);
+    // B can check the identity binding without trusting the server.
+    let sigb: [u8; 64] =
+        sky_server::crypto::unb64_fixed(d["identity_signature"].as_str().unwrap()).unwrap();
+    assert!(sky_server::crypto::verify_ed25519(
+        a.key.verifying_key().as_bytes(),
+        &msg(&["signal-id", &a.device, &identity]),
+        &sigb
+    ));
+}
+
+#[tokio::test]
+async fn one_time_prekeys_are_never_handed_out_twice() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    srv.call(
+        "PUT",
+        "/v1/keys",
+        Some(&a.access),
+        Some(signal_upload(&a, &ec_key(1), 2)),
+    )
+    .await;
+    let mut seen = vec![];
+    for _ in 0..2 {
+        let (_, v) = srv.get(&format!("/v1/keys/{}", a.name), &b.access).await;
+        let d = &v["devices"][0];
+        seen.push((d["prekey"]["id"].clone(), d["kyber_prekey"]["id"].clone()));
+    }
+    assert_eq!(seen, vec![(json!(1), json!(101)), (json!(2), json!(102))]);
+    // Run out: no EC one-time key, and the last-resort Kyber key instead.
+    let (_, v) = srv.get(&format!("/v1/keys/{}", a.name), &b.access).await;
+    let d = &v["devices"][0];
+    assert!(d.get("prekey").is_none(), "{d}");
+    assert_eq!(d["kyber_prekey"]["id"], 1);
+    assert_eq!(
+        srv.get("/v1/keys/count", &a.access).await.1,
+        json!({ "prekeys": 0, "kyber_prekeys": 0, "registered": true })
+    );
+    // Top up without resending the identity's other keys.
+    let mut top = signal_upload(&a, &ec_key(1), 3);
+    top.as_object_mut().unwrap().remove("signed_prekey");
+    top.as_object_mut().unwrap().remove("kyber_last_resort");
+    let (s, v) = srv
+        .call("PUT", "/v1/keys", Some(&a.access), Some(top))
+        .await;
+    assert_eq!((s, v["prekeys"].clone()), (StatusCode::OK, json!(3)));
+    // RLS: B can't read A's stored prekeys directly.
+    let idb = sqlx::query_scalar::<_, uuid::Uuid>("SELECT id FROM accounts WHERE username = $1")
+        .bind(&b.name)
+        .fetch_one(&srv.db)
+        .await
+        .unwrap();
+    let mut tx = sky_server::db::begin_as(&srv.db, idb).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM signal_prekeys")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
 }
 
 #[tokio::test]

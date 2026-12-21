@@ -19,10 +19,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::auth::Authed;
-use crate::crypto::{self, b64, unb64, unb64_fixed};
+use crate::crypto::{b64, unb64};
 use crate::db::{self, Tx};
 use crate::error::{ApiError, ApiResult};
-use crate::routes::identity::proof_message;
 use crate::{Shared, username};
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -77,84 +76,6 @@ pub async fn my_username(tx: &mut Tx, me: Uuid) -> Result<String, sqlx::Error> {
         .bind(me)
         .fetch_one(&mut **tx)
         .await
-}
-
-// ---- Keys -------------------------------------------------------------------
-
-#[derive(Deserialize)]
-pub struct PutKey {
-    kx_public_key: String,
-    signature: String,
-}
-
-/// Publish this device's X25519 key, signed by its Ed25519 identity key over
-/// "SKY-v1|kx|<device id>|<key>". Peers verify the same signature, so a server that
-/// swaps the key is caught unless it also has the device's private key.
-pub async fn put_key(
-    State(st): State<Shared>,
-    me: Authed,
-    Json(req): Json<PutKey>,
-) -> ApiResult<Json<Value>> {
-    let kx: [u8; 32] = unb64_fixed(&req.kx_public_key).ok_or(ApiError::BadRequest("bad_key"))?;
-    let sig: [u8; 64] = unb64_fixed(&req.signature).ok_or(ApiError::BadRequest("bad_signature"))?;
-    let mut tx = db::begin_as(&st.db, me.account).await?;
-    let pk: Vec<u8> = sqlx::query_scalar("SELECT public_key FROM devices WHERE id = $1")
-        .bind(me.device)
-        .fetch_one(&mut *tx)
-        .await?;
-    let pk: [u8; 32] = pk
-        .try_into()
-        .map_err(|_| ApiError::Internal("key length".into()))?;
-    let msg = proof_message(&["kx", &me.device.to_string(), &req.kx_public_key]);
-    if !crypto::verify_ed25519(&pk, msg.as_bytes(), &sig) {
-        return Err(ApiError::BadRequest("bad_signature"));
-    }
-    sqlx::query("UPDATE devices SET kx_public_key = $2, kx_signature = $3 WHERE id = $1")
-        .bind(me.device)
-        .bind(&kx[..])
-        .bind(&sig[..])
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(Json(json!({ "ok": true })))
-}
-
-/// A connection's current device keys. Connections only.
-pub async fn get_keys(
-    State(st): State<Shared>,
-    me: Authed,
-    Path(raw): Path<String>,
-) -> ApiResult<Json<Value>> {
-    st.limiter
-        .hit(&format!("keys:{}", me.account), 120, MINUTE)?;
-    let mut tx = db::begin_as(&st.db, me.account).await?;
-    let peer = connected_peer(&mut tx, me.account, &raw).await?;
-    db::elevate(&mut tx).await?; // the device row belongs to the peer
-    type Row = (
-        String,
-        String,
-        Uuid,
-        Vec<u8>,
-        Option<Vec<u8>>,
-        Option<Vec<u8>>,
-    );
-    let row: Option<Row> = sqlx::query_as(
-        "SELECT a.username, a.sky_id, d.id, d.public_key, d.kx_public_key, d.kx_signature
-           FROM devices d JOIN accounts a ON a.id = d.account_id
-          WHERE d.account_id = $1 AND d.revoked_at IS NULL
-          ORDER BY d.created_at DESC LIMIT 1",
-    )
-    .bind(peer)
-    .fetch_optional(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    match row {
-        Some((u, sky, dev, pk, Some(kx), Some(sig))) => Ok(Json(json!({
-            "username": u, "sky_id": sky, "device_id": dev,
-            "public_key": b64(&pk), "kx_public_key": b64(&kx), "kx_signature": b64(&sig),
-        }))),
-        _ => Err(ApiError::Conflict("no_keys")),
-    }
 }
 
 // ---- Envelopes ----------------------------------------------------------------
