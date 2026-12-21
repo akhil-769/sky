@@ -15,10 +15,11 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
     { what: 'Your messages, decrypted', where: 'Encrypted database (SQLCipher)', kept: 'Until they expire. 24 h by default', status: 'planned', phase: 4 },
     { what: 'Messages in real chats (for now)', where: 'App memory only, decrypted', kept: 'Until they expire or SKY closes, whichever is first. Moves to the encrypted database in Phase 4', status: 'live' },
     { what: 'Demo chats', where: 'App memory only', kept: 'Until SKY closes', status: 'prototype' },
-    { what: 'Interim message key (private half)', where: 'OS keystore, this device only', kept: 'Until you sign out. Replaced by Signal protocol keys in Phase 4', status: 'live' },
+    { what: 'Signal identity key (private half)', where: 'OS keystore, this device only', kept: 'Until you sign out, restore elsewhere or delete the account', status: 'live' },
+    { what: 'Signal prekeys and session state', where: 'Encrypted database (SQLCipher, key in the OS keystore), this device only', kept: 'One-time keys are deleted as soon as they are used; old signed keys after rotation', status: 'live' },
+    { what: 'Who you verified (safety numbers)', where: 'Encrypted database, this device only', kept: 'Until you sign out or forget them', status: 'live' },
     { what: 'Device identity key (private half)', where: 'OS keystore (Keychain / Android Keystore), this device only', kept: 'Until you sign out, restore elsewhere or delete the account', status: 'live' },
     { what: 'Session token', where: 'OS keystore; short-lived access token in memory only', kept: 'Rotated on every refresh', status: 'live' },
-    { what: 'Encryption keys for messages', where: 'Keystore / Secure Enclave', kept: 'Until you delete the account', status: 'planned', phase: 4 },
     { what: 'Aliases, themes, avatar, filters', where: 'On-device; synced end-to-end to your devices', kept: 'Until you change them', status: 'prototype' },
     { what: 'Vault', where: 'Separate encrypted store', kept: 'Until you delete items', status: 'planned', phase: 7 },
   ] },
@@ -30,7 +31,8 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
     { what: 'Profile you chose to share', where: 'Identity server', kept: 'Display name, bio and avatar settings. Strangers see only what you allow', status: 'live' },
     { what: 'Connections, requests and blocks', where: 'Identity server', kept: 'Until you remove them or delete the account', status: 'live' },
     { what: 'Recovery key and PIN', where: 'Identity server holds one-way fingerprints only', kept: 'Never the key or PIN themselves', status: 'live' },
-    { what: 'Prekeys and key transparency log', where: 'Directory', kept: 'While your account exists', status: 'planned', phase: 4 },
+    { what: 'Your Signal public keys (identity, signed and one-time prekeys)', where: 'Key directory, shown only to your connections', kept: 'One-time keys are deleted when handed out; the rest while this device is signed in', status: 'live' },
+    { what: 'Key transparency log', where: 'Directory', kept: 'While your account exists', status: 'planned', phase: 4 },
     { what: 'Encrypted media & files', where: 'Encrypted object storage, signed short-lived links', kept: 'Until expiry or view limit', status: 'planned', phase: 5 },
     { what: 'Push tokens', where: 'Push service', kept: 'While the device is linked', status: 'planned', phase: 8 },
     { what: 'Presence, last seen, read history', where: 'Nowhere', kept: 'Never stored', status: 'live' },
@@ -54,7 +56,7 @@ export default function PrivacyDashboard() {
       <T v="mega" style={{ fontSize: 56, lineHeight: 54 }}>Where your{'\n'}stuff lives.</T>
       <View style={{ marginTop: 16, padding: 16, borderRadius: radius.m, backgroundColor: t.surface, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}><Tag kind="live" /><Tag kind="prototype" /><Tag kind="planned" /></View>
-        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 3: accounts, connections and encrypted 1:1 delivery are real. The encryption is an interim scheme without forward secrecy until the Signal protocol arrives in Phase 4. Nothing here is claimed before it’s built and tested.</T>
+        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 4: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy and safety numbers). The Android build is tested; the iPhone build hasn’t been tested yet. Nothing here is claimed before it’s built and tested.</T>
       </View>
       {SECTIONS.map((s) => (
         <View key={s.n}>

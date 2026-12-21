@@ -190,3 +190,41 @@ rate limits in memory, so it must be a single instance until Phase 10 anyway.
 **Revisit:** Phase 10, when the hub and limits move to a shared store and the server can
 scale out (then managed Postgres or several VMs).
 
+## ADR-017 — Signal protocol through Signal's official libsignal, behind a stateless core
+**Decision (Phase 4):** 1:1 messages use the Signal protocol from Signal's own libsignal,
+pinned to the 0.86 line on every platform: `org.signal:libsignal-android` 0.86.5
+(Android), `LibSignalClient` v0.86.5 (iOS), `@signalapp/libsignal-client` 0.86.6 (tests
+only, never bundled). Unofficial npm wrappers were rejected (unaudited forks).
+**Shape:**
+- `SignalCore` (`src/features/security/signal/core.ts`) is **stateless**: each call gets the
+  records it needs (identity, session, prekeys) and returns the updated ones. The native
+  module therefore holds no state and has one entry point, `call(op, json)`, with bytes
+  as base64. The same contract runs on Node, the Kotlin module and the Swift module.
+- `SignalManager` owns policy and storage: one operation at a time (a ratchet is never
+  advanced concurrently), prekey upload and top-up (100 EC + 20 ML-KEM one-time keys, a
+  signed prekey and an ML-KEM last-resort key), signed-prekey rotation every 2 days
+  (3 kept), deletion of used one-time keys, and the identity policy.
+- State lives in SQLCipher (`encryptedDb.ts`); the identity key pair in the OS keystore.
+- Envelope v2 carries one Signal message per recipient device; plaintext is padded to
+  256-byte buckets first. The server refuses a send whose device list is stale
+  (`device_mismatch`), so a new phone or restore is noticed on the next send.
+- **Identity policy:** trust on first use; every Signal identity must be signed by that
+  device's SKY Ed25519 key (`SKY-v1|signal-id|<device>|<key>`), so the directory can't
+  substitute one. A change is shown in the chat; if the person was verified, sending
+  stops until the new safety number is approved.
+- **Safety numbers** are libsignal's (5200 iterations, version 2, usernames as
+  identifiers): 60 digits plus a QR (`SKYSN1:` + libsignal's scannable bytes), compared
+  by libsignal.
+**Testing:** the contract tests run on the Node library and through the bridge's JSON
+format; the Kotlin core runs the same tests on the desktop JVM, decrypts Node-made
+sessions, starts sessions Node decrypts, matches safety numbers, and replays every bridge
+call from the Jest run (`signal-native` CI job). A two-client test goes through the real
+server. CI builds the Android app.
+**Not yet verified:** the Swift module has never been compiled (no macOS in CI). It is
+labelled as an untested prototype and must pass the same interop and replay tests on a
+Mac before an iOS release. The Android module is built in CI but not yet run on a device.
+**Licensing (ADR-002 constraint):** libsignal is AGPL-3.0; SKY is AGPL-3.0-only (ADR-013),
+so they're compatible.
+**Supersedes:** ADR-014 (interim NaCl box), now removed. Voice-note blobs keep a
+per-file NaCl `secretbox` key carried inside the Signal message.
+

@@ -19,12 +19,17 @@ CI runs four dependency and secret gates on every push (`.github/workflows/ci.ym
 | Client | `expo-secure-store` | Keychain / Android Keystore |
 | Server | `ed25519-dalek` 3 / `curve25519-dalek` 5.1 | Signature verification (`verify_strict`) |
 | Server | `argon2` 0.5, `sha2`, `hmac`, `subtle` | Password hash, digests, MAC, constant-time compare |
-| Client | `tweetnacl` 1.0.3 | **Interim** message encryption (X25519 + XSalsa20-Poly1305 `box`/`secretbox`), Phase 3 only. ADR-014 |
+| Client (Android) | `org.signal:libsignal-android` 0.86.5 | Signal protocol: PQXDH, Double Ratchet, safety numbers. ADR-017 |
+| Client (iOS, untested) | `LibSignalClient` v0.86.5 (Signal's repository, pinned tag) | Same, iOS. ADR-017 |
+| Tests only | `@signalapp/libsignal-client` 0.86.6 (exact) | Same library on Node for tests and interop |
+| Client | `expo-sqlite` with SQLCipher | Encrypted on-device database |
+| Client | `tweetnacl` 1.0.3 | Attachment blobs only: per-file `secretbox` key carried inside the Signal message |
 | Client | `expo-audio`, `expo-file-system` | Voice note recording and playback (no crypto) |
 
 The noble libraries have had independent audits and have no dependencies. tweetnacl-js
 was audited by Cure53 (2017), has no dependencies, and its PRNG is wired to the OS CSPRNG
 (`expo-crypto`) at import.
+libsignal is Signal's own library (AGPL-3.0), used by Signal on every platform.
 The dalek crates are the de-facto Rust Ed25519 implementation.
 
 ## Triage log

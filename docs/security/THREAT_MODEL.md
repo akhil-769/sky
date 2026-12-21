@@ -122,9 +122,24 @@ the block check (`db::blocked_between`), account deletion, and the expiry sweepe
 Phase 3 adds: the connection check before sending or fetching keys, the mutual-grant
 check for receipts and typing, and the Close Circle check for "active".
 
+## 5d. Phase 4 controls (Signal protocol)
+
+| Threat | Control |
+|---|---|
+| Recorded traffic decrypted after a key theft | Double Ratchet: forward secrecy and post-compromise security. PQXDH adds ML-KEM-1024, so recorded first messages resist a future quantum computer. |
+| Directory swaps someone's key | Each Signal identity is signed by that device's SKY key and checked on the phone. Safety numbers (60 digits or QR) let people confirm in person. A changed key is shown; for verified people, sending stops until approved. |
+| One-time prekey reuse | The server hands out each one once (`FOR UPDATE SKIP LOCKED`, then deleted); the phone deletes the private half after use. Kyber one-time and last-resort keys share one id space that never reuses ids. |
+| Stale device list (new phone, restore) | The server refuses sends that don't name the recipient's live devices; the phone refetches keys and the identity policy runs. |
+| Replay, reordering, tampering | Handled by libsignal (tested: replay and bit flips refused, out-of-order accepted). |
+| Message length | Padded to 256-byte buckets before encryption. |
+| Signal state on the phone | Session and prekey records in SQLCipher (refuses to run unencrypted); identity key in the OS keystore. Both wiped on sign-out. |
+| Native bridge leaks keys in errors | Only the exception's type crosses to JS; no messages or key data are logged. |
+
 ## 6. Known gaps (tracked)
-- **Interim encryption has no forward secrecy** (ADR-014). A stolen X25519 secret
-  decrypts captured past traffic. Fixed by libsignal in Phase 4. Each real chat says so.
+- **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
+  never compiled. Android is built in CI; neither has run on a physical phone yet.
+- **A message that fails to decrypt is dropped**, without asking the sender to resend
+  (Signal's retry receipts aren't built).
 - **The relay sees metadata:** who messages whom, when, envelope sizes (padded to 256 B)
   and whether it's a receipt. Sealed sender arrives in Phase 4.
 - **Messages are memory-only on the phone** until SQLCipher (Phase 4): once acked they
@@ -134,7 +149,7 @@ check for receipts and typing, and the Close Circle check for "active".
 - **One device per account:** envelopes go to the account; multi-device is Phase 4.
 - No reporting flow for real messages yet (Phase 4/5).
 - Lock screens and Vault are UI-only and accept any PIN (labelled).
-- libsignal licensing decision pending (ADR-002).
+- ~~libsignal licensing~~: compatible, both AGPL-3.0 (ADR-017).
 - **Registration Lock vs a stolen database:** someone holding a copy of the database could
   try all 10⁶ PINs offline (Argon2id on both sides makes this slow, not impossible).
   They would also need the recovery key to use the PIN. A hardware-backed secure
