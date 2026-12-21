@@ -76,6 +76,20 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - name: Node for the integration test
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Run two-client Signal integration test
+        run: |
+          npm ci --ignore-scripts --prefix ..
+          cargo build --locked
+          SKY_SERVER_SECRET=$(head -c32 /dev/urandom | basenc --base64url | tr -d '=') \
+            DATABASE_URL="$TEST_DATABASE_URL" MIGRATE_DATABASE_URL="$TEST_MIGRATE_URL" \
+            ./target/debug/sky-server > /tmp/sky-server.log 2>&1 &
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8787/healthz >/dev/null && break; sleep 0.5; done
+          cd .. && SKY_IT_API=http://127.0.0.1:8787 npx jest __tests__/signalRelay.it.test.ts
 
   security:
     name: Security · secrets, advisories, SBOM

@@ -1910,3 +1910,30 @@ async fn sends_must_name_the_recipients_live_devices() {
     );
     assert_eq!(post(json!([2])).await.0, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_full_batch_of_prekeys_fits_in_one_upload() {
+    let srv = server().await;
+    let (a, _) = pair_bare(&srv).await;
+    let mut body = signal_upload(&a, &ec_key(1), 100);
+    assert!(body.to_string().len() > 200 * 1024, "realistic size");
+    let (s, v) = srv
+        .call("PUT", "/v1/keys", Some(&a.access), Some(body.clone()))
+        .await;
+    assert_eq!(
+        (s, v["kyber_prekeys"].clone()),
+        (StatusCode::OK, json!(100)),
+        "{v}"
+    );
+    // One more than a batch is refused.
+    body["prekeys"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": 999, "public_key": ec_key(9) }));
+    assert_eq!(
+        srv.call("PUT", "/v1/keys", Some(&a.access), Some(body))
+            .await
+            .1["error"],
+        "too_many_keys"
+    );
+}

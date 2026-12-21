@@ -12,12 +12,17 @@ use tower_http::limit::RequestBodyLimitLayer;
 
 use crate::Shared;
 
-/// Most routes take small JSON bodies (16 KiB). Message sends and blob uploads get
-/// their own, larger limits.
+/// Most routes take small JSON bodies (16 KiB). Message sends, Signal key uploads
+/// (ML-KEM public keys are 1.5 KB each) and blob uploads get their own, larger limits.
 pub fn router() -> Router<Shared> {
     let big = Router::new()
         .route("/v1/messages", post(messaging::send).get(messaging::inbox))
         .layer(RequestBodyLimitLayer::new(128 * 1024))
+        .merge(
+            Router::new()
+                .route("/v1/keys", put(signal::upload))
+                .layer(RequestBodyLimitLayer::new(signal::MAX_UPLOAD)),
+        )
         .merge(
             Router::new()
                 .route("/v1/blobs", post(messaging::put_blob))
@@ -80,7 +85,6 @@ fn small() -> Router<Shared> {
         )
         .route("/v1/pairing/redeem", post(social::redeem_pairing))
         // messaging
-        .route("/v1/keys", put(signal::upload))
         .route("/v1/keys/count", get(signal::count))
         .route("/v1/keys/{username}", get(signal::bundles))
         .route("/v1/messages/ack", post(messaging::ack))

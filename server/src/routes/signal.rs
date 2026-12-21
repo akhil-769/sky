@@ -34,6 +34,8 @@ const SIG_LEN: usize = 64;
 pub const MAX_ONE_TIME: i64 = 200;
 /// Most one-time keys of each kind in one upload.
 const MAX_BATCH: usize = 100;
+/// Request size limit for an upload: a full batch of both kinds, base64, plus room.
+pub const MAX_UPLOAD: usize = 320 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
