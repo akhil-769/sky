@@ -4001,6 +4001,7 @@ name = "sky-mls"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "blake3",
  "jni 0.21.1",
  "openmls",
  "openmls_basic_credential",
@@ -4009,6 +4010,7 @@ dependencies = [
  "openmls_traits",
  "serde",
  "serde_json",
+ "sky-kt",
  "tls_codec",
 ]
 
