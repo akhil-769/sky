@@ -25,3 +25,4 @@ modules/sky-signal/jvm/build/
 # Firebase app config (per deployment; see app.config.js)
 google-services.json
 GoogleService-Info.plist
+modules/sky-mls/jvm/build/

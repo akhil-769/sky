@@ -654,7 +654,7 @@ pub unsafe extern "C" fn sky_mls_free(s: *mut std::os::raw::c_char) {
 }
 
 /// JNI (Android): `expo.modules.skymls.SkyMlsNative.call(op, args)`.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "jni"))]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_expo_modules_skymls_SkyMlsNative_call<'l>(
     mut env: jni::JNIEnv<'l>,

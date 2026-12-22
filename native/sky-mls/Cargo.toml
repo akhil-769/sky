@@ -21,11 +21,19 @@ serde_json = "1"
 base64 = "0.22"
 tls_codec = "0.5"
 
+# The JNI entry point. Always on for Android; on desktop only for the JVM harness
+# (modules/sky-mls/jvm), which tests the same Kotlin bridge against a host build.
+jni = { version = "0.21", default-features = false, optional = true }
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "0.21", default-features = false }
+
+[features]
+jni = ["dep:jni"]
 
 [profile.release]
 lto = true
 codegen-units = 1
 opt-level = "s"
 panic = "unwind"
+strip = true

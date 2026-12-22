@@ -71,6 +71,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --ignore-scripts
+      # The MLS core (Rust) is compiled for Android by the sky-mls module's Gradle task.
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native/sky-mls
+      - name: cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
       # An https host so the certificate-pinning config is generated and compiled in.
       - run: npx expo prebuild -p android --no-install
         env:
@@ -79,12 +89,17 @@ jobs:
         working-directory: android
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a --no-daemon
       - name: The test-only libsignal library is not shipped
         run: |
           apk=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
           unzip -l "$apk" | grep -q 'lib/arm64-v8a/libsignal_jni.so'
           ! unzip -l "$apk" | grep -q 'libsignal_jni_testing.so'
+      - name: The MLS core is in the app
+        run: |
+          apk=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
+          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libsky_mls.so'
       # The merged manifests (app + every library): no storage, media, contacts or location
       # access, or overlays; camera and microphone only, each asked on first tap.
       # Release is checked strictly. The debug APK also carries React Native's dev-menu
@@ -125,7 +140,17 @@ jobs:
           workspaces: native/sky-mls
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo clippy --all-targets --locked --features jni -- -D warnings
       - run: cargo test --locked
+      # The Android JNI binding (SkyMlsNative.kt, unchanged) against a desktop build of
+      # the same core. No test may be skipped.
+      - name: Kotlin JNI bridge (JVM)
+        run: |
+          cargo build --release --locked --features jni
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ../../modules/sky-mls/jvm/gradlew -p ../../modules/sky-mls/jvm test --no-daemon
+          grep -q 'skipped="0"' ../../modules/sky-mls/jvm/build/test-results/test/TEST-SkyMlsBridgeTest.xml
+          grep -q 'failures="0"' ../../modules/sky-mls/jvm/build/test-results/test/TEST-SkyMlsBridgeTest.xml
 
   server:
     name: Server · fmt, clippy, tests (real Postgres)

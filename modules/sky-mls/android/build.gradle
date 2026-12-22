@@ -1,0 +1,54 @@
+// SKY's group encryption module: the Rust MLS core (native/sky-mls, OpenMLS) over JNI
+// (ADR-023). The core is compiled for each Android ABI with cargo-ndk before the
+// library's native libs are merged; it needs Rust (with the Android targets) and
+// cargo-ndk on the build machine (CI installs both).
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.sky'
+version = '0.1.0'
+
+expoModule {
+  v2 true
+}
+
+def crateDir = file("${projectDir}/../../../native/sky-mls")
+def jniOut = layout.buildDirectory.dir("sky-mls/jniLibs")
+
+// ABIs follow React Native's reactNativeArchitectures (CI builds arm64-v8a only).
+def abis = (findProperty('reactNativeArchitectures') ?: 'armeabi-v7a,arm64-v8a,x86,x86_64')
+  .toString().split(',').collect { it.trim() }.findAll { it }
+
+android {
+  namespace "expo.modules.skymls"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+  sourceSets {
+    main.jniLibs.srcDirs += jniOut
+  }
+}
+
+def buildCore = tasks.register('buildSkyMlsCore', Exec) {
+  description = 'Builds the MLS core (Rust) for each Android ABI with cargo-ndk.'
+  inputs.dir("${crateDir}/src")
+  inputs.file("${crateDir}/Cargo.toml")
+  inputs.file("${crateDir}/Cargo.lock")
+  inputs.property('abis', abis)
+  outputs.dir(jniOut)
+  workingDir crateDir
+  def args = ['cargo', 'ndk', '--platform', '24', '-o', jniOut.get().asFile.absolutePath]
+  abis.each { args += ['-t', it] }
+  args += ['build', '--release', '--locked', '--lib']
+  commandLine args
+  doFirst {
+    if (!crateDir.exists()) throw new GradleException("sky-mls: crate not found at ${crateDir}")
+  }
+}
+
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('JniLibFolders') }.configureEach {
+  dependsOn buildCore
+}
