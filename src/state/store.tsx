@@ -13,11 +13,12 @@ import { freshGhostPrefs, type GhostPrefs } from '@/features/ghost/policy';
 import { DEFAULT_TTL_MS, pruneExpired, ttlLabel } from '@/features/messaging/expiry';
 import type { Chat, Message, MessageStatus, Sender } from '@/features/messaging/types';
 import { sampleChats, sampleContacts, sampleInvites, sampleMessages, sampleNotes, sampleRequests } from '@/data/sample';
-import type { Contact, Me, Settings, State, VaultNote } from './types';
+import type { Contact, Me, Settings, State, StickerRef, VaultNote } from './types';
 import { mergeSnapshot, type Snapshot } from './persist';
 
 /** Real (server-backed) peers use their username in both ids, e.g. `u_mira.k`. */
 export const peerId = (username: string) => `u_${username}`;
+const sameRef = (a: StickerRef, b: StickerRef) => a.kind === b.kind && (a.kind === 'sticker' ? a.id === (b as typeof a).id : a.expression === (b as typeof a).expression);
 const STATUS_RANK: Record<MessageStatus, number> = { failed: 0, sending: 1, sent: 2, delivered: 3, read: 4 };
 
 let seq = 0;
@@ -42,6 +43,7 @@ export function initialState(): State {
     blocked: [],
     vault: { notes: sampleNotes(now) },
     savedLooks: [],
+    stickerLib: { recent: [], favs: [] },
     lastVibeAt: {},
     unlocked: { lockedChats: false, vault: false },
   };
@@ -130,6 +132,8 @@ function makeActions(set: Set) {
         let next = s;
         const c = s.contacts[chatId];
         if (c && p.alias !== undefined) next = { ...next, contacts: { ...next.contacts, [chatId]: { ...c, alias: p.alias || undefined } } };
+        const c2 = next.contacts[chatId];
+        if (c2 && p.duo !== undefined) next = { ...next, contacts: { ...next.contacts, [chatId]: { ...c2, duo: { mine: p.duo, theirs: c2.duo?.theirs ?? false } } } };
         const chat = next.chats[chatId];
         if (chat && (p.style || p.muted !== undefined)) next = { ...next, chats: { ...next.chats, [chatId]: { ...chat, ...p.style, ...(p.muted !== undefined ? { muted: p.muted } : {}) } } };
         return next;
@@ -179,7 +183,7 @@ function makeActions(set: Set) {
         const id = peerId(p.username);
         const prev = s.contacts[id];
         const contact: Contact = {
-          id, username: p.username, displayName: p.displayName, avatar: p.avatar, bio: p.bio, alias: prev?.alias, picture: prev?.picture, relationship: 'friend',
+          id, username: p.username, displayName: p.displayName, avatar: p.avatar, bio: p.bio, alias: prev?.alias, picture: prev?.picture, duo: prev?.duo, relationship: 'friend',
           vibe: prev?.vibe ?? { enabledByMe: false, enabledByThem: false, theirAudience: 'friends', mutedByThem: false },
         };
         return { ...s, contacts: { ...s.contacts, [id]: contact } };
@@ -257,6 +261,20 @@ function makeActions(set: Set) {
 
     // ---- avatar ----
     setAvatar: (avatar: AvatarConfig) => set((s) => ({ ...s, me: { ...s.me, avatar } })),
+    /** A sticker was sent: it moves to the front of Recent. */
+    usedSticker: (r: StickerRef) =>
+      set((s) => ({ ...s, stickerLib: { ...s.stickerLib, recent: [r, ...s.stickerLib.recent.filter((x) => !sameRef(x, r))].slice(0, 12) } })),
+    toggleFavSticker: (r: StickerRef) =>
+      set((s) => {
+        const on = s.stickerLib.favs.some((x) => sameRef(x, r));
+        return { ...s, stickerLib: { ...s.stickerLib, favs: on ? s.stickerLib.favs.filter((x) => !sameRef(x, r)) : [r, ...s.stickerLib.favs].slice(0, 12) } };
+      }),
+    /** What they told me about duo stickers (E2EE). */
+    setTheirDuo: (chatId: string, on: boolean) =>
+      set((s) => {
+        const c = s.contacts[chatId];
+        return c ? { ...s, contacts: { ...s.contacts, [chatId]: { ...c, duo: { mine: c.duo?.mine ?? false, theirs: on } } } } : s;
+      }),
     saveLook: (avatar: AvatarConfig) => set((s) => ({ ...s, savedLooks: [avatar, ...s.savedLooks].slice(0, 6) })),
     deleteLook: (i: number) => set((s) => ({ ...s, savedLooks: s.savedLooks.filter((_, j) => j !== i) })),
 

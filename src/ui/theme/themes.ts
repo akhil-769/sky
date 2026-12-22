@@ -121,3 +121,20 @@ export const WALLPAPERS = [
 export type WallpaperId = (typeof WALLPAPERS)[number]['id'];
 
 export const CHAT_TEXT_SIZES = [14, 16, 18, 21] as const;
+
+/** Bubble colours for my messages (per chat). Text colour is picked for contrast. */
+export const BUBBLE_COLOURS = ['#2E5BFF', '#B8287A', '#5B2BD9', '#FF5FA2', '#FF7A3D', '#1D4E4F', '#C8FF2E', '#F4F2EC', '#0B0D17'] as const;
+
+/** WCAG relative luminance of a #RRGGBB colour. */
+export function luminance(hex: string): number {
+  const ch = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * ch[0]! + 0.7152 * ch[1]! + 0.0722 * ch[2]!;
+}
+export const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x! + 0.05) / (y! + 0.05); };
+
+/** The personality with my bubble colour swapped in, and readable text on it. */
+export function withBubble(p: Personality, mine?: string): Personality {
+  if (!mine || !/^#[0-9A-Fa-f]{6}$/.test(mine)) return p;
+  const onMine = contrast(mine, '#FFFFFF') >= contrast(mine, '#0B0D17') ? '#FFFFFF' : '#0B0D17';
+  return { ...p, mine, onMine };
+}

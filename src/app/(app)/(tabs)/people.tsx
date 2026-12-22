@@ -251,6 +251,11 @@ function FriendSheet({ id, chatId, username, close }: { id: string; chatId?: str
   const msgr = useMessenger();
   const real = !!(chatId && state.chats[chatId]?.peer);
   const saveAlias = (v: string) => { if (real) msgr.savePrefs(chatId!, { alias: v }); else a.setAlias(id, v); };
+  const duo = state.contacts[id]?.duo;
+  const duoDetail = duo?.mine && duo.theirs ? 'On for both of you: stickers with both your SKY Selves.'
+    : duo?.mine ? 'You allow it. They haven’t turned it on for you, so none can be sent.'
+    : duo?.theirs ? 'They allow it. Turn it on to use both your SKY Selves in stickers.'
+    : 'Stickers with both your SKY Selves. Needs both of you to turn it on.';
   const inCircle = state.ghost.closeCircle.includes(id);
   const [alias, setAlias] = useState(state.contacts[id]?.alias ?? '');
   return (
@@ -271,6 +276,15 @@ function FriendSheet({ id, chatId, username, close }: { id: string; chatId?: str
         </View>
         <Toggle label="Close Circle" value={inCircle} onChange={(v) => a.updateGhost((g) => ({ ...g, closeCircle: v ? [...g.closeCircle, id] : g.closeCircle.filter((x) => x !== id) }))} />
       </View>
+      {real ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <View style={{ flex: 1 }}>
+            <T v="bodyStrong">Allow duo stickers</T>
+            <T v="small" muted>{duoDetail}</T>
+          </View>
+          <Toggle label="Allow duo stickers" value={!!duo?.mine} onChange={(v) => msgr.setDuo(chatId!, v)} />
+        </View>
+      ) : null}
     </View>
   );
 }

@@ -5,12 +5,16 @@ import type { VibeAudience } from '@/features/vibe/patterns';
 import type { AppThemeId } from '@/ui/theme/themes';
 import type { DisplayFontId } from '@/ui/theme/tokens';
 
+export type StickerRef = { kind: 'sticker'; id: string } | { kind: 'self'; expression: string };
+
 export type Contact = {
   id: ContactId;
   username: string;
   displayName: string;
   /** Alias Mode: a private name only I can see. Never sent to them. */
   alias?: string;
+  /** Duo stickers need both: `mine` is my choice (synced to my devices), `theirs` what they told me. */
+  duo?: { mine: boolean; theirs: boolean };
   /** Alias Mode: a picture only I see (small JPEG data URI). Stays on this phone. */
   picture?: string;
   avatar: AvatarConfig;
@@ -73,6 +77,8 @@ export type State = {
   blocked: { id: string; username: string }[];
   vault: { notes: VaultNote[] };
   savedLooks: AvatarConfig[];
+  /** Sticker library on this phone: recently sent and favourites. */
+  stickerLib: { recent: StickerRef[]; favs: StickerRef[] };
   lastVibeAt: Record<ContactId, number>;
   /** PROTOTYPE session flags for the UI-only lock screens. Phase 7 replaces these with real key unlocks. */
   unlocked: { lockedChats: boolean; vault: boolean };

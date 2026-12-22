@@ -95,6 +95,10 @@ describe('wire protocol', () => {
     { v: 1, t: 'msg', id: ID, body: { kind: 'image', blob: '0b2d6f2c-5a7e-4c1b-9a64-2f0c1e9d8a77', key: 'k'.repeat(43), w: 600, h: 800, views: 5 } },
     { v: 1, t: 'shot', what: 'chat' },
     { v: 1, t: 'shot', what: 'media' },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'text', text: 'yay' }, fx: 'confetti' },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'duo', mine: 'laugh', yours: 'wink', caption: 'us fr' } },
+    { v: 1, t: 'duo', on: true },
+    { v: 1, t: 'duo', on: false },
   ];
   it.each(ok)('round-trips %#', (w) => expect(decodeWire(encodeWire(w))).toEqual(w));
 
@@ -114,6 +118,10 @@ describe('wire protocol', () => {
     { v: 1, t: 'msg', id: ID, body: { kind: 'image', blob: 'b', key: 'k', w: 10, h: 99_999 } },
     { v: 1, t: 'msg', id: ID, body: { kind: 'image', blob: 'b'.repeat(41), key: 'k', w: 10, h: 10 } },
     { v: 1, t: 'shot', what: 'everything' },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'text', text: 'x' }, fx: 'fireworks' },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'duo', mine: 'evil', yours: 'wink', caption: 'x' } },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'duo', mine: 'laugh', yours: 'wink', caption: 'x'.repeat(41) } },
+    { v: 1, t: 'duo', on: 'yes' },
     { v: 1, t: 'sync', to: 'bob', w: { v: 1, t: 'shot', what: 'chat' } }, // not something devices sync
   ];
   it.each(bad)('rejects hostile input %#', (b) => {

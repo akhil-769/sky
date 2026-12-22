@@ -8,7 +8,7 @@ import { pruneExpired } from '@/features/messaging/expiry';
 import type { Chat, Message } from '@/features/messaging/types';
 import type { AvatarConfig } from '@/features/avatar/config';
 import type { GhostPrefs } from '@/features/ghost/policy';
-import type { Contact, Settings, State } from './types';
+import type { Contact, Settings, State, StickerRef } from './types';
 
 export const SNAPSHOT_VERSION = 1;
 
@@ -20,6 +20,7 @@ export type Snapshot = {
   chats: Chat[];
   messages: Record<string, Message[]>;
   savedLooks: AvatarConfig[];
+  stickerLib?: State['stickerLib'];
 };
 
 const isReal = (c: Chat) => !!c.peer;
@@ -35,7 +36,7 @@ export function takeSnapshot(s: State, now: number): Snapshot {
   }
   return {
     v: SNAPSHOT_VERSION, settings: s.settings, ghost: s.ghost,
-    contacts: Object.values(s.contacts).filter(realContact), chats, messages, savedLooks: s.savedLooks,
+    contacts: Object.values(s.contacts).filter(realContact), chats, messages, savedLooks: s.savedLooks, stickerLib: s.stickerLib,
   };
 }
 
@@ -67,5 +68,14 @@ export function mergeSnapshot(s: State, snap: Snapshot, now: number): State {
     const merged = [...saved.filter((m) => !ids.has(m.id)), ...live].sort((a, b) => a.sentAt - b.sentAt);
     messages[chatId] = pruneExpired(merged, now);
   }
-  return { ...s, settings: { ...s.settings, ...snap.settings }, ghost: snap.ghost ?? s.ghost, contacts, chats, messages, savedLooks: snap.savedLooks ?? s.savedLooks };
+  return { ...s, settings: { ...s.settings, ...snap.settings }, ghost: snap.ghost ?? s.ghost, contacts, chats, messages, savedLooks: snap.savedLooks ?? s.savedLooks, stickerLib: cleanLib(snap.stickerLib) ?? s.stickerLib };
+}
+
+const MAX_LIB = 12;
+function cleanLib(l: unknown): State['stickerLib'] | null {
+  if (!l || typeof l !== 'object') return null;
+  const o = l as Record<string, unknown>;
+  const refs = (x: unknown): StickerRef[] => (Array.isArray(x) ? x : []).filter((r): r is StickerRef =>
+    !!r && typeof r === 'object' && ((r.kind === 'sticker' && typeof r.id === 'string') || (r.kind === 'self' && typeof r.expression === 'string'))).slice(0, MAX_LIB);
+  return { recent: refs(o.recent), favs: refs(o.favs) };
 }

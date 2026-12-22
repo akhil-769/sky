@@ -8,7 +8,8 @@ import type { Chat } from './types';
 import { CHAT_FONTS, PERSONALITIES, WALLPAPERS, type ChatFontId, type WallpaperId } from '@/ui/theme/themes';
 
 export type ChatStyle = Pick<Chat, 'personality' | 'font' | 'wallpaper' | 'textSize' | 'effect' | 'mineColor'>;
-export type Prefs = { alias?: string | null; style?: Partial<ChatStyle>; muted?: boolean };
+/** `duo`: whether I allow duo stickers with this person (my side of the consent). */
+export type Prefs = { alias?: string | null; style?: Partial<ChatStyle>; muted?: boolean; duo?: boolean };
 
 export const MAX_ALIAS = 24;
 const HEX = /^#[0-9A-Fa-f]{6}$/;
@@ -45,5 +46,6 @@ export function parsePrefs(o: Record<string, unknown>): Prefs | null {
   }
   if ('style' in o) { const s = parseStyle(o.style); if (!s) return null; p.style = s; }
   if ('muted' in o) { if (typeof o.muted !== 'boolean') return null; p.muted = o.muted; }
+  if ('duo' in o) { if (typeof o.duo !== 'boolean') return null; p.duo = o.duo; }
   return Object.keys(p).length ? p : null;
 }

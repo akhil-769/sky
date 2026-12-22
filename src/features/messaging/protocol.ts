@@ -4,6 +4,7 @@
  * field by field, and anything unexpected is dropped rather than half-applied.
  */
 import { parsePrefs, type Prefs } from './prefs';
+import { AVATAR_OPTIONS } from '@/features/avatar/config';
 import { strFromU8, strToU8 } from './utf8';
 
 export const MAX_TEXT = 4000;
@@ -17,16 +18,24 @@ export type WireBody =
   | { kind: 'text'; text: string }
   | { kind: 'sticker'; stickerId: string }
   | { kind: 'avatarSticker'; expression: string; caption: string }
+  /** Both our SKY Selves. Only between two people who both allowed duo stickers. */
+  | { kind: 'duo'; mine: string; yours: string; caption: string }
   /** `views`: 1 = listen once (counted by the server). */
   | { kind: 'voice'; blob: string; key: string; ms: number; views?: 1 }
   /** `views`: how many times it can be opened (counted by the server); none = until it expires. */
   | { kind: 'image'; blob: string; key: string; w: number; h: number; views?: ViewLimit };
 
 export type ViewLimit = 1 | 2 | 3 | 5;
+/** A one-off animation played when the message arrives. */
+export type Effect = 'confetti' | 'hearts';
+export const EFFECTS: Effect[] = ['confetti', 'hearts'];
+const isExpression = (x: unknown): x is string => typeof x === 'string' && (AVATAR_OPTIONS.expression as readonly string[]).includes(x);
 export const VIEW_LIMITS: ViewLimit[] = [1, 2, 3, 5];
 
 export type Wire =
-  | { v: 1; t: 'msg'; id: string; body: WireBody; replyTo?: string }
+  | { v: 1; t: 'msg'; id: string; body: WireBody; replyTo?: string; fx?: Effect }
+  /** "I allow / no longer allow duo stickers with you." */
+  | { v: 1; t: 'duo'; on: boolean }
   | { v: 1; t: 'react'; id: string; emoji: string; on: boolean }
   | { v: 1; t: 'edit'; id: string; text: string }
   | { v: 1; t: 'delete'; id: string }
@@ -61,6 +70,9 @@ function body(b: unknown): WireBody | null {
     case 'avatarSticker':
       return isStr(o.expression, 20) && typeof o.caption === 'string' && o.caption.length <= 40
         ? { kind: 'avatarSticker', expression: o.expression, caption: o.caption } : null;
+    case 'duo':
+      return isExpression(o.mine) && isExpression(o.yours) && typeof o.caption === 'string' && o.caption.length <= 40
+        ? { kind: 'duo', mine: o.mine, yours: o.yours, caption: o.caption } : null;
     case 'voice':
       if (o.views !== undefined && o.views !== 1) return null;
       return isStr(o.blob, 40) && isStr(o.key, 64) && typeof o.ms === 'number' && o.ms > 0 && o.ms <= 5 * 60_000
@@ -91,8 +103,11 @@ function parse(v: unknown, outer: boolean): Wire | null {
       const b = body(o.body);
       if (!isId(o.id) || !b) return null;
       if (o.replyTo !== undefined && !isId(o.replyTo)) return null;
-      return { v: 1, t: 'msg', id: o.id, body: b, ...(o.replyTo ? { replyTo: o.replyTo as string } : {}) };
+      if (o.fx !== undefined && !EFFECTS.includes(o.fx as Effect)) return null;
+      return { v: 1, t: 'msg', id: o.id, body: b, ...(o.replyTo ? { replyTo: o.replyTo as string } : {}), ...(o.fx ? { fx: o.fx as Effect } : {}) };
     }
+    case 'duo':
+      return typeof o.on === 'boolean' ? { v: 1, t: 'duo', on: o.on } : null;
     case 'react':
       return isId(o.id) && isStr(o.emoji, EMOJI_MAX) && typeof o.on === 'boolean' ? { v: 1, t: 'react', id: o.id, emoji: o.emoji, on: o.on } : null;
     case 'edit':

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, KeyboardAvoidingView, Platform, ScrollView, TextInput, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { pickPhoto } from '@/features/media/photo';
+import { StickerTray } from '@/features/stickers/StickerTray';
+import { EffectBurst } from '@/features/personality/EffectBurst';
 import { useScreenshotDetection } from '@/features/media/screen';
 import { VIEW_LIMITS, type ViewLimit } from '@/features/messaging/protocol';
 import { viewLabel } from '@/features/messaging/preview';
@@ -12,9 +14,6 @@ import { useActions, useAppState, useContactName } from '@/state/store';
 import type { Message } from '@/features/messaging/types';
 import { CUSTOM_TTL_MAX_MS, EXPIRY_PRESETS, clampCustomTtl, ttlLabel } from '@/features/messaging/expiry';
 import { MessageBubble, type BubbleCtx } from '@/features/messaging/components/MessageBubble';
-import { STICKERS, StickerArt } from '@/features/stickers/stickers';
-import { SkySelf } from '@/features/avatar/SkySelf';
-import { AVATAR_OPTIONS } from '@/features/avatar/config';
 import { VIBE_PATTERNS } from '@/features/vibe/patterns';
 import { previewPattern } from '@/features/vibe/preview';
 import { Backdrop } from '@/ui/components/Backdrop';
@@ -26,7 +25,7 @@ import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
 import { useSheet } from '@/ui/components/PhaseSheet';
 import { useTheme } from '@/ui/theme/ThemeProvider';
-import { CHAT_FONTS, CHAT_TEXT_SIZES, effectiveChatFont, personalityById } from '@/ui/theme/themes';
+import { CHAT_FONTS, CHAT_TEXT_SIZES, effectiveChatFont, personalityById, withBubble } from '@/ui/theme/themes';
 import { CURSIVE_INPUT, fonts, palette } from '@/ui/theme/tokens';
 import { useNow } from '@/ui/hooks';
 import { MINUTE } from '@/lib/time';
@@ -47,7 +46,8 @@ export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   const now = useNow(1000);
   const chat = state.chats[id];
-  const messages = state.messages[id] ?? [];
+  const stored = state.messages[id];
+  const messages = useMemo(() => stored ?? [], [stored]);
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
@@ -71,10 +71,20 @@ export default function ChatScreen() {
   useEffect(() => { setViewing(id); return () => setViewing(null); }, [id, setViewing]);
   useEffect(() => { if (real) markSeen(id); }, [real, id, messages.length, markSeen]);
 
-  const p = personalityById(chat?.personality ?? 'midnight');
+  const p = withBubble(personalityById(chat?.personality ?? 'midnight'), chat?.mineColor);
   const font = effectiveChatFont(chat?.font ?? 'inter', cursive);
   const isGroup = chat?.kind === 'group';
   const contact = chat && !isGroup ? state.contacts[chat.members[0]!] : undefined;
+
+  // Effects: play each message's animation once, if it arrived while this chat is open.
+  const [burst, setBurst] = useState<{ id: string; kind: 'confetti' | 'hearts' } | null>(null);
+  const played = useRef(new Set<string>());
+  useEffect(() => {
+    if (!effects || reduceMotion) return;
+    const last = [...messages].reverse().find((m) => m.fx && m.sentAt >= mountedAt - 3000 && !played.current.has(m.id));
+    if (last?.fx) { played.current.add(last.id); setBurst({ id: last.id, kind: last.fx }); }
+  }, [messages, effects, reduceMotion, mountedAt]);
+  const endBurst = useCallback(() => setBurst(null), []);
 
   const ctx: BubbleCtx = useMemo(() => ({
     p,
@@ -89,6 +99,9 @@ export default function ChatScreen() {
       return list[Math.max(0, chat?.members.indexOf(cid) ?? 0) % list.length]!;
     },
     avatarOf: (cid) => state.contacts[cid]?.avatar,
+    myAvatar: state.me.avatar,
+    chatPeer: !isGroup ? chat?.members[0] : undefined,
+    lively: effects && !reduceMotion,
     findMessage: (mid) => messages.find((x) => x.id === mid),
     onLongPress: (m) => openActions(m),
     onVote: (m, o) => a.vote(id, m.id, o),
@@ -144,6 +157,23 @@ export default function ChatScreen() {
   const peerActive = real && msgr.active.includes(chat.peer!);
   const subtitle = peerTyping ? 'typing…' : peerActive ? `active now · @${contact?.username}` : isGroup ? chat.members.map((m) => nameOf(m)).join(', ') + ', you' : contact?.alias ? `your alias for @${contact.username}` : `@${contact?.username}`;
   const reversed = [...messages].reverse();
+
+
+  const sendWithEffect = () => {
+    const v = text.trim();
+    if (!v || editing || !real) return;
+    sheet.sheet({
+      title: 'Send with an effect',
+      render: (close) => (
+        <View style={{ gap: 10 }}>
+          {([['confetti', 'Confetti', 'Bursts over the chat for both of you'], ['hearts', 'Floating hearts', 'Hearts drift up the screen']] as const).map(([fx, label, detail]) => (
+            <Row key={fx} label={label} detail={detail} onPress={() => { close(); msgr.sendBody(id, { kind: 'text', text: v }, replyTo?.id, fx); setReplyTo(null); setText(''); msgr.setTyping(id, false); }} />
+          ))}
+          <T v="small" muted>It plays once, on phones with effects on and Reduce Motion off.</T>
+        </View>
+      ),
+    });
+  };
 
   const send = () => {
     const v = text.trim();
@@ -238,6 +268,7 @@ export default function ChatScreen() {
   return (
     <View style={{ flex: 1 }}>
       <StatusBar style={p.dark ? 'light' : 'dark'} />
+      {burst ? <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50 }} pointerEvents="none"><EffectBurst kind={burst.kind} seed={burst.id} onDone={endBurst} /></View> : null}
       <Backdrop p={p} wallpaper={chat.wallpaper} />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         {/* header */}
@@ -316,19 +347,10 @@ export default function ChatScreen() {
           ) : null}
 
           {tray === 'stickers' ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, alignItems: 'center' }} style={{ maxHeight: 120 }}>
-              {AVATAR_OPTIONS.expression.map((e) => (
-                <Press key={e} onPress={() => { const body = { kind: 'avatarSticker' as const, expression: e, caption: { happy: 'heyyy', chill: 'ok.', smirk: 'sure jan', shocked: 'WAIT', laugh: 'LMAO', wink: 'ur welcome' }[e] }; if (real) msgr.sendBody(id, body); else a.send(id, body); setTray('none'); }}
-                  accessibilityLabel={`Send SKY Self sticker, ${e}`} style={{ alignItems: 'center' }}>
-                  <SkySelf config={state.me.avatar} size={84} framing="head" expressionOverride={e} shadow="rgba(0,0,0,0.3)" />
-                </Press>
-              ))}
-              {STICKERS.map((s) => (
-                <Press key={s.id} onPress={() => { if (real) msgr.sendBody(id, { kind: 'sticker', stickerId: s.id }); else a.send(id, { kind: 'sticker', stickerId: s.id }); setTray('none'); }} accessibilityLabel={`Send sticker ${s.text}`}>
-                  <StickerArt id={s.id} size={104} />
-                </Press>
-              ))}
-            </ScrollView>
+            <StickerTray me={state.me.avatar} ink={p.meta} lib={state.stickerLib}
+              duoWith={real && contact?.duo?.mine && contact.duo.theirs ? contact.avatar : undefined}
+              onToggleFav={a.toggleFavSticker}
+              onSend={(body, ref) => { if (real) msgr.sendBody(id, body); else a.send(id, body as Parameters<typeof a.send>[1]); if (ref) a.usedSticker(ref); setTray('none'); }} />
           ) : null}
 
           {photoBusy ? <T v="small" color={p.meta} style={{ marginLeft: 8 }}>Encrypting and sending your photo…</T> : null}
@@ -353,7 +375,10 @@ export default function ChatScreen() {
                 style={{ flex: 1, color: p.onTheirs, fontFamily: cursive ? CURSIVE_INPUT.fontFamily : fonts.body, fontSize: 16 * textScale * (cursive ? CURSIVE_INPUT.scale : 1), paddingVertical: 9, maxHeight: 120 }} />
               <IconButton name="sticker" label={tray === 'stickers' ? 'Close stickers' : 'Stickers'} size={40} color={tray === 'stickers' ? p.accent : p.meta} onPress={() => setTray(tray === 'stickers' ? 'none' : 'stickers')} />
             </View>
-            <IconButton name={editing ? 'check' : 'send'} label={editing ? 'Save edit' : 'Send'} color={text.trim() ? '#0B0D17' : p.meta} bg={text.trim() ? p.accent : p.theirs} onPress={send} />
+            <Press onPress={send} onLongPress={real && !editing ? sendWithEffect : undefined} delayLongPress={400} accessibilityLabel={editing ? 'Save edit' : 'Send'} accessibilityHint={real && !editing ? 'Long press to send with an effect' : undefined} hitSlop={8}
+              style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: text.trim() ? p.accent : p.theirs }}>
+              <Icon name={editing ? 'check' : 'send'} color={text.trim() ? '#0B0D17' : p.meta} />
+            </Press>
           </View>
           )}
         </View>

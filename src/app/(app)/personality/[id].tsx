@@ -13,7 +13,7 @@ import { Segmented, SectionLabel } from '@/ui/components/Controls';
 import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
 import { useTheme } from '@/ui/theme/ThemeProvider';
-import { CHAT_FONTS, CHAT_TEXT_SIZES, PERSONALITIES, WALLPAPERS, personalityById, effectiveChatFont, type ChatFontId } from '@/ui/theme/themes';
+import { BUBBLE_COLOURS, CHAT_FONTS, CHAT_TEXT_SIZES, PERSONALITIES, WALLPAPERS, personalityById, effectiveChatFont, withBubble, type ChatFontId } from '@/ui/theme/themes';
 import { radius } from '@/ui/theme/tokens';
 
 /** Live preview on top, controls below. Changes apply only when you press Save. */
@@ -27,10 +27,10 @@ export default function PersonalityEditor() {
   const insets = useSafeAreaInsets();
   const chat = chats[id];
   const [mountedNow] = useState(() => Date.now());
-  const [draft, setDraft] = useState<Pick<Chat, 'personality' | 'font' | 'textSize' | 'effect' | 'wallpaper'>>(
-    chat ? { personality: chat.personality, font: chat.font, textSize: chat.textSize, effect: chat.effect, wallpaper: chat.wallpaper } : { personality: 'midnight', font: 'inter', textSize: 1, effect: 'pop', wallpaper: 'default' });
+  const [draft, setDraft] = useState<Pick<Chat, 'personality' | 'font' | 'textSize' | 'effect' | 'wallpaper' | 'mineColor'>>(
+    chat ? { personality: chat.personality, font: chat.font, textSize: chat.textSize, effect: chat.effect, wallpaper: chat.wallpaper, mineColor: chat.mineColor } : { personality: 'midnight', font: 'inter', textSize: 1, effect: 'pop', wallpaper: 'default' });
   if (!chat) return null;
-  const p = personalityById(draft.personality);
+  const p = withBubble(personalityById(draft.personality), draft.mineColor);
   const shownFont = effectiveChatFont(draft.font, cursive);
   const other = chat.members[0]!;
   const now = mountedNow;
@@ -75,7 +75,21 @@ export default function PersonalityEditor() {
             );
           })}
         </View>
-        <SectionLabel n="02">Background symbols</SectionLabel>
+        <SectionLabel n="02">Your bubble colour</SectionLabel>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 8 }}>
+          {[undefined, ...BUBBLE_COLOURS].map((c) => {
+            const on = draft.mineColor === c;
+            const shown = c ?? personalityById(draft.personality).mine;
+            return (
+              <Press key={c ?? 'default'} onPress={() => setDraft({ ...draft, mineColor: c })} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={c ? `Bubble colour ${c}` : 'Personality default bubble colour'}
+                style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: shown, borderWidth: on ? 3 : 1, borderColor: on ? t.accent : t.line, alignItems: 'center', justifyContent: 'center' }}>
+                {c === undefined ? <T v="label" color={withBubble(p, shown).onMine}>auto</T> : null}
+              </Press>
+            );
+          })}
+        </View>
+        <T v="small" muted style={{ marginTop: 6 }}>Text on your bubbles switches between white and ink to stay readable.</T>
+        <SectionLabel n="03">Background symbols</SectionLabel>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
           {[{ id: 'default' as const, label: `${personalityById(draft.personality).name} default` }, ...WALLPAPERS].map((w) => {
             const on = w.id === draft.wallpaper;
@@ -90,7 +104,7 @@ export default function PersonalityEditor() {
             );
           })}
         </View>
-        <SectionLabel n="03">Font</SectionLabel>
+        <SectionLabel n="04">Font</SectionLabel>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
           {(Object.keys(CHAT_FONTS) as ChatFontId[]).map((k) => {
             const f = CHAT_FONTS[effectiveChatFont(k, cursive)];
@@ -104,9 +118,9 @@ export default function PersonalityEditor() {
             );
           })}
         </View>
-        <SectionLabel n="04">Text size</SectionLabel>
+        <SectionLabel n="05">Text size</SectionLabel>
         <View style={{ marginTop: 8 }}><Segmented label="Text size" value={draft.textSize} onChange={(textSize) => setDraft({ ...draft, textSize })} options={[{ value: 0, label: 'S' }, { value: 1, label: 'M' }, { value: 2, label: 'L' }, { value: 3, label: 'XL' }]} /></View>
-        <SectionLabel n="05">Message animation</SectionLabel>
+        <SectionLabel n="06">Message animation</SectionLabel>
         <View style={{ marginTop: 8 }}><Segmented label="Message animation" value={draft.effect} onChange={(effect) => setDraft({ ...draft, effect })} options={[{ value: 'none', label: 'None' }, { value: 'pop', label: 'Pop' }, { value: 'bounce', label: 'Bounce' }]} /></View>
         <T v="small" muted style={{ marginTop: 10 }}>Animations switch off automatically when Reduce Motion is on. Only you see this personality; it doesn’t change the chat for anyone else. In real chats it is synced to your other devices, end to end.</T>
         <Button label="Save personality" full icon="check" style={{ marginTop: 28 }} onPress={() => { if (chat.peer) msgr.savePrefs(id, { style: draft }); else a.patchChat(id, draft); router.back(); }} />

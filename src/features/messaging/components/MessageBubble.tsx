@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import { View } from 'react-native';
 import type { Message } from '@/features/messaging/types';
 import { remainingFraction, remainingMs } from '@/features/messaging/expiry';
@@ -25,6 +26,8 @@ export type BubbleCtx = {
   nameOf: (id: string) => string;
   nameColor: (id: string) => string;
   avatarOf: (id: string) => AvatarConfig | undefined;
+  /** Direct chats: the other person's contact id (for duo stickers I sent). */
+  chatPeer?: string;
   findMessage: (id: string) => Message | undefined;
   onLongPress: (m: Message) => void;
   onVote: (m: Message, optionId: string) => void;
@@ -36,6 +39,10 @@ export type BubbleCtx = {
   loadVoice?: (m: Extract<Message, { kind: 'voice' }>) => Promise<{ ext: string; audio: Uint8Array }>;
   /** Real chats: fetch and decrypt a photo (in memory). */
   loadImage?: (m: Extract<Message, { kind: 'image' }>) => Promise<Uint8Array>;
+  /** My own SKY Self, for my stickers and duo stickers. */
+  myAvatar?: AvatarConfig;
+  /** Effects on and Reduce Motion off: stickers wiggle once as they arrive. */
+  lively?: boolean;
   /** Real chats: retry a message that failed to send. */
   onRetry?: (m: Message) => void;
 };
@@ -81,10 +88,28 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
       );
       break;
     case 'sticker':
-      body = <StickerArt id={m.stickerId} size={150} />;
+      body = <Wiggle on={!!ctx.lively && ctx.now - m.sentAt < 4000}><StickerArt id={m.stickerId} size={150} /></Wiggle>;
       break;
+    case 'duo': {
+      const sender = mine ? ctx.myAvatar : ctx.avatarOf(m.from);
+      const other = mine ? ctx.avatarOf(ctx.chatPeer ?? '') : ctx.myAvatar;
+      body = (
+        <Wiggle on={!!ctx.lively && ctx.now - m.sentAt < 4000}>
+          <View style={{ alignItems: 'center' }} accessible accessibilityLabel={`Duo sticker: ${m.caption}`}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
+              {sender ? <View style={{ transform: [{ rotate: '-6deg' }], marginRight: -26 }}><SkySelf config={sender} size={112} expressionOverride={m.mine as AvatarConfig['expression']} framing="head" shadow="rgba(0,0,0,0.35)" /></View> : null}
+              {other ? <View style={{ transform: [{ rotate: '6deg' }, { scaleX: -1 }] }}><SkySelf config={other} size={112} expressionOverride={m.yours as AvatarConfig['expression']} framing="head" shadow="rgba(0,0,0,0.35)" /></View> : null}
+            </View>
+            <View style={{ backgroundColor: p.accent, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 8, marginTop: -14, transform: [{ rotate: '3deg' }], borderWidth: 2.5, borderColor: '#0B0D17' }}>
+              <T v="h3" color="#0B0D17" style={{ fontSize: 17 }}>{m.caption}</T>
+            </View>
+          </View>
+        </Wiggle>
+      );
+      break;
+    }
     case 'avatarSticker': {
-      const a = mine ? undefined : ctx.avatarOf(m.from);
+      const a = mine ? ctx.myAvatar : ctx.avatarOf(m.from);
       body = (
         <View style={{ alignItems: 'center' }}>
           {a ? <SkySelf config={a} size={130} expressionOverride={m.expression as AvatarConfig['expression']} framing="head" shadow="rgba(0,0,0,0.35)" /> : null}
@@ -180,4 +205,15 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
       </View>
     </View>
   );
+}
+
+/** One small wobble as a sticker arrives; nothing afterwards. */
+function Wiggle({ on, children }: { on: boolean; children: React.ReactNode }) {
+  const r = useSharedValue(0);
+  useEffect(() => {
+    if (!on) return;
+    r.value = withSequence(withTiming(-8, { duration: 90 }), withRepeat(withTiming(8, { duration: 140 }), 3, true), withTiming(0, { duration: 90 }));
+  }, [on, r]);
+  const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${r.value}deg` }] }));
+  return <Animated.View style={style}>{children}</Animated.View>;
 }

@@ -13,6 +13,8 @@ type Base = {
   replyTo?: string;
   reactions?: Record<string, Sender[]>;
   editedAt?: number;
+  /** A one-off arrival animation (confetti, hearts). */
+  fx?: 'confetti' | 'hearts';
   /** Real chats only, my messages: how far it got. Never shown unless Ghost Mode allows (`read`). */
   status?: MessageStatus;
 };
@@ -23,6 +25,7 @@ export type Message =
   | (Base & { kind: 'text'; text: string })
   | (Base & { kind: 'sticker'; stickerId: string })
   | (Base & { kind: 'avatarSticker'; expression: string; caption: string })
+  | (Base & { kind: 'duo'; mine: string; yours: string; caption: string })
   | (Base & { kind: 'poll'; question: string; options: { id: string; label: string; votes: Sender[] }[] })
   | (Base & { kind: 'vibe'; pattern: string; vibeStatus: 'prototype-not-sent' })
   // maxViews: a view limit the server counts. viewsLeft (received only): what the

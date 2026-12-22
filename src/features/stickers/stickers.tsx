@@ -45,3 +45,12 @@ export function StickerArt({ id, size = 120 }: { id: string; size?: number }) {
     </View>
   );
 }
+
+export const SELF_CAPTIONS: Record<string, string> = { happy: 'heyyy', chill: 'ok.', smirk: 'sure jan', shocked: 'WAIT', laugh: 'LMAO', wink: 'ur welcome' };
+/** Duo pairs: my expression, theirs, the caption. */
+export const DUO_PAIRS: { mine: string; yours: string; caption: string }[] = [
+  { mine: 'laugh', yours: 'laugh', caption: 'us fr' },
+  { mine: 'wink', yours: 'shocked', caption: 'told u' },
+  { mine: 'happy', yours: 'happy', caption: 'besties' },
+  { mine: 'smirk', yours: 'chill', caption: 'plotting' },
+];

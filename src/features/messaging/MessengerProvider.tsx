@@ -45,7 +45,7 @@ import { KEYS, getSecure } from '@/storage/secure';
 import { peerId, useActions, useAppState } from '@/state/store';
 import type { State } from '@/state/types';
 import { packVoice, unpackVoice } from '@/features/media/packing';
-import { decodeWire, encodeWire, type ViewLimit, type Wire, type WireBody } from './protocol';
+import { decodeWire, encodeWire, type Effect, type ViewLimit, type Wire, type WireBody } from './protocol';
 import type { Prefs } from './prefs';
 import { fetchBlob, revokeBlob, uploadBlob } from '@/features/media/blobAccess';
 import { forget, forgetAll } from '@/features/media/mediaMemory';
@@ -79,7 +79,9 @@ export type Messenger = {
   /** usernames whose Close Circle includes me and who are in SKY right now. */
   active: string[];
   openChatWith: (username: string) => string;
-  sendBody: (chatId: string, body: WireBody, replyTo?: string) => void;
+  sendBody: (chatId: string, body: WireBody, replyTo?: string, fx?: Effect) => void;
+  /** Allow or stop duo stickers with this person (needs both). */
+  setDuo: (chatId: string, on: boolean) => void;
   retry: (m: Message) => void;
   sendEdit: (chatId: string, id: string, text: string) => void;
   sendDelete: (chatId: string, id: string) => void;
@@ -286,11 +288,16 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [a, post, shareKey, syncToSelf]);
 
-  const sendBody = useCallback((chatId: string, body: WireBody, replyTo?: string) => {
+  const sendBody = useCallback((chatId: string, body: WireBody, replyTo?: string, fx?: Effect) => {
+    if (body.kind === 'duo') {
+      const c = stateRef.current.contacts[chatId];
+      if (!c?.duo?.mine || !c.duo.theirs) return; // both must allow it
+    }
     const id = newId();
-    a.send(chatId, { ...messageBodyOf(body), replyTo, status: 'sending' } as Parameters<typeof a.send>[1], id);
-    deliver(chatId, { v: 1, t: 'msg', id, body, ...(replyTo ? { replyTo } : {}) }, 'message', id);
+    a.send(chatId, { ...messageBodyOf(body), replyTo, ...(fx ? { fx } : {}), status: 'sending' } as Parameters<typeof a.send>[1], id);
+    deliver(chatId, { v: 1, t: 'msg', id, body, ...(replyTo ? { replyTo } : {}), ...(fx ? { fx } : {}) }, 'message', id);
   }, [a, deliver]);
+
 
   /** Resend a failed message under the same id (receivers de-duplicate by id). */
   const retry = useCallback((m: Message) => {
@@ -371,8 +378,16 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const savePrefs = useCallback((chatId: string, p: Prefs) => {
     a.applyPrefs(chatId, p);
     const chat = stateRef.current.chats[chatId];
-    if (chat?.peer) syncToSelf(chat.peer, 7 * 86_400, { v: 1, t: 'prefs', ...p }).catch(() => {});
+    // A cleared colour must travel as null: JSON drops undefined, and the other device wouldn't reset.
+    const wire = p.style && 'mineColor' in p.style && p.style.mineColor === undefined ? { ...p, style: { ...p.style, mineColor: null as unknown as string } } : p;
+    if (chat?.peer) syncToSelf(chat.peer, 7 * 86_400, { v: 1, t: 'prefs', ...wire }).catch(() => {});
   }, [a, syncToSelf]);
+
+  /** Duo stickers: my side of the consent, synced to my devices and told to them. */
+  const setDuo = useCallback((chatId: string, on: boolean) => {
+    savePrefs(chatId, { duo: on });
+    deliver(chatId, { v: 1, t: 'duo', on }, 'message');
+  }, [deliver, savePrefs]);
 
   /** I took a screenshot in this chat: tell them (where my phone can tell), and note it here too. */
   const reportScreenshot = useCallback((chatId: string, what: 'chat' | 'media') => {
@@ -425,7 +440,9 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     switch (w.t) {
       case 'msg': {
         a.ensurePeerChat(from);
-        const m = { ...messageBodyOf(w.body), id: w.id, chatId, from: who, sentAt, ttlMs: Math.max(1000, expiresAt - sentAt), ...(w.replyTo ? { replyTo: w.replyTo } : {}) } as Message;
+        // Duo stickers render only if I allowed them with this person (checked here, on my phone).
+        if (w.body.kind === 'duo' && !stateRef.current.contacts[chatId]?.duo?.mine) return;
+        const m = { ...messageBodyOf(w.body), id: w.id, chatId, from: who, sentAt, ttlMs: Math.max(1000, expiresAt - sentAt), ...(w.replyTo ? { replyTo: w.replyTo } : {}), ...(w.fx ? { fx: w.fx } : {}) } as Message;
         a.addMessage(chatId, m, viewing.current !== chatId); // the open chat screen calls markSeen
         return;
       }
@@ -433,6 +450,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       case 'edit': return a.remoteEdit(chatId, w.id, who, w.text);
       case 'delete': return a.remoteDelete(chatId, w.id, who);
       case 'timer': return a.remoteTimer(chatId, w.ttlMs, who, `@${from}`);
+      case 'duo': return a.setTheirDuo(chatId, w.on);
       case 'shot':
         a.ensurePeerChat(from);
         return a.addEvent(chatId, 'screenshot', w.what === 'media' ? `@${from} took a screenshot of a photo` : `@${from} took a screenshot`);
@@ -488,7 +506,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     switch (x.t) {
       case 'msg': {
         a.ensurePeerChat(w.to);
-        const m = { ...messageBodyOf(x.body), id: x.id, chatId, from: 'me', sentAt, ttlMs: Math.max(1000, expiresAt - sentAt), status: 'sent', ...(x.replyTo ? { replyTo: x.replyTo } : {}) } as Message;
+        const m = { ...messageBodyOf(x.body), ...(x.fx ? { fx: x.fx } : {}), id: x.id, chatId, from: 'me', sentAt, ttlMs: Math.max(1000, expiresAt - sentAt), status: 'sent', ...(x.replyTo ? { replyTo: x.replyTo } : {}) } as Message;
         return a.addMessage(chatId, m, false);
       }
       case 'react': return a.remoteReact(chatId, x.id, 'me', x.emoji, x.on);
@@ -686,9 +704,9 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [call, getSignal]);
 
   const value = useMemo<Messenger>(() => ({
-    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot, savePrefs,
+    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot, savePrefs, setDuo,
     setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice,
-  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot, savePrefs, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
+  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -704,6 +722,7 @@ function wireBodyOf(m: Message): WireBody | null {
     case 'text': return { kind: 'text', text: m.text };
     case 'sticker': return { kind: 'sticker', stickerId: m.stickerId };
     case 'avatarSticker': return { kind: 'avatarSticker', expression: m.expression, caption: m.caption };
+    case 'duo': return { kind: 'duo', mine: m.mine, yours: m.yours, caption: m.caption };
     case 'voice': return { kind: 'voice', blob: m.blob, key: m.key, ms: m.ms, ...(m.maxViews === 1 ? { views: 1 as const } : {}) };
     case 'image': return { kind: 'image', blob: m.blob, key: m.key, w: m.w, h: m.h, ...(m.maxViews ? { views: m.maxViews as ViewLimit } : {}) };
     default: return null;

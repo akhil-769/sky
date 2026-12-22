@@ -57,3 +57,16 @@ describe('saved state', () => {
     for (const bad of ['', 'null', '{"v":2}', '{"v":1,"chats":"x"}', '[]']) expect(parseSnapshot(bad)).toBeNull();
   });
 });
+
+describe('sticker library persistence', () => {
+  it('keeps valid refs only, at most 12 each', () => {
+    const { mergeSnapshot, takeSnapshot } = jest.requireActual('@/state/persist') as typeof import('@/state/persist');
+    const { initialState } = jest.requireActual('@/state/store') as typeof import('@/state/store');
+    const base = initialState();
+    const snap = takeSnapshot(base, Date.now());
+    const lib = { recent: [{ kind: 'sticker', id: 'gn' }, { kind: 'self', expression: 'wink' }, { kind: 'evil' }, 'x', null], favs: Array.from({ length: 20 }, () => ({ kind: 'sticker', id: 'iconic' })) };
+    const merged = mergeSnapshot(base, { ...snap, stickerLib: lib as never }, Date.now());
+    expect(merged.stickerLib.recent).toEqual([{ kind: 'sticker', id: 'gn' }, { kind: 'self', expression: 'wink' }]);
+    expect(merged.stickerLib.favs).toHaveLength(12);
+  });
+});
