@@ -24,7 +24,8 @@ CI runs four dependency and secret gates on every push (`.github/workflows/ci.ym
 | Tests only | `@signalapp/libsignal-client` 0.86.6 (exact) | Same library on Node for tests and interop |
 | Server | `libsignal-protocol` v0.110.0 (Signal's repository, pinned git tag) | Sealed-sender server and sender certificates only. ADR-018. Needs `protoc` to build |
 | Client | `expo-sqlite` with SQLCipher | Encrypted on-device database |
-| Client | `tweetnacl` 1.0.3 | Attachment blobs only: per-file `secretbox` key carried inside the Signal message |
+| Client | `tweetnacl` 1.0.3 | Attachment blobs (per-file `secretbox` key carried inside the Signal message); chat lock / Vault: `box` to seal a space, `secretbox` to wrap its key (ADR-021) |
+| Client | `expo-document-picker` ~58.0 | System document picker for files and Vault documents. Uses the system UI: no storage permission (checked in prebuild) |
 | Client | `expo-audio`, `expo-file-system` | Voice note recording and playback (no crypto) |
 | Client | `expo-image-picker` ~58.0 | System photo picker only (photo-library permission disabled; no camera use) |
 | Client | `expo-image-manipulator` ~58.0 | Re-encodes photos to JPEG before metadata stripping (no crypto) |

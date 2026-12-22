@@ -393,3 +393,54 @@ third party never sees a user.
 **Testing:** server integration tests with a hostile mock provider; unit tests for every
 new wire field and validator, the editor model, contrast and the selfie heuristics.
 
+
+## ADR-021 — Locked chats, Vault and decoy PIN as sealed spaces; files; network; auto-delete
+**Decision (Phase 7):** a lock must protect stored content, not just hide a screen.
+
+- **Keys.** Each space (real, decoy) has an X25519 key pair (NaCl `box`). Its secret key
+  is stored only wrapped: `KEK = Argon2id(PIN, salt; m=19 MiB, t=2, p=1)` (OWASP minimum,
+  the same as the Registration Lock), then `secretbox`. One random salt serves both PINs,
+  so one Argon2 run tries both. No PIN or PIN hash is stored; a wrong PIN just fails to
+  unwrap. A record with weaker KDF parameters is refused. The record lives in the OS
+  keystore, and does show whether a decoy space exists (it isn't visible in the app).
+- **Sealing.** Locked chats and Vault items are written as segments
+  `ephemeralPub || nonce || box(json)` into the SQLCipher database (so two layers: the
+  database key and the space key). Messages that arrive for a locked chat while it's
+  closed are sealed to the **public** key on arrival, so no PIN is needed to receive and
+  nothing lands in the open database. Each segment carries one clear field, its expiry
+  time (no content), so expired messages are swept even while locked. That reveals
+  roughly when locked messages expire, inside the encrypted database.
+  Vault files are separate sealed rows; only their ids are in the structure segment.
+- **Lockout.** 4 free tries, then 30 s, 1, 5, 15 min, 1 h, then doubling to 24 h. Counted
+  in the keystore, so restarting the app doesn't reset it; changing the PIN counts too.
+  Optional wipe (sign out and erase this phone's data) after 10/15/20 failures, off by
+  default. It's a local control: a copy of the phone's storage can be attacked offline
+  (6 digits; Argon2id makes it slow, not impossible). That's stated in the app.
+- **Biometrics.** The real space's secret key is also stored in a keystore item with
+  `requireAuthentication` (iOS: Face ID / Touch ID; Android: biometric-bound key), which
+  the OS invalidates when a new fingerprint or face is enrolled. The decoy has no
+  biometric path.
+- **Decoy.** The decoy PIN opens a second, normal-looking space. At the app lock screen it
+  switches the whole app into decoy mode: real chats, settings for security and sign-out
+  are hidden. It **protects socially, not forensically**: someone with the phone's
+  storage and time can see that two sealed spaces exist.
+- **Files.** Same pipeline as photos (ADR-019): per-file key, opaque blob, tickets, view
+  limit 1 for "open once", revocation. Type is checked by extension *and* content on
+  both phones; names are cleaned. Text opens in SKY; other types open in the system
+  viewer from SKY's private cache, deleted when SKY returns. Recipients can keep copies:
+  the app says so. 16 MiB blobs, 200 MiB of unexpired blobs per account.
+- **Network Protection.** A process-wide Java `ProxySelector` (used by OkHttp, so
+  React Native's fetch and WebSocket) with only the proxy as a route: fails closed. Tor via
+  Orbot's SOCKS port rather than embedding Arti: Arti's mobile bindings aren't stable yet
+  and would add a large, unaudited native surface; Orbot is maintained by the Guardian
+  Project. iOS apps can't route their own traffic through Tor without embedding it, so
+  on iOS the app points to a system-wide VPN instead. Never described as anonymity.
+- **Auto-delete.** Opt-in, server-enforced. Only a date is stored, only while on,
+  moved forward on login and refresh (at most daily). The sweep deletes the account.
+  Reminders wait for push (Phase 8).
+
+**Testing:** Argon2 wrap/unwrap, wrong PINs, weak-parameter records and PIN collisions;
+lockout schedule; sealing, sweeping expired segments while locked, stash and replay; the
+decoy view never containing real chats, Vault items or locked ids; file type/name/wire
+validation; proxy setting validation; server tests for 16 MiB blobs, the quota and
+auto-delete (privacy of the date, refresh pushes it, sweep deletes only that account).

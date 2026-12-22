@@ -170,6 +170,21 @@ check for receipts and typing, and the Close Circle check for "active".
 | Selfie data | Shrunk to 96 px in memory, its file deleted, used for two colour medians, then dropped. No face detection, geometry or template. Never uploaded. |
 | Effects harm accessibility | Effects are optional, off under Reduce Motion, and play once. GIFs don't animate under Reduce Motion. Every camera gesture has a button. |
 
+## 5g. Phase 7 controls (advanced privacy)
+
+| Threat | Control |
+|---|---|
+| Someone with my unlocked phone opens a locked chat or the Vault | PIN (or biometrics) to open. Content is sealed with a key only the PIN unwraps (ADR-021), not merely hidden. Auto-lock after 0 s–1 h in the background. |
+| Guessing the PIN on the phone | Escalating lockout stored in the keystore (survives restarts, counts PIN changes); optional wipe after N failures, off by default. |
+| Being forced to unlock | Decoy PIN opens a believable second space. Socially protective only (stated in the app). |
+| Locked content leaking through the open database, backups or snapshots | Sealed segments inside SQLCipher; `allowBackup=false`; new messages for locked chats are sealed on arrival with the public key; screenshots, recordings and recents thumbnails blocked on Android for locked chats, the Vault and the lock screen; iOS app-switcher blur. |
+| New fingerprint enrolled by someone else unlocks chats | The biometric key is invalidated by the OS on new enrollment. |
+| Malicious files | Extension and content must agree (PDF, ZIP-based Office/ODF, valid UTF-8 text); apps, HTML and scripts refused; names stripped of paths and bidi tricks; checked on both phones before anything opens them. SKY doesn't parse PDFs or Office files itself. |
+| Files lingering | Server: expiry, view limit 1, revocation. Phone: decrypted in memory; system-viewer copies deleted when SKY returns or at next launch. Recipients can keep copies (stated). |
+| Storage abuse | 16 MiB per blob, 200 MiB of unexpired blobs per account, checked in the server and the database. |
+| My IP address seen by SKY or my network | Optional Network Protection (Android): Tor via Orbot or my proxy, fail-closed, DNS through SOCKS. |
+| An abandoned account lingering | Opt-in server-side deletion after 30 d–1 yr of inactivity; only a date is stored, visible only to me. |
+
 ## 6. Known gaps (tracked)
 - **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
   never compiled. Android is built in CI; neither has run on a physical phone yet.
@@ -187,14 +202,24 @@ check for receipts and typing, and the Close Circle check for "active".
   a message: the inner Signal session still authenticates the sender's identity key.
 - No reporting flow for real messages yet.
 - **Screenshot alerts are best effort:** not on Android before 14 (it would need storage
-  access), and a modified client can skip them. FLAG_SECURE covers the photo viewer
-  only until Phase 7 (locked chats, Vault).
+  access), and a modified client can skip them. FLAG_SECURE covers the photo viewer,
+  locked chats, the Vault and the lock screen.
 - **GIF search words reach the provider** (through SKY). They aren't tied to a user
   there, but the words themselves may be sensitive. SKY's server sees them too and
   doesn't store them.
 - **Media sizes are visible to the relay** (an encrypted photo's size is roughly its
   JPEG size). Padding media to buckets is a possible later step.
-- Lock screens and Vault are UI-only and accept any PIN (labelled).
+- ~~Lock screens and Vault are UI-only~~: sealed with PIN-derived keys (ADR-021).
+- **The lock PIN is 6 digits.** With a full copy of the phone's storage *and* the
+  SQLCipher key (keystore), it could be brute-forced offline; Argon2id makes each guess
+  slow. The lockout and wipe only stop guessing in the app.
+- **The decoy is detectable forensically** (two sealed spaces exist), by design.
+- **Locked chats' metadata:** chat ids in `lockedIds`, segment counts, sizes and expiry
+  times are visible in the database (inside SQLCipher). Contents and names aren't.
+- **Network Protection is Android-only** and needs Orbot for Tor. A malicious custom proxy
+  sees that you use SKY (not content). Not verified on a device yet.
+- **Auto-delete reminders** need push (Phase 8).
+- **Files opened in another app** can be kept by that app; SKY can't recall them.
 - ~~libsignal licensing~~: compatible, both AGPL-3.0 (ADR-017).
 - **Registration Lock vs a stolen database:** someone holding a copy of the database could
   try all 10⁶ PINs offline (Argon2id on both sides makes this slow, not impossible).

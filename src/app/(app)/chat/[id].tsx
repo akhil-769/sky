@@ -5,7 +5,7 @@ import { pickPhoto } from '@/features/media/photo';
 import { StickerTray } from '@/features/stickers/StickerTray';
 import { GifPicker } from '@/features/media/GifPicker';
 import { EffectBurst } from '@/features/personality/EffectBurst';
-import { useScreenshotDetection } from '@/features/media/screen';
+import { useScreenProtection, useScreenshotDetection } from '@/features/media/screen';
 import { VIEW_LIMITS, type ViewLimit } from '@/features/messaging/protocol';
 import { viewLabel } from '@/features/messaging/preview';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -71,6 +71,8 @@ export default function ChatScreen() {
   const msgr = useMessenger();
   const lock = useLock();
   const real = !!chat?.peer;
+  // Locked chats: no screenshots, recordings or recents thumbnail (Android).
+  useScreenProtection(`chat:${id}`, !!state.lock.lockedIds[id]);
   useScreenshotDetection(() => { if (real && focused.current) msgr.reportScreenshot(id, 'chat'); });
   const [mountedAt] = useState(() => Date.now());
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);

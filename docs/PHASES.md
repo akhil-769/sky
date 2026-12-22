@@ -9,12 +9,60 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 3 | Messaging: real-time 1:1 over WebSockets, replies, reactions, voice notes, Ghost Mode server rules | Done, reviewed |
 | 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | Done, reviewed (parts 1 and 2 below) |
 | 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | Done |
-| 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | **Done: awaiting review** |
-| 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | |
+| 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | Done, reviewed (+ reactions and polls) |
+| 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | **Done: awaiting review** |
 | 8 | Remote Vibe: FCM/APNs push, channels, consent & cooldown on the server | |
 | 9 | Groups: MLS, invites, roles, group safety | |
 | 10 | Key transparency, backend hardening | |
 | 11 | Testing & release: MASTG/MobSF, pen test, independent crypto audit, bug bounty | |
+
+## Phase 7 (advanced privacy)
+
+| Deliverable | Where |
+|---|---|
+| App PIN (6 digits) with Argon2id-wrapped space keys; no PIN stored | `features/lock/lockKeys.ts`, ADR-021 |
+| Escalating lockout (4 free, 30 s … 24 h), survives restarts; optional wipe after 10/15/20 (off) | `lockKeys.ts`, `LockProvider.tsx` |
+| Biometric unlock (invalidated on new enrollment), auto-lock 0 s–1 h | `storage/secure.ts`, `LockProvider.tsx` |
+| Locked chats sealed in the database, not just hidden; arrivals sealed while locked, replayed on unlock; still expire on time | `sealedSpace.ts`, `spaceStore.ts`, `MessengerProvider.tsx` |
+| Vault: notes, photos, PDFs and documents, each sealed; search, export (with a warning), delete | `(app)/vault.tsx` |
+| Decoy PIN: a separate sealed space; at the app lock it shows a believable reduced app | `decoyView` in `state/store.tsx`, `AppLockGate.tsx`, `lock-settings.tsx` |
+| Screenshots blocked (Android) in locked chats, the Vault and the lock screen | `media/screen.ts` |
+| End-to-end encrypted files: open once or until expiry, revocable, type checked on both phones, in-app text viewer | `fileTypes.ts`, `files.ts`, `FileBubble.tsx`, `chat/[id].tsx` |
+| Server: 16 MiB blobs, 200 MiB per-account quota, Caddy limit 17 MB | `routes/messaging.rs`, migration 0008 |
+| Network Protection (Android): Tor via Orbot or own SOCKS5/HTTP proxy, fail-closed, connection test | `SkySignalModule.kt`, `features/network/`, `(app)/network.tsx` |
+| Auto-delete after inactivity (30 d–1 yr), server-enforced, date only | migration 0009, `lib.rs` (`touch_activity`, `sweep`), Settings |
+| Privacy dashboard updated for all of the above | `(app)/privacy.tsx` |
+
+### How it was verified
+- **App unit tests (224, 219 passing, 5 skipped live-server tests):**
+  - Lock keys: wrap/unwrap, wrong PINs, both PINs from one derivation, `same_as_real` / `same_as_decoy`,
+    weak KDF records refused, the lockout schedule.
+  - Sealed spaces: round trip, expired segments swept without the key, stash and replay.
+  - Decoy view never contains real chats, Vault items or locked ids (spec §33 "Decoy PIN never
+    reveals real data"); brute force triggers escalating lockouts (spec §33).
+  - Files: disguised executables, HTML, APKs, NUL bytes, bad UTF-8, oversize and empty files refused;
+    names stripped of paths, controls and direction marks; wire validation.
+  - Network Protection settings: malformed means off.
+- **Server integration tests (42, real Postgres):** 16 MiB blob accepted, quota enforced per account
+  (`storage_full`); auto-delete opt-in, values checked, date private (not in directory or
+  connections), pushed forward by a refresh, sweep deletes only that account after the date.
+- **Relay integration test** (two Node clients on libsignal over the live server): 3/3.
+- **Prebuild:** Android keeps only camera, microphone, internet, vibrate and audio settings (the
+  document picker adds none); `allowBackup=false`; iOS has the Face ID string.
+- tsc, eslint, cargo fmt and clippy clean.
+- **Found and fixed on the way:** changing the PIN could be used to guess without lockout; the
+  database's own 2 MiB check would have refused files; Caddy's 3 MB limit too; demo data had a
+  locked chat that would have vanished.
+
+### Not done / not verified (Phase 7)
+- Nothing in Phase 7 has run on a physical phone yet: biometric prompts, FLAG_SECURE, the
+  document picker, opening files in other apps and Orbot routing are untested on devices.
+- Network Protection: Android only (iOS documented as not possible in-app). Arti (embedded Tor) evaluated
+  and not used for now (ADR-021).
+- Auto-delete reminders need push (Phase 8).
+- The lock PIN is 6 digits: offline guessing is possible with a full copy of the phone's storage
+  (THREAT_MODEL §6). The decoy is detectable forensically, by design.
+- Vault export and opened files can be kept by other apps (stated in the app).
 
 ## Phase 6 (personalisation)
 

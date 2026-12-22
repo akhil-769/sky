@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useScreenProtection } from '@/features/media/screen';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -17,6 +18,7 @@ export function AppLockGate() {
   const state = useRawAppState();
   const lock = useLock();
   const insets = useSafeAreaInsets();
+  useScreenProtection('applock', state.lock.appLocked || !lock.ready);
   useEffect(() => { purgeOpened(); }, []); // leftover temporary copies from last time
   if (!lock.ready) return <View style={cover} />; // never flash content before we know
   if (!state.lock.appLocked) return null;

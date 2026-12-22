@@ -1,4 +1,5 @@
 import React from 'react';
+import { useScreenProtection } from '@/features/media/screen';
 import { View } from 'react-native';
 import { router } from 'expo-router';
 import { Screen, TopBar } from '@/ui/components/Screen';
@@ -17,6 +18,7 @@ import { UnlockPanel } from '@/features/lock/UnlockPanel';
  * says whether anything is locked.
  */
 export default function Locked() {
+  useScreenProtection('locked', true);
   const { t } = useTheme();
   const state = useAppState();
   const lock = useLock();

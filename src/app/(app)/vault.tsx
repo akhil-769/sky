@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useScreenProtection } from '@/features/media/screen';
 import { Image, Modal, Pressable, ScrollView, Share, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,6 +29,7 @@ type Shelf = (typeof SHELVES)[number][0];
 type FileItem = Extract<VaultItem, { kind: 'image' | 'doc' }>;
 
 export default function Vault() {
+  useScreenProtection('vault', true);
   const insets = useSafeAreaInsets();
   const state = useAppState();
   const lock = useLock();
