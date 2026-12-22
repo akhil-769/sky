@@ -184,5 +184,5 @@ check for receipts and typing, and the Close Circle check for "active".
 - Argon2id (19 MiB) runs in pure JS. It has not yet been timed on low-end phones.
 - SKY ID is 60 bits: good for telling people apart, not a substitute for safety numbers
   (Phase 4).
-- `npm audit` shows 25 moderate advisories in transitive build tooling. They are
-  triaged in `DEPENDENCIES.md`.
+- `npm audit --omit=dev` shows 6 moderate advisories in transitive build tooling and no
+  high ones. They are triaged in `DEPENDENCIES.md`.

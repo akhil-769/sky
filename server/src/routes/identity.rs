@@ -356,11 +356,13 @@ pub async fn refresh(
 
 /// Record a wrong Registration Lock PIN: the account's next PIN attempt (restore or
 /// changing the lock) must wait 2^failures seconds, capped at a day.
+/// Measured from the wall clock, not the transaction's start (`now()`): the Argon2
+/// check runs inside the transaction, and on a slow machine would eat the backoff.
 pub async fn pin_failure(tx: &mut Tx, account: Uuid, failures: i32) -> Result<(), sqlx::Error> {
     let delay = 2f64.powi(failures.min(17)).min(86_400.0);
     sqlx::query(
         "UPDATE accounts SET recovery_failures = recovery_failures + 1,
-                recovery_next_at = now() + make_interval(secs => $2) WHERE id = $1",
+                recovery_next_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1",
     )
     .bind(account)
     .bind(delay)
@@ -465,7 +467,7 @@ pub async fn recover(
     type Row = (Uuid, String, Vec<u8>, Option<String>, i32, Option<f64>);
     let row: Option<Row> = sqlx::query_as(
         "SELECT id, sky_id, recovery_hash, reglock_hash, recovery_failures,
-                extract(epoch FROM recovery_next_at - now())::float8
+                extract(epoch FROM recovery_next_at - clock_timestamp())::float8
            FROM accounts WHERE username = $1 FOR UPDATE",
     )
     .bind(&name)

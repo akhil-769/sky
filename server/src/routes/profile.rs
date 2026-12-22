@@ -182,7 +182,7 @@ async fn check_current_pin(
 ) -> ApiResult<bool> {
     let (hash, failures, wait): (Option<String>, i32, Option<f64>) = sqlx::query_as(
         "SELECT reglock_hash, recovery_failures,
-                extract(epoch FROM recovery_next_at - now())::float8
+                extract(epoch FROM recovery_next_at - clock_timestamp())::float8
            FROM accounts WHERE id = $1 FOR UPDATE",
     )
     .bind(account)

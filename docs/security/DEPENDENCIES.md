@@ -52,3 +52,13 @@ input at runtime:
 
 They clear when Expo and react-native-svg update their dependencies. CI fails as soon as
 anything high or critical appears.
+
+### Overrides (2026-12-22)
+- `plist` → ^5.2.2 (npm `overrides`). GHSA-rwwr-mcmf-whxp is uncontrolled recursion in
+  binary plists. The package is reached only through Expo's prebuild tooling
+  (`@expo/config-plugins` → `xcode` → `simple-plist`), never shipped in the app.
+  plist 5 is ESM-only; `simple-plist` loads it through Node 22's `require(esm)`. Checked
+  with a parse/stringify round trip and a full iOS + Android prebuild.
+- `jest` and `jest-expo` moved to devDependencies, where test tooling belongs. This
+  takes `jsdom`/`parse5` (GHSA-wp8c-jm64-5g84, a DoS) out of the shipped dependency set.
+
