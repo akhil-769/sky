@@ -55,7 +55,7 @@ export function GifPicker({ ink, muted, onPick, animate, height = 230 }: { ink: 
     const t = setTimeout(() => run(q), q.trim() ? 450 : 0);
     return () => clearTimeout(t);
   }, [q, run]);
-  useEffect(() => () => { alive.current = false; }, []);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   return (
     <View style={{ gap: 8 }}>

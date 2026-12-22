@@ -70,3 +70,53 @@ describe('sticker library persistence', () => {
     expect(merged.stickerLib.favs).toHaveLength(12);
   });
 });
+
+describe('history sent to a new device (review fixes)', () => {
+  const { transferSnapshot } = jest.requireActual('@/state/persist') as typeof import('@/state/persist');
+  it('leaves private contact pictures on this phone', () => {
+    const s = withRealChat();
+    s.contacts.u_mira = { ...s.contacts.u_mira!, picture: 'data:image/jpeg;base64,AAAA', alias: 'chaos' };
+    const t = transferSnapshot(s, NOW, 1_000_000)!;
+    expect(t.trimmed).toBe(false);
+    expect(t.json).not.toContain('picture');
+    expect(t.json).toContain('chaos'); // aliases do go to my own devices
+  });
+
+  it('drops the oldest messages to fit, instead of sending nothing', () => {
+    const s = withRealChat();
+    s.messages.u_mira = Array.from({ length: 200 }, (_, i) => text(`m${String(i).padStart(3, '0')}`, 'u_mira', NOW - 100_000 + i * 100, { text: 'x'.repeat(500) } as Partial<Message>));
+    const whole = transferSnapshot(s, NOW, 10_000_000)!;
+    const t = transferSnapshot(s, NOW, Math.floor(whole.json.length / 2))!;
+    expect(t.trimmed).toBe(true);
+    const kept = (JSON.parse(t.json) as { messages: Record<string, Message[]> }).messages.u_mira!;
+    expect(kept.length).toBeGreaterThan(50);
+    expect(kept.length).toBeLessThan(200);
+    expect(kept[kept.length - 1]!.id).toBe('m199'); // newest kept
+    expect(t.json.length).toBeLessThanOrEqual(whole.json.length / 2);
+  });
+
+  it('gives up only if even settings and contacts are too big', () => {
+    expect(transferSnapshot(withRealChat(), NOW, 50)).toBeNull();
+  });
+});
+
+describe('sticker library: only known stickers and expressions', () => {
+  it('drops names that are not built-in stickers', () => {
+    const { mergeSnapshot, takeSnapshot } = jest.requireActual('@/state/persist') as typeof import('@/state/persist');
+    const { initialState } = jest.requireActual('@/state/store') as typeof import('@/state/store');
+    const base = initialState();
+    const lib = { recent: [{ kind: 'sticker', id: 'toString' }, { kind: 'sticker', id: '__proto__' }, { kind: 'self', expression: 'constructor' }, { kind: 'sticker', id: 'gn' }], favs: [] };
+    const merged = mergeSnapshot(base, { ...takeSnapshot(base, NOW), stickerLib: lib as never }, NOW);
+    expect(merged.stickerLib.recent).toEqual([{ kind: 'sticker', id: 'gn' }]);
+  });
+
+  it('keeps the plain id list in step with the sticker pack', () => {
+    // The pack module pulls in UI code, so read its source.
+    const src = (jest.requireActual('fs') as typeof import('fs')).readFileSync(`${__dirname}/../src/features/stickers/stickers.tsx`, 'utf8');
+    const block = src.slice(src.indexOf('export const STICKERS'), src.indexOf('];', src.indexOf('export const STICKERS')));
+    const ids = [...block.matchAll(/\{ id: '([^']+)'/g)].map((m) => m[1]);
+    const { STICKER_IDS } = jest.requireActual('@/features/stickers/stickerIds') as typeof import('@/features/stickers/stickerIds');
+    expect(ids.length).toBeGreaterThan(5);
+    expect([...STICKER_IDS].sort()).toEqual(ids.sort());
+  });
+});

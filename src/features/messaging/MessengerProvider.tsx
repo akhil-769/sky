@@ -48,8 +48,9 @@ import { packVoice, unpackVoice } from '@/features/media/packing';
 import { decodeWire, encodeWire, type Effect, type ViewLimit, type Wire, type WireBody } from './protocol';
 import type { Prefs } from './prefs';
 import { fetchBlob, revokeBlob, uploadBlob } from '@/features/media/blobAccess';
-import { forget, forgetAll } from '@/features/media/mediaMemory';
-import { fetchGif, type GifResult } from '@/features/media/gifs';
+import { forget, forgetAll, keepOnly } from '@/features/media/mediaMemory';
+import { fetchGif, sniffAnimated, type GifResult } from '@/features/media/gifs';
+import { isJpeg } from '@/features/media/jpegClean';
 import type { PreparedPhoto } from '@/features/media/photo';
 import { SealedSender, pinnedTrustRoot } from './sealedSender';
 import { SentLog, remainingTtl } from './sentLog';
@@ -113,7 +114,7 @@ export type Messenger = {
   securityAlerts: SecurityAlert[];
   clearSecurityAlerts: () => void;
   /** Approve the new device whose link QR was scanned (hands over keys and chats). */
-  linkDevice: (qr: string) => Promise<void>;
+  linkDevice: (qr: string) => Promise<{ history: 'full' | 'trimmed' | 'none' }>;
 };
 
 const Ctx = createContext<Messenger | null>(null);
@@ -135,6 +136,12 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   // Layout effects run before any screen's passive effects, so screens never see stale state.
   const stateRef = useRef<State>(state);
   useLayoutEffect(() => { stateRef.current = state; }, [state]);
+  // Decrypted media leaves memory as soon as its message is gone (expired or deleted).
+  useEffect(() => {
+    const live = new Set<string>();
+    for (const list of Object.values(state.messages)) for (const m of list) if (m.kind === 'image' || m.kind === 'gif') live.add(m.id);
+    keepOnly(live);
+  }, [state.messages]);
   const sessionRef = useRef(session);
   useLayoutEffect(() => { sessionRef.current = session; }, [session]);
 
@@ -269,9 +276,10 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   const deliver = useCallback(async (chatId: string, wire: Wire, kind: 'message' | 'receipt', trackId?: string) => {
     const chat = stateRef.current.chats[chatId];
-    const to = chat?.peer;
-    if (!chat || !to) return;
-    const ttl = ttlSec(chat.ttlMs);
+    // Settings (duo consent) can go to a connection whose chat was never opened.
+    const to = chat?.peer ?? connectionUsername(stateRef.current, chatId);
+    if (!to || (!chat && wire.t !== 'duo')) return;
+    const ttl = ttlSec(chat?.ttlMs ?? 7 * 86_400_000);
     try {
       if (kind === 'message') await shareKey(to, ttl).catch(() => {});
       const pt = encodeWire(wire);
@@ -307,7 +315,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     const body = wireBodyOf(m);
     if (!body) return;
     a.setStatus(m.chatId, [m.id], 'sending');
-    deliver(m.chatId, { v: 1, t: 'msg', id: m.id, body, ...(m.replyTo ? { replyTo: m.replyTo } : {}) }, 'message', m.id);
+    deliver(m.chatId, { v: 1, t: 'msg', id: m.id, body, ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.fx ? { fx: m.fx } : {}) }, 'message', m.id);
   }, [a, deliver]);
 
   const sendEdit = useCallback((chatId: string, id: string, text: string) => {
@@ -374,7 +382,12 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     return v;
   }, [openMedia]);
 
-  const loadImage = useCallback((m: Extract<Message, { kind: 'image' | 'gif' }>) => openMedia(m), [openMedia]);
+  /** Only real JPEGs (photos) and the declared GIF/WebP reach the image decoder. */
+  const loadImage = useCallback(async (m: Extract<Message, { kind: 'image' | 'gif' }>) => {
+    const b = await openMedia(m);
+    if (m.kind === 'image' ? !isJpeg(b) : sniffAnimated(b) !== m.mime) throw new Error('media is not the type it claims');
+    return b;
+  }, [openMedia]);
 
   /** A GIF picked from the provider: fetched through SKY's proxy, then sent encrypted like a photo. */
   const sendGif = useCallback(async (chatId: string, g: GifResult) => {
@@ -390,10 +403,11 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   /** Alias Mode: apply here, and copy to my other devices (never to the person). */
   const savePrefs = useCallback((chatId: string, p: Prefs) => {
     a.applyPrefs(chatId, p);
-    const chat = stateRef.current.chats[chatId];
+    // Look up the person, not the chat: aliases can be set before a chat is ever opened.
+    const to = stateRef.current.chats[chatId]?.peer ?? connectionUsername(stateRef.current, chatId);
     // A cleared colour must travel as null: JSON drops undefined, and the other device wouldn't reset.
     const wire = p.style && 'mineColor' in p.style && p.style.mineColor === undefined ? { ...p, style: { ...p.style, mineColor: null as unknown as string } } : p;
-    if (chat?.peer) syncToSelf(chat.peer, 7 * 86_400, { v: 1, t: 'prefs', ...wire }).catch(() => {});
+    if (to) syncToSelf(to, 7 * 86_400, { v: 1, t: 'prefs', ...wire }).catch(() => {});
   }, [a, syncToSelf]);
 
   /** Duo stickers: my side of the consent, synced to my devices and told to them. */
@@ -526,7 +540,12 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       case 'edit': return a.editMessage(chatId, x.id, x.text);
       case 'delete': return a.deleteMessage(chatId, x.id);
       case 'timer': return a.setTimer(chatId, x.ttlMs);
-      case 'prefs': { const { v: _v, t: _t, ...p } = x; return a.applyPrefs(chatId, p); }
+      case 'prefs': {
+        const { v: _v, t: _t, ...p } = x;
+        // A chat style needs the chat; this device may not have opened it yet.
+        if (p.style || p.muted !== undefined) a.ensurePeerChat(w.to);
+        return a.applyPrefs(chatId, p);
+      }
     }
   }, [a]);
 
@@ -710,7 +729,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     const saved = await getSecure(KEYS.signalIdentity);
     if (!core || !acct || !saved) throw new ApiError(0, 'e2ee_unavailable');
     const j = JSON.parse(saved) as { ikp: string; ik: string };
-    await approveLink(qr, {
+    return approveLink(qr, {
       core, signal: m, identity: { ikp: j.ikp, ik: j.ik }, account: { username: acct.username, skyId: acct.skyId },
       state: stateRef.current, call, token: () => sessionRef.current.token(), sign: (parts) => sessionRef.current.sign(parts),
     });
@@ -741,6 +760,12 @@ function wireBodyOf(m: Message): WireBody | null {
     case 'gif': return { kind: 'gif', blob: m.blob, key: m.key, w: m.w, h: m.h, mime: m.mime };
     default: return null;
   }
+}
+
+/** The username of a real connection (contact id `u_<username>`), chat or not. */
+function connectionUsername(s: { contacts: Record<string, { id: string; username: string }> }, contactId: string): string | undefined {
+  const c = s.contacts[contactId];
+  return c && c.id === peerId(c.username) ? c.username : undefined;
 }
 
 /** The wire's `views` is stored as `maxViews` (the received count lives next to it). */

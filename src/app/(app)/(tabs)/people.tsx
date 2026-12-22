@@ -249,8 +249,9 @@ function FriendSheet({ id, chatId, username, close }: { id: string; chatId?: str
   const state = useAppState();
   const a = useActions();
   const msgr = useMessenger();
-  const real = !!(chatId && state.chats[chatId]?.peer);
-  const saveAlias = (v: string) => { if (real) msgr.savePrefs(chatId!, { alias: v }); else a.setAlias(id, v); };
+  // A real connection (end-to-end encrypted), whether or not a chat with them was opened yet.
+  const real = id === peerId(username);
+  const saveAlias = (v: string) => { if (real) msgr.savePrefs(id, { alias: v }); else a.setAlias(id, v); };
   const duo = state.contacts[id]?.duo;
   const duoDetail = duo?.mine && duo.theirs ? 'On for both of you: stickers with both your SKY Selves.'
     : duo?.mine ? 'You allow it. They haven’t turned it on for you, so none can be sent.'
@@ -282,7 +283,7 @@ function FriendSheet({ id, chatId, username, close }: { id: string; chatId?: str
             <T v="bodyStrong">Allow duo stickers</T>
             <T v="small" muted>{duoDetail}</T>
           </View>
-          <Toggle label="Allow duo stickers" value={!!duo?.mine} onChange={(v) => msgr.setDuo(chatId!, v)} />
+          <Toggle label="Allow duo stickers" value={!!duo?.mine} onChange={(v) => msgr.setDuo(id, v)} />
         </View>
       ) : null}
     </View>

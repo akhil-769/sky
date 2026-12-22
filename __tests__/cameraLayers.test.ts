@@ -1,4 +1,4 @@
-import { EMPTY, MAX_LAYERS, addLayer, addStroke, applyPreset, commit, removeLayer, strokePath, toFront, undo, updateLayer, type Edit } from '@/features/camera/layers';
+import { EMPTY, MAX_LAYERS, addLayer, addStroke, amend, applyPreset, commit, removeLayer, strokePath, toFront, undo, updateLayer, type Edit } from '@/features/camera/layers';
 
 describe('SKY Camera editor model', () => {
   it('adds, moves, clamps, reorders and removes layers', () => {
@@ -37,4 +37,20 @@ describe('SKY Camera editor model', () => {
     h = undo(undo(h));
     expect(h.now).toBe(EMPTY);
   });
+});
+
+it('a touch that changes nothing is not an undo step', () => {
+  let h = { past: [] as Edit[], now: EMPTY };
+  h = commit(h, addLayer(h.now, { type: 'avatar', expression: 'happy' }, 'a'));
+  h = commit(h, addLayer(h.now, { type: 'sticker', stickerId: 'gn' }, 'b'));
+  const steps = h.past.length;
+  h = commit(h, updateLayer(h.now, 'b', { x: h.now.layers[1]!.x })); // tap, no move
+  h = commit(h, toFront(h.now, 'b')); // already in front
+  expect(h.past.length).toBe(steps);
+  // Touching a back layer brings it forward as part of the drag, so one undo undoes the drag.
+  h = amend(h, toFront(h.now, 'a'));
+  h = commit(h, updateLayer(h.now, 'a', { x: 0.2 }));
+  expect(h.past.length).toBe(steps + 1);
+  h = undo(h);
+  expect(h.now.layers.find((l) => l.id === 'a')!.x).not.toBe(0.2);
 });

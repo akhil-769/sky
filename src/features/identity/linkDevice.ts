@@ -10,7 +10,7 @@ import type { SignalManager } from '@/features/security/signal/manager';
 import { openBlob, sealBlob } from '@/features/media/blobCrypto';
 import { fetchBlob, uploadBlob } from '@/features/media/blobAccess';
 import { strFromU8, strToU8 } from '@/features/messaging/utf8';
-import { parseSnapshot, takeSnapshot } from '@/state/persist';
+import { parseSnapshot, transferSnapshot } from '@/state/persist';
 import type { State } from '@/state/types';
 import { openEncryptedDb } from '@/storage/encryptedDb';
 import { parseLinkQr, sealLinkPayload, type LinkPayload } from './linking';
@@ -35,7 +35,8 @@ type Approver = {
  * identity, the keys I know (and which I verified), and my chats as an encrypted
  * blob that expires in 10 minutes.
  */
-export async function approveLink(raw: string, d: Approver): Promise<void> {
+/** `history`: whether chats went with it in full, trimmed (oldest left out) or not at all. */
+export async function approveLink(raw: string, d: Approver): Promise<{ history: 'full' | 'trimmed' | 'none' }> {
   const q = parseLinkQr(raw);
   if (!q) throw new ApiError(400, 'not_a_link');
   const peers: LinkPayload['peers'] = [];
@@ -45,9 +46,9 @@ export async function approveLink(raw: string, d: Approver): Promise<void> {
     if (p && !p.needsApproval) peers.push({ name: c.username, ik: b64url(p.identityKey), verified: p.verified });
   }
   let history: LinkPayload['history'];
-  const snap = strToU8(JSON.stringify(takeSnapshot(d.state, Date.now())));
-  if (snap.length <= MAX_HISTORY) {
-    const { sealed, key } = sealBlob(snap);
+  const t = transferSnapshot(d.state, Date.now(), MAX_HISTORY);
+  if (t) {
+    const { sealed, key } = sealBlob(strToU8(t.json));
     // At most two opens (one spare for a dropped connection); the server deletes it after.
     history = { blob: await uploadBlob(await d.token(), d.account.username, 600, sealed, 2), key: b64url(key) };
   }
@@ -59,6 +60,7 @@ export async function approveLink(raw: string, d: Approver): Promise<void> {
     signature: d.sign(['link', q.linkId, q.deviceKey]),
     sealed: b64url(sealed),
   });
+  return { history: !t ? 'none' : t.trimmed ? 'trimmed' : 'full' };
 }
 
 /**

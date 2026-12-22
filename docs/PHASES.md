@@ -55,6 +55,18 @@ Work goes one phase at a time, with a review stop at the end of each.
   - My own SKY Self stickers showed no avatar.
   - Two selfie-assist biases against very dark and very light skin.
 
+### Review fixes (after the Phase 6 review)
+1. Aliases and duo consent work for connections whose chat was never opened (looked up by person).
+2. Contact pictures no longer travel in the history sent to a new device. If the history is
+   too big, the oldest messages stay behind instead of the whole history, and the screen says so.
+3. Decrypted media leaves memory as soon as its message is gone, and memory is capped by size.
+4. SKY Camera: a touch that changes nothing is no longer an undo step.
+5. Received photos must be real JPEG data, and GIFs the declared GIF/WebP, before decoding.
+6. A synced chat style creates the chat on a device that didn't have it yet.
+7. Retrying a failed message keeps its effect.
+8. The GIF picker's mounted flag resets on remount.
+9. The saved sticker library accepts only built-in stickers and expressions.
+
 ### Not done / not verified
 - **On a phone:** gestures, view capture, the camera, GIF playback and effects haven't
   run on a device. iOS has never been compiled.

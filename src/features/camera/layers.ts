@@ -44,7 +44,8 @@ export const removeLayer = (e: Edit, id: string): Edit => ({ ...e, layers: e.lay
 
 export function toFront(e: Edit, id: string): Edit {
   const l = e.layers.find((x) => x.id === id);
-  return l ? { ...e, layers: [...e.layers.filter((x) => x.id !== id), l] } : e;
+  if (!l || e.layers[e.layers.length - 1]?.id === id) return e;
+  return { ...e, layers: [...e.layers.filter((x) => x.id !== id), l] };
 }
 
 export const applyPreset = (e: Edit, id: string, p: Preset): Edit => updateLayer(e, id, { ...PRESETS[p], rot: 0 });
@@ -67,5 +68,9 @@ export function strokePath(s: Stroke, w: number, h: number): string {
 
 /** Undo history: at most 30 steps. */
 export type History = { past: Edit[]; now: Edit };
-export const commit = (h: History, next: Edit): History => (next === h.now ? h : { past: [...h.past.slice(-29), h.now], now: next });
+/** A step that changes nothing (a tap, a drag back to the same spot) isn't an undo step. */
+export const commit = (h: History, next: Edit): History =>
+  (next === h.now || JSON.stringify(next) === JSON.stringify(h.now) ? h : { past: [...h.past.slice(-29), h.now], now: next });
+/** Change the edit as part of the step in progress (no undo entry of its own). */
+export const amend = (h: History, next: Edit): History => ({ ...h, now: next });
 export const undo = (h: History): History => (h.past.length ? { past: h.past.slice(0, -1), now: h.past[h.past.length - 1]! } : h);

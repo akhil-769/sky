@@ -59,3 +59,6 @@ export function hasJpegMetadata(b: Uint8Array): boolean {
   }
   return false;
 }
+
+/** A JPEG starts with SOI then a marker. Received "photos" must be this before they're decoded. */
+export const isJpeg = (b: Uint8Array): boolean => b.length >= 4 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;

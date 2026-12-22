@@ -15,7 +15,7 @@ import { toDataUri } from '@/features/media/mediaMemory';
 import { AVATAR_OPTIONS } from '@/features/avatar/config';
 import { STICKERS, StickerArt } from '@/features/stickers/stickers';
 import { LayerView } from '@/features/camera/LayerView';
-import { EMPTY, PRESETS, addLayer, addStroke, applyPreset, commit, removeLayer, strokePath, toFront, undo, updateLayer, type History, type Preset, type Stroke } from '@/features/camera/layers';
+import { EMPTY, PRESETS, addLayer, amend, addStroke, applyPreset, commit, removeLayer, strokePath, toFront, undo, updateLayer, type History, type Preset, type Stroke } from '@/features/camera/layers';
 import { Button, IconButton } from '@/ui/components/Button';
 import { Field, Row } from '@/ui/components/Controls';
 import { useSheet } from '@/ui/components/PhaseSheet';
@@ -190,7 +190,7 @@ export default function SkyCamera() {
               </Svg>
               {edit.layers.map((l) => (
                 <LayerView key={l.id} l={l} w={cw} h={ch} me={state.me.avatar} selected={l.id === sel} editable={mode === 'move'}
-                  onSelect={(lid) => { setSel(lid); set((e) => toFront(e, lid)); }} onCommit={(lid, patch) => set((e) => updateLayer(e, lid, patch))} />
+                  onSelect={(lid) => { setSel(lid); setHist((h) => amend(h, toFront(h.now, lid))); }} onCommit={(lid, patch) => set((e) => updateLayer(e, lid, patch))} />
               ))}
               {mode === 'draw' ? <View {...drawHandlers} style={{ position: 'absolute', left: 0, top: 0, width: cw, height: ch }} accessibilityLabel="Drawing area" /> : null}
             </View>

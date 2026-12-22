@@ -48,3 +48,9 @@ describe('JPEG metadata stripping', () => {
     expect(stripJpegMetadata(new Uint8Array([0xff, 0xd8, 0x00, 0x00]))).toBeNull();
   });
 });
+
+it('recognises only real JPEG data', () => {
+  const { isJpeg } = jest.requireActual('@/features/media/jpegClean') as typeof import('@/features/media/jpegClean');
+  expect(isJpeg(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]))).toBe(true);
+  for (const bad of [[0x47, 0x49, 0x46, 0x38], [0x89, 0x50, 0x4e, 0x47], [0xff, 0xd8], []]) expect(isJpeg(new Uint8Array(bad))).toBe(false);
+});

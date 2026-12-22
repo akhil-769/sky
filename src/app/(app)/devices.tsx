@@ -93,9 +93,11 @@ export default function Devices() {
     handling.current = true;
     setBusy(true); setError(null);
     try {
-      await messenger.linkDevice(raw);
+      const { history } = await messenger.linkDevice(raw);
       setPending(null);
-      setNote('Linked. The new device is finishing set-up: it gets your chats and keys, sealed so only it can open them.');
+      setNote(history === 'full' ? 'Linked. The new device is finishing set-up: it gets your chats and keys, sealed so only it can open them. Private contact pictures stay on this phone.'
+        : history === 'trimmed' ? 'Linked. Your chat history was too big to send whole, so the oldest messages stayed on this phone. Newer ones and your keys go to the new device, sealed so only it can open them.'
+        : 'Linked, but your chat history was too big to send, so the new device starts with your keys and connections only. New messages reach both.');
       setPasted('');
       const { d, e } = await load();
       setDevices(d.devices); setEvents(e.events);

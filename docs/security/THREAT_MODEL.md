@@ -164,6 +164,7 @@ check for receipts and typing, and the Close Circle check for "active".
 | GIF provider tracks users | The server proxies search and media. The provider sees SKY's address, key and search words, not the user's IP or identity. No user ids are sent; the words aren't logged. |
 | GIF proxy used for SSRF | Media URLs are HMAC-signed by the server and must be on the provider's media-host allowlist, over HTTPS. Redirects are off, the size is capped, and only `image/gif` or `image/webp` is passed on. All tested against a hostile mock. |
 | GIFs as tracking links in chats | GIFs are re-sent as encrypted attachments (`gif` kind has no URL field). Recipients never contact the provider. The app checks magic bytes before sending. |
+| Hostile media from a contact | Received photos must start as JPEG and GIFs must match their declared GIF/WebP signature before any decoder sees them. |
 | Decrypted media cached to disk | Photos and GIFs are decrypted into memory (data URIs). expo-image uses `cachePolicy="none"`. Camera, picker and encoder files are deleted at once. SKY Camera captures to base64, not a file. |
 | Selfie data | Shrunk to 96 px in memory, its file deleted, used for two colour medians, then dropped. No face detection, geometry or template. Never uploaded. |
 | Effects harm accessibility | Effects are optional, off under Reduce Motion, and play once. GIFs don't animate under Reduce Motion. Every camera gesture has a button. |
