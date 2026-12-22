@@ -46,6 +46,7 @@ import { peerId, useActions, useAppState } from '@/state/store';
 import type { State } from '@/state/types';
 import { packVoice, unpackVoice } from '@/features/media/packing';
 import { decodeWire, encodeWire, type ViewLimit, type Wire, type WireBody } from './protocol';
+import type { Prefs } from './prefs';
 import { fetchBlob, revokeBlob, uploadBlob } from '@/features/media/blobAccess';
 import { forget, forgetAll } from '@/features/media/mediaMemory';
 import type { PreparedPhoto } from '@/features/media/photo';
@@ -90,6 +91,8 @@ export type Messenger = {
   /** Decrypted JPEG bytes, in memory only. Uses up a view when limited. */
   loadImage: (m: Extract<Message, { kind: 'image' }>) => Promise<Uint8Array>;
   reportScreenshot: (chatId: string, what: 'chat' | 'media') => void;
+  /** Alias, chat style, mute: applied here and synced to my own devices only. */
+  savePrefs: (chatId: string, p: Prefs) => void;
   setTyping: (chatId: string, on: boolean) => void;
   /** Mark everything visible in this chat as seen (sends a read receipt if allowed). */
   markSeen: (chatId: string) => void;
@@ -364,6 +367,13 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   const loadImage = useCallback((m: Extract<Message, { kind: 'image' }>) => openMedia(m), [openMedia]);
 
+  /** Alias Mode: apply here, and copy to my other devices (never to the person). */
+  const savePrefs = useCallback((chatId: string, p: Prefs) => {
+    a.applyPrefs(chatId, p);
+    const chat = stateRef.current.chats[chatId];
+    if (chat?.peer) syncToSelf(chat.peer, 7 * 86_400, { v: 1, t: 'prefs', ...p }).catch(() => {});
+  }, [a, syncToSelf]);
+
   /** I took a screenshot in this chat: tell them (where my phone can tell), and note it here too. */
   const reportScreenshot = useCallback((chatId: string, what: 'chat' | 'media') => {
     const chat = stateRef.current.chats[chatId];
@@ -485,6 +495,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       case 'edit': return a.editMessage(chatId, x.id, x.text);
       case 'delete': return a.deleteMessage(chatId, x.id);
       case 'timer': return a.setTimer(chatId, x.ttlMs);
+      case 'prefs': { const { v: _v, t: _t, ...p } = x; return a.applyPrefs(chatId, p); }
     }
   }, [a]);
 
@@ -675,9 +686,9 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [call, getSignal]);
 
   const value = useMemo<Messenger>(() => ({
-    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot,
+    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot, savePrefs,
     setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice,
-  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
+  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot, savePrefs, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

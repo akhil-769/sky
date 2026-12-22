@@ -20,6 +20,7 @@ import { radius, space } from '@/ui/theme/tokens';
 import { formatDuration } from '@/lib/time';
 import { useNow } from '@/ui/hooks';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
+import { ContactPictureControls } from '@/features/media/ContactPicture';
 
 export default function People() {
   const { t } = useTheme();
@@ -178,7 +179,7 @@ export default function People() {
       {friends.map((c) => (
         <Press key={c.id} onPress={() => openFriend(c.id)} scaleTo={0.985} accessibilityLabel={`${nameOf(c.id)}, @${c.username}`}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderBottomWidth: 1, borderColor: t.line }}>
-          <ContactAvatar avatar={c.avatar} size={48} />
+          <ContactAvatar avatar={c.avatar} picture={c.picture} size={48} />
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <T v="h3">{nameOf(c.id)}</T>
@@ -247,6 +248,9 @@ function ConnectionSheet({ p, close, onChange }: { p: Profile; close: () => void
 function FriendSheet({ id, chatId, username, close }: { id: string; chatId?: string; username: string; close: () => void }) {
   const state = useAppState();
   const a = useActions();
+  const msgr = useMessenger();
+  const real = !!(chatId && state.chats[chatId]?.peer);
+  const saveAlias = (v: string) => { if (real) msgr.savePrefs(chatId!, { alias: v }); else a.setAlias(id, v); };
   const inCircle = state.ghost.closeCircle.includes(id);
   const [alias, setAlias] = useState(state.contacts[id]?.alias ?? '');
   return (
@@ -256,8 +260,10 @@ function FriendSheet({ id, chatId, username, close }: { id: string; chatId?: str
       <T v="label" muted>Private alias (only you see it)</T>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <Field value={alias} onChangeText={setAlias} placeholder="e.g. chaos" maxLength={24} style={{ flex: 1 }} accessibilityLabel="Private alias" />
-        <Button label="Save" size="m" variant="ink" onPress={() => { a.setAlias(id, alias); close(); }} />
+        <Button label="Save" size="m" variant="ink" onPress={() => { saveAlias(alias); close(); }} />
       </View>
+      {real ? <T v="small" muted>Synced to your other devices, end to end. They never see it.</T> : null}
+      <ContactPictureControls has={!!state.contacts[id]?.picture} onChange={(picture) => a.patchContact(id, { picture })} />
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <View style={{ flex: 1 }}>
           <T v="bodyStrong">Close Circle</T>

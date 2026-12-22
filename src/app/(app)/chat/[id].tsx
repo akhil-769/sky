@@ -173,7 +173,7 @@ export default function ChatScreen() {
         <Row label={chat.locked ? 'Unlock chat' : 'Lock chat'} detail={chat.locked ? 'Show in your inbox again' : 'Hide from inbox; open with PIN'} onPress={() => {
           a.patchChat(id, { locked: !chat.locked }); close(); if (!chat.locked) router.replace('/chats');
         }} />
-        <Row label={chat.muted ? 'Unmute' : 'Mute'} onPress={() => { a.patchChat(id, { muted: !chat.muted }); close(); }} detail={chat.muted ? 'Muted: no alerts from this chat' : 'Alerts on'} right={<Tag kind={chat.muted ? 'prototype' : 'live'} text={chat.muted ? 'Muted' : 'Alerts on'} />} />
+        <Row label={chat.muted ? 'Unmute' : 'Mute'} onPress={() => { if (real) msgr.savePrefs(id, { muted: !chat.muted }); else a.patchChat(id, { muted: !chat.muted }); close(); }} detail={chat.muted ? 'Muted: no alerts from this chat' : 'Alerts on'} right={<Tag kind={chat.muted ? 'prototype' : 'live'} text={chat.muted ? 'Muted' : 'Alerts on'} />} />
         {real && chat.peer
           ? <Row label="Verify safety number" detail="Compare 60 digits or scan each other’s code" onPress={() => { close(); router.push(`/safety/${encodeURIComponent(chat.peer!)}`); }} />
           : <Row label="Verify safety number" detail="Compare keys in person" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Safety numbers', phase: 4, body: 'Available in real chats: compare a 60-digit number or scan each other’s code to confirm no one is in the middle.' }), 350); }} />}
@@ -186,7 +186,7 @@ export default function ChatScreen() {
 
   const openAlias = () => sheet.sheet({
     title: 'Private alias',
-    render: (close) => <AliasEditor initial={contact?.alias ?? ''} username={contact?.username ?? ''} onSave={(v) => { a.setAlias(contact!.id, v); close(); }} />,
+    render: (close) => <AliasEditor initial={contact?.alias ?? ''} username={contact?.username ?? ''} onSave={(v) => { if (real) msgr.savePrefs(id, { alias: v }); else a.setAlias(contact!.id, v); close(); }} />,
   });
 
   const sendPhoto = async (views?: ViewLimit) => {
@@ -243,7 +243,7 @@ export default function ChatScreen() {
         {/* header */}
         <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 8, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: p.bg + 'EE', borderBottomWidth: 1, borderColor: p.meta + '22' }}>
           <IconButton name="back" label="Back" color={p.dark ? '#FFFFFF' : '#0B0D17'} onPress={() => (router.canGoBack() ? router.back() : router.replace('/chats'))} />
-          {isGroup ? <GroupAvatar avatars={chat.members.map((m) => state.contacts[m]?.avatar).filter((x): x is NonNullable<typeof x> => !!x)} size={40} /> : contact ? <ContactAvatar avatar={contact.avatar} size={40} bg={p.theirs} /> : null}
+          {isGroup ? <GroupAvatar avatars={chat.members.map((m) => state.contacts[m]?.avatar).filter((x): x is NonNullable<typeof x> => !!x)} size={40} /> : contact ? <ContactAvatar avatar={contact.avatar} picture={contact.picture} size={40} bg={p.theirs} /> : null}
           <Press onPress={openMenu} style={{ flex: 1 }} scaleTo={0.98} accessibilityLabel={`${title}. Chat options`}>
             <T v="h3" color={p.dark ? '#FFFFFF' : '#0B0D17'} numberOfLines={1}>{title}</T>
             <T v="small" color={p.meta} numberOfLines={1}>{subtitle}</T>

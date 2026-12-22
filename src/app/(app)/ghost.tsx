@@ -54,7 +54,7 @@ export default function GhostSettings() {
         const realPeer = c.id.startsWith('u_');
         return (
           <View key={c.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.line }}>
-            <ContactAvatar avatar={c.avatar} size={38} />
+            <ContactAvatar avatar={c.avatar} picture={c.picture} size={38} />
             <View style={{ flex: 1 }}>
               <T v="bodyStrong">{nameOf(c.id)}</T>
               <T v="small" muted>{realPeer ? (mine ? 'On. You’ll see theirs only if they share too' : 'Read receipts off') : visible ? 'You both share read receipts' : mine ? 'Waiting on them' : 'Read receipts off'}</T>

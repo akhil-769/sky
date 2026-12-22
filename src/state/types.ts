@@ -11,6 +11,8 @@ export type Contact = {
   displayName: string;
   /** Alias Mode: a private name only I can see. Never sent to them. */
   alias?: string;
+  /** Alias Mode: a picture only I see (small JPEG data URI). Stays on this phone. */
+  picture?: string;
   avatar: AvatarConfig;
   bio?: string;
   relationship: 'friend' | 'requested' | 'none';

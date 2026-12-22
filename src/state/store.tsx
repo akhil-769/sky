@@ -6,6 +6,7 @@
  * Persistence.tsx); demo data stays in memory. Identity lives in the OS keystore
  * and the profile is reloaded from the server at launch.
  */
+import { cleanAlias, type Prefs } from '@/features/messaging/prefs';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_AVATAR, type AvatarConfig } from '@/features/avatar/config';
 import { freshGhostPrefs, type GhostPrefs } from '@/features/ghost/policy';
@@ -120,8 +121,18 @@ function makeActions(set: Set) {
       set((s) => {
         const c = s.contacts[contactId];
         if (!c) return s;
-        const a = alias.trim().replace(/^@/, '').slice(0, 24);
+        const a = cleanAlias(alias);
         return { ...s, contacts: { ...s.contacts, [contactId]: { ...c, alias: a || undefined } } };
+      }),
+    /** Alias Mode settings for a real chat (from me, or from my other device's sync). */
+    applyPrefs: (chatId: string, p: Prefs) =>
+      set((s) => {
+        let next = s;
+        const c = s.contacts[chatId];
+        if (c && p.alias !== undefined) next = { ...next, contacts: { ...next.contacts, [chatId]: { ...c, alias: p.alias || undefined } } };
+        const chat = next.chats[chatId];
+        if (chat && (p.style || p.muted !== undefined)) next = { ...next, chats: { ...next.chats, [chatId]: { ...chat, ...p.style, ...(p.muted !== undefined ? { muted: p.muted } : {}) } } };
+        return next;
       }),
     patchContact: (contactId: string, patch: Partial<Contact>) =>
       set((s) => (s.contacts[contactId] ? { ...s, contacts: { ...s.contacts, [contactId]: { ...s.contacts[contactId]!, ...patch } } } : s)),
@@ -168,7 +179,7 @@ function makeActions(set: Set) {
         const id = peerId(p.username);
         const prev = s.contacts[id];
         const contact: Contact = {
-          id, username: p.username, displayName: p.displayName, avatar: p.avatar, bio: p.bio, alias: prev?.alias, relationship: 'friend',
+          id, username: p.username, displayName: p.displayName, avatar: p.avatar, bio: p.bio, alias: prev?.alias, picture: prev?.picture, relationship: 'friend',
           vibe: prev?.vibe ?? { enabledByMe: false, enabledByThem: false, theirAudience: 'friends', mutedByThem: false },
         };
         return { ...s, contacts: { ...s.contacts, [id]: contact } };

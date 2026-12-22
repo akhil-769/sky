@@ -39,7 +39,7 @@ export default function Locked() {
         return (
           <Press key={c.id} onPress={() => router.push(`/chat/${c.id}`)} accessibilityLabel={c.name ?? nameOf(c.members[0]!)}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line }}>
-            {contact ? <ContactAvatar avatar={contact.avatar} size={48} /> : null}
+            {contact ? <ContactAvatar avatar={contact.avatar} picture={contact.picture} size={48} /> : null}
             <T v="h3" style={{ flex: 1 }}>{c.kind === 'group' ? c.name : nameOf(c.members[0]!)}</T>
           </Press>
         );

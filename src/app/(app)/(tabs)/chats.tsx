@@ -107,7 +107,7 @@ export default function Chats() {
             <Press onPress={() => router.push(`/chat/${chat.id}`)} scaleTo={0.985} accessibilityLabel={`${title}. ${chat.unread ? `${chat.unread} unread.` : ''} ${last ? previewText(last, nameOf) : ''}`}
               style={{ flexDirection: 'row', gap: 14, paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, alignItems: 'center' }}>
               {isGroup ? <GroupAvatar avatars={chat.members.map((m) => state.contacts[m]?.avatar).filter((a): a is NonNullable<typeof a> => !!a)} size={54} />
-                : contact ? <ContactAvatar avatar={contact.avatar} size={54} /> : null}
+                : contact ? <ContactAvatar avatar={contact.avatar} picture={contact.picture} size={54} /> : null}
               <View style={{ flex: 1, gap: 2 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
                   <T v="h3" numberOfLines={1} style={{ flexShrink: 1 }}>{title}</T>

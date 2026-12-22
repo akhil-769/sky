@@ -3,6 +3,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useActions, useAppState, useContactName } from '@/state/store';
+import { useMessenger } from '@/features/messaging/MessengerProvider';
 import type { Chat } from '@/features/messaging/types';
 import { MessageBubble, type BubbleCtx } from '@/features/messaging/components/MessageBubble';
 import { DEFAULT_TTL_MS } from '@/features/messaging/expiry';
@@ -20,6 +21,7 @@ export default function PersonalityEditor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { chats, contacts } = useAppState();
   const a = useActions();
+  const msgr = useMessenger();
   const nameOf = useContactName();
   const { t, textScale, cursive } = useTheme();
   const insets = useSafeAreaInsets();
@@ -106,8 +108,8 @@ export default function PersonalityEditor() {
         <View style={{ marginTop: 8 }}><Segmented label="Text size" value={draft.textSize} onChange={(textSize) => setDraft({ ...draft, textSize })} options={[{ value: 0, label: 'S' }, { value: 1, label: 'M' }, { value: 2, label: 'L' }, { value: 3, label: 'XL' }]} /></View>
         <SectionLabel n="05">Message animation</SectionLabel>
         <View style={{ marginTop: 8 }}><Segmented label="Message animation" value={draft.effect} onChange={(effect) => setDraft({ ...draft, effect })} options={[{ value: 'none', label: 'None' }, { value: 'pop', label: 'Pop' }, { value: 'bounce', label: 'Bounce' }]} /></View>
-        <T v="small" muted style={{ marginTop: 10 }}>Animations switch off automatically when Reduce Motion is on. Only you see this personality; it doesn’t change the chat for anyone else.</T>
-        <Button label="Save personality" full icon="check" style={{ marginTop: 28 }} onPress={() => { a.patchChat(id, draft); router.back(); }} />
+        <T v="small" muted style={{ marginTop: 10 }}>Animations switch off automatically when Reduce Motion is on. Only you see this personality; it doesn’t change the chat for anyone else. In real chats it is synced to your other devices, end to end.</T>
+        <Button label="Save personality" full icon="check" style={{ marginTop: 28 }} onPress={() => { if (chat.peer) msgr.savePrefs(id, { style: draft }); else a.patchChat(id, draft); router.back(); }} />
       </ScrollView>
     </View>
   );

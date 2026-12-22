@@ -3,6 +3,7 @@
  * Everything decoded here came from another person's device, so it is validated
  * field by field, and anything unexpected is dropped rather than half-applied.
  */
+import { parsePrefs, type Prefs } from './prefs';
 import { strFromU8, strToU8 } from './utf8';
 
 export const MAX_TEXT = 4000;
@@ -40,7 +41,9 @@ export type Wire =
   /** From my own other device: a copy of what it sent to `to`. Accepted only from myself. */
   | { v: 1; t: 'sync'; to: string; w: Wire }
   /** "I took a screenshot" of the chat or of a photo (where the phone can tell). */
-  | { v: 1; t: 'shot'; what: 'chat' | 'media' };
+  | { v: 1; t: 'shot'; what: 'chat' | 'media' }
+  /** Alias Mode / chat style for one person, to my own devices only (inside `sync`). */
+  | ({ v: 1; t: 'prefs' } & Prefs);
 
 export function encodeWire(w: Wire): Uint8Array {
   return strToU8(JSON.stringify(w));
@@ -111,7 +114,12 @@ function parse(v: unknown, outer: boolean): Wire | null {
       // One level only, and only things a person sends in a chat.
       if (!outer || typeof o.to !== 'string' || !USERNAME.test(o.to)) return null;
       const w = parse(o.w, false);
-      return w && ['msg', 'react', 'edit', 'delete', 'timer'].includes(w.t) ? { v: 1, t: 'sync', to: o.to, w } : null;
+      return w && ['msg', 'react', 'edit', 'delete', 'timer', 'prefs'].includes(w.t) ? { v: 1, t: 'sync', to: o.to, w } : null;
+    }
+    case 'prefs': {
+      if (outer) return null; // only ever inside a sync from myself
+      const p = parsePrefs(o);
+      return p ? { v: 1, t: 'prefs', ...p } : null;
     }
     case 'shot':
       return o.what === 'chat' || o.what === 'media' ? { v: 1, t: 'shot', what: o.what } : null;
