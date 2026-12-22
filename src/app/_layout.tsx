@@ -24,6 +24,7 @@ import { SessionBridge } from '@/features/identity/SessionBridge';
 import { Persistence } from '@/state/Persistence';
 import { LockProvider } from '@/features/lock/LockProvider';
 import { AppLockGate } from '@/features/lock/AppLockGate';
+import { NetworkGate } from '@/features/network/NetworkGate';
 import { ThemeProvider, useTheme } from '@/ui/theme/ThemeProvider';
 import { SheetProvider } from '@/ui/components/PhaseSheet';
 import { MessengerProvider } from '@/features/messaging/MessengerProvider';
@@ -40,6 +41,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
+        <NetworkGate>
         <SessionProvider>
           <StoreProvider>
             <SessionBridge />
@@ -55,6 +57,7 @@ export default function RootLayout() {
             </LockProvider>
           </StoreProvider>
         </SessionProvider>
+        </NetworkGate>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

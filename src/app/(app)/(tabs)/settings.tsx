@@ -95,7 +95,7 @@ export default function Settings() {
         <T v="small" muted>Even then, both of you must allow Vibes for each other.</T>
       </View>
       <Row label="Blocked" detail="People who can’t find or request you" onPress={() => sheet.sheet({ title: 'Blocked', render: () => <BlockedSheet /> })} />
-      <Row label="Network Protection" detail="Tor or a proxy · off by default" onPress={planned('Network Protection', 7, 'Route SKY through Tor (Arti/Orbot on Android) or your own SOCKS5/HTTPS proxy. It hides your IP address from SKY’s servers.', ['Slower delivery and delayed push notifications', 'iOS has limits on system-wide Tor', 'Not complete anonymity. Nothing is.'])} />
+      <Row label="Network Protection" detail="Tor via Orbot or your own proxy · off by default" onPress={() => router.push('/network')} />
 
       <SectionLabel n="03">Security</SectionLabel>
       <Row label="Chat lock, app lock & Vault PIN" detail={lock.hasPin ? `On${lock.settings.appLock ? ' · SKY locks itself' : ''}${lock.settings.biometric ? ' · biometrics' : ''}` : 'Off · set a PIN'} tag={lock.hasPin ? <Tag kind="live" text="On" /> : undefined} onPress={() => router.push('/lock-settings')} />
