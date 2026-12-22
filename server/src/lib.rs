@@ -23,9 +23,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, MatchedPath, Request};
+use axum::extract::{ConnectInfo, MatchedPath, Request, State};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use sqlx::PgPool;
 
 pub use ratelimit::RateLimiter;
@@ -44,6 +44,10 @@ pub struct AppState {
     pub push: push::Push,
     /// Bytes of unexpired attachments one account may hold (tests lower it).
     pub blob_quota: std::sync::atomic::AtomicI64,
+    /// Oldest app version still served (SKY_MIN_APP_VERSION), for critical fixes.
+    pub min_app_version: std::sync::RwLock<Option<(u32, u32, u32)>>,
+    /// Contact for /.well-known/security.txt (SKY_SECURITY_CONTACT); none = not served.
+    pub security_contact: std::sync::RwLock<Option<String>>,
     /// Key transparency (ADR-024): its keys, and the directory, opened on first use.
     pub kt_keys: kt::KtKeys,
     kt: tokio::sync::OnceCell<Arc<kt::Kt>>,
@@ -87,6 +91,8 @@ impl AppState {
         kt_keys: kt::KtKeys,
     ) -> Shared {
         Arc::new(AppState {
+            min_app_version: std::sync::RwLock::new(None),
+            security_contact: std::sync::RwLock::new(None),
             kt_keys,
             kt: tokio::sync::OnceCell::new(),
             gifs,
@@ -120,8 +126,94 @@ pub const PAIRING_TTL: Duration = Duration::from_secs(5 * 60);
 
 pub fn app(state: Shared) -> Router {
     routes::router()
+        .route(
+            "/.well-known/security.txt",
+            axum::routing::get(security_txt),
+        )
+        .layer(middleware::from_fn_with_state(state.clone(), version_gate))
+        .layer(middleware::from_fn(security_headers))
         .layer(middleware::from_fn(access_log))
         .with_state(state)
+}
+
+/// Parses "1.2.3" (a leading "v" and anything after a "-" or "+" are ignored).
+pub fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
+    let core = v.trim().trim_start_matches('v').split(['-', '+']).next()?;
+    let mut it = core.split('.').map(|p| p.parse::<u32>().ok());
+    let (a, b, c) = (it.next()??, it.next()??, it.next().unwrap_or(Some(0))?);
+    if it.next().is_some() {
+        return None;
+    }
+    Some((a, b, c))
+}
+
+/// Apps send `X-Sky-App: <version>`. Below SKY_MIN_APP_VERSION they get 426
+/// `upgrade_required` and show an update screen (25.8: enforce a minimum version for
+/// critical fixes). Requests without the header (auditors, the web preview) pass.
+async fn version_gate(State(st): State<Shared>, req: Request, next: Next) -> Response {
+    let min = *st.min_app_version.read().unwrap_or_else(|p| p.into_inner());
+    if let Some(min) = min
+        && let Some(v) = req.headers().get("x-sky-app").and_then(|h| h.to_str().ok())
+        && parse_version(v).is_none_or(|v| v < min)
+    {
+        let body = serde_json::json!({ "error": "upgrade_required", "min": format!("{}.{}.{}", min.0, min.1, min.2) });
+        return (axum::http::StatusCode::UPGRADE_REQUIRED, axum::Json(body)).into_response();
+    }
+    next.run(req).await
+}
+
+/// JSON API only: nothing may be cached, sniffed, framed or referred.
+async fn security_headers(req: Request, next: Next) -> Response {
+    use axum::http::{HeaderValue, header};
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"),
+    );
+    h.insert(
+        "cross-origin-resource-policy",
+        HeaderValue::from_static("same-origin"),
+    );
+    res
+}
+
+/// RFC 9116 security.txt, when a contact is configured. Expires is always a year out.
+async fn security_txt(State(st): State<Shared>) -> Response {
+    let contact = st
+        .security_contact
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
+    let Some(contact) = contact else {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    };
+    let expires = time::OffsetDateTime::now_utc() + time::Duration::days(365);
+    let expires = expires.replace_nanosecond(0).unwrap_or(expires);
+    let body = format!(
+        "Contact: {contact}\nExpires: {}\nPreferred-Languages: en\nPolicy: https://github.com/akhil-769/sky/blob/main/SECURITY.md\n",
+        expires
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default()
+    );
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; charset=utf-8",
+        )],
+        body,
+    )
+        .into_response()
 }
 
 /// CORS for the browser preview only (native apps don't send Origin). Exact
@@ -227,6 +319,28 @@ pub fn client_range(ci: &ConnectInfo<SocketAddr>) -> String {
             }
         },
     }
+}
+
+/// Incident response (25.8): revokes every live session of `username`, or of everyone.
+/// Access tokens go at once; sockets close at their next check (within a minute).
+pub async fn revoke_sessions(db: &PgPool, username: Option<&str>) -> Result<u64, sqlx::Error> {
+    let mut tx = db::begin_system(db).await?;
+    let ids: Vec<uuid::Uuid> = sqlx::query_scalar(
+        "UPDATE sessions s SET revoked_at = now(), revoke_reason = 'admin'
+          WHERE s.revoked_at IS NULL
+            AND ($1::text IS NULL OR s.account_id = (SELECT id FROM accounts WHERE username = $1))
+         RETURNING s.id",
+    )
+    .bind(username)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM access_tokens WHERE session_id = ANY($1)")
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    tracing::warn!(target: "audit", sessions = ids.len(), everyone = username.is_none(), "sessions revoked by an operator");
+    Ok(ids.len() as u64)
 }
 
 /// Takes the single-active-instance lock on `conn` (held while the connection lives).

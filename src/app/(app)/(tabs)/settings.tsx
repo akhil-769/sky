@@ -16,6 +16,7 @@ import { AUTO_DELETE_DAYS } from '@/features/identity/types';
 import { useSkyApi } from '@/features/identity/api';
 import { useLock } from '@/features/lock/LockProvider';
 import { useVibes } from '@/features/vibe/VibeProvider';
+import { APP_PHASE, APP_VERSION } from '@/lib/version';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
 import { BlockedSheet, LeaveSheet, RegistrationLockSheet } from '@/features/identity/AccountSheets';
 
@@ -129,7 +130,7 @@ export default function Settings() {
       <Row label="Delete account" detail="Erase everything on SKY’s server" onPress={() => sheet.sheet({ title: 'Delete your account?', render: (close) => <LeaveSheet kind="delete" close={close} /> })} />
 
       <View style={{ marginTop: 30, gap: 4 }}>
-        <T v="label" muted>SKY · v0.10.0 · Phase 10</T>
+        <T v="label" muted>SKY · v{APP_VERSION} · Phase {APP_PHASE}</T>
         <T v="small" muted>Real chats with your connections are end-to-end encrypted with the Signal protocol. Demo chats are marked “Prototype”. See docs/PHASES.md.</T>
       </View>
     </Screen>

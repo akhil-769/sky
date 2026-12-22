@@ -30,6 +30,7 @@ import { ThemeProvider, useTheme } from '@/ui/theme/ThemeProvider';
 import { SheetProvider } from '@/ui/components/PhaseSheet';
 import { MessengerProvider } from '@/features/messaging/MessengerProvider';
 import { GroupProvider } from '@/features/groups/GroupProvider';
+import { UpgradeGate } from '@/features/upgrade/UpgradeGate';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -90,6 +91,7 @@ function RootStack() {
       </Stack.Protected>
     </Stack>
     {onboarded ? <AppLockGate /> : null}
+    <UpgradeGate />
     </>
   );
 }

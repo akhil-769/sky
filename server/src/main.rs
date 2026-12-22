@@ -35,9 +35,15 @@
 //!                          apps with pinned keys refuse them). The keys must never change
 //!                          on a live directory; the server refuses to open it with others.
 //!   SKY_KT_INTERVAL_S      seconds between publishing epochs, default 10
+//!   SKY_MIN_APP_VERSION    optional, e.g. 0.10.0: older apps get 426 upgrade_required
+//!   SKY_SECURITY_CONTACT   optional, e.g. mailto:security@example.com: served in
+//!                          /.well-known/security.txt (RFC 9116); without it, 404
 //!
 //! `sky-server sealed-keys` prints a new trust root and server certificate and exits.
 //! `sky-server kt-keys` prints new key transparency keys and exits.
+//! `sky-server revoke-sessions <username>|--everyone` signs devices out (incident
+//! response): sessions are revoked, access tokens deleted, open sockets close within
+//! a minute. Devices stay linked and sign in again with their device keys.
 //! `sky-server kt-public` prints the public halves of SKY_KT_* (what apps pin) and exits.
 //! `sky-server kt-audit <url> [from]` audits a server's directory (needs
 //! SKY_KT_SIGNING_KEY_PUBLIC) and exits non-zero if anything doesn't verify.
@@ -90,6 +96,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "ok: every signed head from epoch {from} to {last} verifies, and each epoch only added to the last"
         );
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("revoke-sessions") {
+        let who = std::env::args()
+            .nth(2)
+            .ok_or("usage: sky-server revoke-sessions <username>|--everyone")?;
+        let db = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&std::env::var("DATABASE_URL")?)
+            .await?;
+        let n = sky_server::revoke_sessions(
+            &db,
+            if who == "--everyone" {
+                None
+            } else {
+                Some(who.as_str())
+            },
+        )
+        .await?;
+        println!("revoked {n} session(s); open sockets close within a minute");
         return Ok(());
     }
     if std::env::args().nth(1).as_deref() == Some("kt-keys") {
@@ -221,6 +247,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sky_server::push::Push::new(fcm, apns),
         kt_keys,
     );
+    *state
+        .min_app_version
+        .write()
+        .unwrap_or_else(|p| p.into_inner()) = match std::env::var("SKY_MIN_APP_VERSION") {
+        Ok(v) if !v.trim().is_empty() => {
+            Some(sky_server::parse_version(&v).ok_or("SKY_MIN_APP_VERSION must look like 1.2.3")?)
+        }
+        _ => None,
+    };
+    *state
+        .security_contact
+        .write()
+        .unwrap_or_else(|p| p.into_inner()) = std::env::var("SKY_SECURITY_CONTACT")
+        .ok()
+        .map(|c| c.trim().to_owned())
+        .filter(|c| c.starts_with("mailto:") || c.starts_with("https://"));
     // Key transparency: publish queued changes as a new epoch (one instance at a time).
     let publisher = state.clone();
     tokio::spawn(async move {

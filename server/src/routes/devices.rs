@@ -56,6 +56,8 @@ pub async fn record_event(
     kind: &str,
     device_name: Option<&str>,
 ) -> Result<Value, sqlx::Error> {
+    // Content-free audit trail: the kind of event only (INCIDENT_RESPONSE.md).
+    tracing::info!(target: "audit", kind, "security event");
     let id = Uuid::new_v4();
     let at: OffsetDateTime = sqlx::query_scalar(
         "INSERT INTO security_events (id, account_id, kind, device_name) VALUES ($1, $2, $3, $4)

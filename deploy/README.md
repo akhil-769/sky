@@ -69,6 +69,15 @@ sudo -u sky /opt/sky/bin/sky-server kt-keys   # copy the two SKY_KT_* lines into
 - Auditing: anyone can run `sky-server kt-audit https://api.yourdomain` with the pinned
   signing key (`SKY_KT_SIGNING_KEY_PUBLIC=…`) to check that every epoch only added to the log.
 
+### Security contact, minimum app version, incidents
+- `SKY_SECURITY_CONTACT=mailto:security@yourdomain` publishes
+  `https://api.yourdomain/.well-known/security.txt` (RFC 9116). Without it, that's a 404.
+- `SKY_MIN_APP_VERSION=0.10.0` makes older apps show "Update SKY" (for critical fixes).
+- `sudo -u sky env $(sudo cat /etc/sky/sky.env | xargs) /opt/sky/bin/sky-server revoke-sessions <username>`
+  (or `--everyone`) signs devices out. See `docs/security/INCIDENT_RESPONSE.md`.
+- A second `sky-server` on the same database waits as a standby and takes over when the
+  active one stops (one active instance, ADR-025).
+
 ### Push notifications and VIBEs (optional)
 Without these the server sends no pushes; open apps still get everything over their socket.
 - **Android (Firebase):** in the Firebase console, create a project with an Android app

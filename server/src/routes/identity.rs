@@ -375,6 +375,7 @@ pub async fn refresh(
 /// Measured from the wall clock, not the transaction's start (`now()`): the Argon2
 /// check runs inside the transaction, and on a slow machine would eat the backoff.
 pub async fn pin_failure(tx: &mut Tx, account: Uuid, failures: i32) -> Result<(), sqlx::Error> {
+    tracing::info!(target: "audit", failures, "wrong recovery PIN");
     let delay = 2f64.powi(failures.min(17)).min(86_400.0);
     sqlx::query(
         "UPDATE accounts SET recovery_failures = recovery_failures + 1,
@@ -388,6 +389,7 @@ pub async fn pin_failure(tx: &mut Tx, account: Uuid, failures: i32) -> Result<()
 }
 
 pub async fn revoke_session(tx: &mut Tx, session: Uuid, reason: &str) -> Result<(), sqlx::Error> {
+    tracing::info!(target: "audit", reason, "session revoked");
     sqlx::query("UPDATE sessions SET revoked_at = coalesce(revoked_at, now()), revoke_reason = coalesce(revoke_reason, $2) WHERE id = $1")
         .bind(session)
         .bind(reason)

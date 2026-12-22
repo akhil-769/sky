@@ -178,6 +178,7 @@ pub async fn delete_me(
             .bind(me.account)
             .fetch_one(&mut *tx)
             .await?;
+    tracing::info!(target: "audit", "account deleted");
     // The key transparency log keeps a tombstone (ADR-024).
     crate::kt::enqueue(&mut tx, &username, &crate::kt::Entry::Deleted).await?;
     tx.commit().await?;

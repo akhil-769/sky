@@ -49,6 +49,16 @@ else
   echo "No SSH authorized_keys found: NOT disabling password login (you'd be locked out). Add a key and re-run."
 fi
 
+step "logs: journald keeps 14 days, nothing else"
+install -d /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/sky.conf <<'CONF'
+# SKY: short, content-free logs (docs/security/INCIDENT_RESPONSE.md).
+[Journal]
+MaxRetentionSec=14day
+SystemMaxUse=500M
+CONF
+systemctl restart systemd-journald
+
 step "OS users (no login shell)"
 id sky >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin sky
 id skymigrate >/dev/null 2>&1 || useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin skymigrate

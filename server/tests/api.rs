@@ -5204,3 +5204,105 @@ async fn register_from(srv: &Srv, ip: &str) -> StatusCode {
         .unwrap()
         .status()
 }
+
+#[tokio::test]
+async fn old_apps_are_told_to_update_and_responses_carry_strict_headers() {
+    let srv = server().await;
+    let u = register(&srv, "kv").await;
+    let get = |v: Option<&'static str>| {
+        let mut rb = srv
+            .http
+            .get(format!("{}/v1/me", srv.base))
+            .bearer_auth(&u.access);
+        if let Some(v) = v {
+            rb = rb.header("x-sky-app", v);
+        }
+        rb.send()
+    };
+    // No minimum: everyone passes.
+    assert_eq!(get(Some("0.1.0")).await.unwrap().status(), 200);
+    *srv.state.min_app_version.write().unwrap() = Some((0, 10, 0));
+    let r = get(Some("0.9.9")).await.unwrap();
+    assert_eq!(r.status(), 426);
+    assert_eq!(
+        r.json::<Value>().await.unwrap(),
+        json!({ "error": "upgrade_required", "min": "0.10.0" })
+    );
+    assert_eq!(get(Some("garbage")).await.unwrap().status(), 426);
+    for ok in ["0.10.0", "v0.10.1", "1.0.0-beta.2", "0.11"] {
+        assert_eq!(get(Some(ok)).await.unwrap().status(), 200, "{ok}");
+    }
+    // Auditors and the web preview send no version.
+    let r = get(None).await.unwrap();
+    assert_eq!(r.status(), 200);
+    for (h, v) in [
+        ("cache-control", "no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("x-frame-options", "DENY"),
+    ] {
+        assert_eq!(r.headers().get(h).unwrap(), v, "{h}");
+    }
+    assert!(
+        r.headers()
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("default-src 'none'")
+    );
+
+    // security.txt only with a configured contact.
+    assert_eq!(
+        srv.http
+            .get(format!("{}/.well-known/security.txt", srv.base))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+    *srv.state.security_contact.write().unwrap() = Some("mailto:security@example.test".into());
+    let txt = srv
+        .http
+        .get(format!("{}/.well-known/security.txt", srv.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        txt.starts_with("Contact: mailto:security@example.test\nExpires: "),
+        "{txt}"
+    );
+}
+
+#[tokio::test]
+async fn operators_can_sign_an_account_out_everywhere() {
+    let srv = server().await;
+    let u = register(&srv, "ko").await;
+    let other = register(&srv, "kp").await;
+    assert_eq!(srv.get("/v1/me", &u.access).await.0, 200);
+    assert_eq!(
+        sky_server::revoke_sessions(&srv.db, Some(&u.name))
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(srv.get("/v1/me", &u.access).await.0, 401);
+    let (s, _) = refresh(&srv, &u.key, &u.refresh).await;
+    assert_ne!(s, 200);
+    // Others are untouched; the device itself stays linked and can sign in again.
+    assert_eq!(srv.get("/v1/me", &other.access).await.0, 200);
+    let (cid, nonce) = srv.challenge("login").await;
+    let sig = b64(&u.key.sign(&msg(&["login", &nonce, &u.device])).to_bytes());
+    let (s, v) = srv
+        .post(
+            "/v1/auth/session",
+            None,
+            json!({ "device_id": u.device, "challenge_id": cid, "signature": sig }),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+}

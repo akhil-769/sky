@@ -2,7 +2,19 @@
  * HTTP transport to the SKY server. JSON only, 15 s timeout, no cookies.
  * Tokens are passed in per call and never logged.
  */
+import { APP_VERSION } from '@/lib/version';
+
 export const API_BASE = (process.env.EXPO_PUBLIC_SKY_API ?? 'http://127.0.0.1:8787').replace(/\/$/, '');
+
+/**
+ * The server answers 426 `upgrade_required` when this version is below its minimum
+ * (a critical fix shipped). The root layout listens and shows the update screen.
+ */
+let onUpgrade: ((min: string | null) => void) | null = null;
+export function setUpgradeListener(f: ((min: string | null) => void) | null) { onUpgrade = f; }
+function upgradeNeeded(res: Response, data: { min?: string } | null) {
+  if (res.status === 426) onUpgrade?.(typeof data?.min === 'string' ? data.min : null);
+}
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, public retryAfter?: number) {
@@ -23,6 +35,7 @@ export async function request<T>(method: string, path: string, { body, token, he
       signal: ctl.signal,
       credentials: 'omit',
       headers: {
+        'X-Sky-App': APP_VERSION,
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...headers,
@@ -34,7 +47,8 @@ export async function request<T>(method: string, path: string, { body, token, he
   } finally {
     clearTimeout(timer);
   }
-  const data = (await res.json().catch(() => null)) as (T & { error?: string; retry_after?: number }) | null;
+  const data = (await res.json().catch(() => null)) as (T & { error?: string; retry_after?: number; min?: string }) | null;
+  upgradeNeeded(res, data);
   if (!res.ok) throw new ApiError(res.status, data?.error ?? 'error', data?.retry_after);
   return data as T;
 }
@@ -49,7 +63,7 @@ export async function requestBytes(method: 'GET' | 'POST', path: string, token: 
       method,
       signal: ctl.signal,
       credentials: 'omit',
-      headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/octet-stream' } : {}) },
+      headers: { 'X-Sky-App': APP_VERSION, Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/octet-stream' } : {}) },
       body: body as BodyInit | undefined,
     });
   } catch {
@@ -58,7 +72,8 @@ export async function requestBytes(method: 'GET' | 'POST', path: string, token: 
     clearTimeout(timer);
   }
   if (!res.ok) {
-    const data = (await res.json().catch(() => null)) as { error?: string; retry_after?: number } | null;
+    const data = (await res.json().catch(() => null)) as { error?: string; retry_after?: number; min?: string } | null;
+    upgradeNeeded(res, data);
     throw new ApiError(res.status, data?.error ?? 'error', data?.retry_after);
   }
   return new Uint8Array(await res.arrayBuffer());
@@ -70,6 +85,7 @@ export function describeError(e: unknown): string {
   if (e.offline) return 'Can’t reach the SKY server. Check your connection.';
   if (e.status === 429) return `Too many tries. Wait ${formatWait(e.retryAfter ?? 60)} and try again.`;
   switch (e.code) {
+    case 'upgrade_required': return 'This version of SKY is no longer supported. Update SKY to keep going.';
     case 'username_taken': return 'That username was just taken. Pick another.';
     case 'recovery_failed': return 'That didn’t work. Check your username, recovery key and PIN.';
     case 'wrong_pin': return 'That PIN isn’t right. Each wrong try doubles the wait.';
