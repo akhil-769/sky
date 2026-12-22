@@ -16,9 +16,10 @@ SKY_DOMAIN {
 		X-Frame-Options "DENY"
 		-Server
 	}
-	# Largest legitimate request is a 2 MiB voice-note blob.
+	# Largest legitimate request is a 16 MiB encrypted document (the server
+	# checks it again, and holds each account to a quota).
 	request_body {
-		max_size 3MB
+		max_size 17MB
 	}
 	# No compression: responses carry tokens, and compressing secrets next to
 	# attacker-influenced text enables BREACH-style attacks.

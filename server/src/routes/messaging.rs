@@ -395,7 +395,7 @@ pub async fn put_blob(
     .bind(me.account)
     .fetch_one(&mut *tx)
     .await?;
-    if used + body.len() as i64 > BLOB_QUOTA {
+    if used + body.len() as i64 > st.blob_quota.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(ApiError::Conflict("storage_full"));
     }
     let id = Uuid::new_v4();

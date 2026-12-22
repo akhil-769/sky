@@ -33,6 +33,8 @@ export type Message =
   // server last said; 0 = used up, the content is gone from SKY.
   | (Base & { kind: 'voice'; blob: string; key: string; ms: number; maxViews?: number; viewsLeft?: number })
   | (Base & { kind: 'image'; blob: string; key: string; w: number; h: number; maxViews?: number; viewsLeft?: number })
+  /** A document. maxViews 1 = open once; viewsLeft as for photos. */
+  | (Base & { kind: 'file'; blob: string; key: string; name: string; mime: string; size: number; maxViews?: number; viewsLeft?: number })
   | (Base & { kind: 'gif'; blob: string; key: string; w: number; h: number; mime: 'image/gif' | 'image/webp' })
   | (Base & { kind: 'event'; event: 'screenshot' | 'timer' | 'joined' | 'keyChange'; text: string });
 

@@ -30,6 +30,7 @@ struct Srv {
     base: String,
     http: reqwest::Client,
     db: sqlx::PgPool,
+    state: sky_server::Shared,
 }
 
 async fn server() -> Srv {
@@ -66,6 +67,7 @@ async fn server_full(
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let kept = state.clone();
     tokio::spawn(async move {
         axum::serve(
             listener,
@@ -79,6 +81,7 @@ async fn server_full(
         base: format!("http://{addr}"),
         http: reqwest::Client::new(),
         db,
+        state: kept,
     }
 }
 
@@ -2833,4 +2836,41 @@ async fn gifs_answer_not_configured_without_a_provider_key() {
         r.json::<Value>().await.unwrap()["error"],
         "gifs_not_configured"
     );
+}
+
+#[tokio::test]
+async fn attachments_up_to_16_mib_within_a_per_account_quota() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let put = |data: Vec<u8>| {
+        srv.http
+            .post(format!("{}/v1/blobs?to={}&ttl=3600", srv.base, b.name))
+            .bearer_auth(&a.access)
+            .body(data)
+            .send()
+    };
+    // A whole document fits.
+    assert_eq!(
+        put(vec![7u8; 16 * 1024 * 1024]).await.unwrap().status(),
+        200
+    );
+    // Lower the quota for this server: what A already holds counts against it.
+    srv.state.blob_quota.store(
+        16 * 1024 * 1024 + 1000,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    assert_eq!(put(vec![1u8; 900]).await.unwrap().status(), 200);
+    let full = put(vec![1u8; 200]).await.unwrap();
+    assert_eq!(full.status(), 409);
+    assert_eq!(full.json::<Value>().await.unwrap()["error"], "storage_full");
+    // B's quota is B's own.
+    let r = srv
+        .http
+        .post(format!("{}/v1/blobs?to={}&ttl=3600", srv.base, a.name))
+        .bearer_auth(&b.access)
+        .body(vec![2u8; 200])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
 }

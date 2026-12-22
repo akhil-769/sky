@@ -38,6 +38,8 @@ pub struct AppState {
     pub sealed: sealed::Issuer,
     /// GIF provider proxy; None when no provider key is configured.
     pub gifs: Option<routes::gifs::Gifs>,
+    /// Bytes of unexpired attachments one account may hold (tests lower it).
+    pub blob_quota: std::sync::atomic::AtomicI64,
 }
 
 impl AppState {
@@ -58,6 +60,7 @@ impl AppState {
     ) -> Shared {
         Arc::new(AppState {
             gifs,
+            blob_quota: std::sync::atomic::AtomicI64::new(routes::messaging::BLOB_QUOTA),
             db,
             secret,
             limiter: RateLimiter::default(),

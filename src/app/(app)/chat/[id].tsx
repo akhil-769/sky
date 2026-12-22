@@ -34,6 +34,8 @@ import { useMessenger } from '@/features/messaging/MessengerProvider';
 import { VoiceRecorder } from '@/features/media/VoiceRecorder';
 import { MessageActions, type MessageAction } from '@/features/messaging/components/MessageActions';
 import { useLock } from '@/features/lock/LockProvider';
+import { isTextMime, openDocument, pickDocument } from '@/features/media/files';
+import { strFromU8 } from '@/features/messaging/utf8';
 import { EmojiPicker } from '@/features/messaging/components/EmojiPicker';
 import { PollComposer } from '@/features/messaging/components/PollComposer';
 import { PollVotes } from '@/features/messaging/components/PollBubble';
@@ -122,6 +124,7 @@ export default function ChatScreen() {
     onReact: (m, e) => react(m, e),
     loadVoice: real ? msgr.loadVoice : undefined,
     loadImage: real ? msgr.loadImage : undefined,
+    onOpenFile: real ? (m) => openFile(m) : undefined,
     onRetry: real ? msgr.retry : undefined,
     onReplayVibe: (pat) => previewPattern(VIBE_PATTERNS.find((v) => v.id === pat)?.timings ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -292,11 +295,12 @@ export default function ChatScreen() {
     if (kind === 'voice' && real) { setRecording(true); return; }
     if (kind === 'photo' && real) { choosePhotoLimit(); return; }
     if (kind === 'camera' && real) { router.push(`/camera/${id}`); return; }
+    if (kind === 'file' && real) { chooseFileAccess(); return; }
     const info = {
       photo: { title: 'Send a photo', phase: 5, body: 'Photos work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['The system photo picker: no permission, SKY sees only the photo you pick', 'Location, camera and time details (EXIF) removed before sending', 'View once, twice, three or five times, or until it expires, counted by the server', 'Each photo gets its own key; opening one needs a ticket that lasts a minute'] },
       camera: { title: 'SKY Camera', phase: 6, body: 'SKY Camera works in real chats with your connections. Camera permission is asked only when you take a photo, with an explanation first. Say no and you can still edit a photo you pick.', points: ['Drop your SKY Self into the photo as a layer: drag, pinch, twist, flip, change mood', 'Text, doodles and stickers', 'Flattened on your phone, stripped of metadata, sent encrypted with optional view limits'] },
       voice: { title: 'Voice notes', phase: 3, body: 'Voice notes work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['Microphone permission is asked the first time you tap Voice, never before', 'Encrypted on your phone; the server stores only scrambled bytes until they expire'] },
-      file: { title: 'Files', phase: 7, body: 'PDFs and documents, end-to-end encrypted with expiring or one-time access. No permanent public links.', points: ['Anyone you send a file to can keep a copy they download. SKY can’t take it back.'] },
+      file: { title: 'Files', phase: 7, body: 'Files work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['PDFs, text, Office and OpenDocument files up to 15 MB, picked with no storage permission', 'Encrypted on your phone with a key only the chat has', 'Open once, or until the chat timer runs out; take it back with Delete for everyone', 'Anyone you send a file to can keep a copy they open. SKY can’t take that back.'] },
     }[kind];
     sheet.show(info);
   };
@@ -316,6 +320,56 @@ export default function ChatScreen() {
     ...(m.from === 'me' && m.kind === 'text' ? [{ id: 'edit', label: 'Edit', icon: 'edit' as const }] : []),
     ...(m.from === 'me' ? [{ id: 'delete', label: real ? 'Delete for everyone' : 'Delete', icon: 'trash' as const, danger: true }] : []),
   ];
+
+  const sendFile = async (once: boolean) => {
+    try {
+      const f = await pickDocument();
+      if (!f) return;
+      setPhotoBusy(true);
+      await msgr.sendFile(id, f, once);
+    } catch (e) {
+      const m = e instanceof Error ? e.message : '';
+      sheet.show({ title: 'File not sent', phase: 7, body: m === 'file_too_big' ? 'Files can be up to 15 MB.' : m === 'file_type' ? 'SKY sends PDFs, text, and Office or OpenDocument files. That file isn’t one of them (or isn’t what its name says).' : 'It couldn’t be uploaded. Check your connection and try again.' });
+    } finally { setPhotoBusy(false); }
+  };
+
+  const chooseFileAccess = () => sheet.sheet({
+    title: 'Send a file',
+    render: (close) => (
+      <View style={{ gap: 10 }}>
+        <T v="small" muted>Opens your phone’s file picker: SKY gets only the file you choose, with no storage permission. It’s encrypted on this phone with its own key before upload. PDFs, text, Office and OpenDocument files, up to 15 MB.</T>
+        <Row label="Open once" detail="Gone from SKY after they open it one time" onPress={() => { close(); setTimeout(() => sendFile(true), 350); }} />
+        <Row label="Until it expires" detail={`Can be opened until the chat timer (${ttlLabel(chat.ttlMs)}) runs out`} onPress={() => { close(); setTimeout(() => sendFile(false), 350); }} />
+        <T v="small" muted>You can take it back with “Delete for everyone”. But once they open it, their phone (or another app) may keep a copy SKY can’t remove.</T>
+      </View>
+    ),
+  });
+
+  async function showFile(m: Extract<Message, { kind: 'file' }>) {
+    const bytes = await msgr.loadFile(m);
+    if (isTextMime(m.mime)) {
+      sheet.sheet({ title: m.name, render: () => (
+        <ScrollView style={{ maxHeight: 460 }}><T selectable={false} style={{ fontFamily: fonts.body, fontSize: 14 }}>{strFromU8(bytes).slice(0, 200_000)}</T></ScrollView>
+      ) });
+      return;
+    }
+    await openDocument(bytes, m.name, m.mime);
+  }
+
+  function openFile(m: Extract<Message, { kind: 'file' }>): Promise<void> {
+    if (m.from !== 'me' && m.maxViews === 1) {
+      return new Promise((resolve) => sheet.sheet({
+        title: 'Open once?',
+        render: (close) => (
+          <View style={{ gap: 12 }}>
+            <T muted>“{m.name}” can be opened one time. After that it’s gone from SKY.{isTextMime(m.mime) ? '' : ' It opens in your phone’s viewer, which may keep its own copy.'}</T>
+            <Button label="Open now" full onPress={() => { close(); showFile(m).then(resolve, () => resolve()); }} />
+          </View>
+        ),
+      }));
+    }
+    return showFile(m);
+  }
 
   const enter = (m: Message) => {
     if (!effects || reduceMotion || m.sentAt < mountedAt || m.from !== 'me') return undefined;
