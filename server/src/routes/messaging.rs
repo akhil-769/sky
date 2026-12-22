@@ -27,7 +27,11 @@ use crate::{Shared, username};
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
 pub const MAX_ENVELOPE: usize = 64 * 1024;
-pub const MAX_BLOB: usize = 2 * 1024 * 1024;
+/// One attachment (photos and voice notes are far smaller; files use the room).
+pub const MAX_BLOB: usize = 16 * 1024 * 1024;
+/// All of one account's unexpired attachments together: the bigger single limit can't
+/// be used to fill the server.
+pub const BLOB_QUOTA: i64 = 200 * 1024 * 1024;
 /// Message timers: 5 seconds to 7 days, matching the app's custom timer range.
 pub const TTL_MIN: i64 = 5;
 pub const TTL_MAX: i64 = 7 * 24 * 3600;
@@ -385,6 +389,15 @@ pub async fn put_blob(
     let mut tx = db::begin_as(&st.db, me.account).await?;
     // My own devices too (history transfer to a newly linked phone).
     let (peer, _) = peer_or_self(&mut tx, me.account, &q.to).await?;
+    let used: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(octet_length(data)), 0)::bigint FROM blobs WHERE owner = $1 AND expires_at > now()",
+    )
+    .bind(me.account)
+    .fetch_one(&mut *tx)
+    .await?;
+    if used + body.len() as i64 > BLOB_QUOTA {
+        return Err(ApiError::Conflict("storage_full"));
+    }
     let id = Uuid::new_v4();
     sqlx::query("INSERT INTO blobs (id, owner, recipient, data, expires_at, max_views) VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6)")
         .bind(id)

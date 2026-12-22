@@ -1,3 +1,5 @@
+import type { Space } from '@/features/lock/lockKeys';
+import type { VaultItem } from '@/features/lock/sealedSpace';
 import type { AvatarConfig } from '@/features/avatar/config';
 import type { GhostPrefs } from '@/features/ghost/policy';
 import type { Chat, ContactId, Message } from '@/features/messaging/types';
@@ -75,11 +77,18 @@ export type State = {
   requests: MessageRequest[];
   groupInvites: GroupInvite[];
   blocked: { id: string; username: string }[];
-  vault: { notes: VaultNote[] };
+  /** The open space's Vault (real or decoy); empty while locked. */
+  vault: { items: VaultItem[] };
   savedLooks: AvatarConfig[];
   /** Sticker library on this phone: recently sent and favourites. */
   stickerLib: { recent: StickerRef[]; favs: StickerRef[] };
   lastVibeAt: Record<ContactId, number>;
-  /** PROTOTYPE session flags for the UI-only lock screens. Phase 7 replaces these with real key unlocks. */
-  unlocked: { lockedChats: boolean; vault: boolean };
+  /**
+   * Chat lock, Vault and decoy PIN (src/features/lock). `open`: which space is
+   * unlocked and loaded into memory (its locked chats and Vault). `mode`: what the
+   * whole app shows; 'decoy' after the decoy PIN at the app lock screen.
+   * `lockedIds`: which chats are locked, and in which space (saved, so arrivals
+   * for a locked chat are sealed away instead of opening a new chat).
+   */
+  lock: { open: Space | null; mode: Space; lockedIds: Record<string, Space>; appLocked: boolean };
 };

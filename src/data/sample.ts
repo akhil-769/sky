@@ -7,6 +7,7 @@ import type { Chat, Message } from '@/features/messaging/types';
 import { DEFAULT_TTL_MS } from '@/features/messaging/expiry';
 import { HOUR, MINUTE } from '@/lib/time';
 import type { Contact, GroupInvite, MessageRequest, VaultNote } from '@/state/types';
+import type { VaultItem } from '@/features/lock/sealedSpace';
 
 const av = (p: Partial<AvatarConfig>): AvatarConfig => ({ ...DEFAULT_AVATAR, ...p, accessories: { ...DEFAULT_AVATAR.accessories, ...p.accessories } });
 
@@ -50,7 +51,7 @@ export function sampleChats(): Record<string, Chat> {
       description: 'post-midnight food committee', personality: 'nightbloom', admins: ['me'], unread: 5 }),
     baseChat({ id: 'ch_mira', kind: 'direct', members: ['c_mira'], personality: 'dreamy', font: 'dancing' }),
     baseChat({ id: 'ch_sam', kind: 'direct', members: ['c_sam'], personality: 'sunset', font: 'playfair', ttlMs: HOUR }),
-    baseChat({ id: 'ch_jun', kind: 'direct', members: ['c_jun'], personality: 'cyber', locked: true }),
+    baseChat({ id: 'ch_jun', kind: 'direct', members: ['c_jun'], personality: 'cyber' }),
   ];
   return Object.fromEntries(list.map((c) => [c.id, c]));
 }
@@ -97,7 +98,7 @@ export function sampleMessages(now: number): Record<string, Message[]> {
     ],
     ch_jun: [
       { id: id(), chatId: 'ch_jun', from: 'c_jun', sentAt: t(200), ttlMs: T, kind: 'text', text: 'the surprise party plan. don’t let Dev see this' },
-      { id: id(), chatId: 'ch_jun', from: 'me', sentAt: t(190), ttlMs: T, kind: 'text', text: 'locked chat. we’re fine' },
+      { id: id(), chatId: 'ch_jun', from: 'me', sentAt: t(190), ttlMs: T, kind: 'text', text: 'say less. i’ll lock this chat later' },
     ],
   };
 }
@@ -119,3 +120,6 @@ export const sampleNotes = (now: number): VaultNote[] => [
   { id: 'n1', title: 'gift ideas', body: 'Alex: in-ear monitors\nMira: 120 film, the expensive kind', createdAt: now - 48 * HOUR },
   { id: 'n2', title: 'lyrics draft — "static"', body: 'we talk in timers / every word on a fuse', createdAt: now - 5 * HOUR },
 ];
+
+/** Starter notes for a new decoy Vault: ordinary, harmless content. */
+export const decoyNotes = (now: number): VaultItem[] => sampleNotes(now).map((n) => ({ ...n, kind: 'note' as const }));

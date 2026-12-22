@@ -33,6 +33,7 @@ import { MINUTE } from '@/lib/time';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
 import { VoiceRecorder } from '@/features/media/VoiceRecorder';
 import { MessageActions, type MessageAction } from '@/features/messaging/components/MessageActions';
+import { useLock } from '@/features/lock/LockProvider';
 import { EmojiPicker } from '@/features/messaging/components/EmojiPicker';
 import { PollComposer } from '@/features/messaging/components/PollComposer';
 import { PollVotes } from '@/features/messaging/components/PollBubble';
@@ -66,6 +67,7 @@ export default function ChatScreen() {
   const focused = useRef(false);
   useFocusEffect(useCallback(() => { focused.current = true; return () => { focused.current = false; }; }, []));
   const msgr = useMessenger();
+  const lock = useLock();
   const real = !!chat?.peer;
   useScreenshotDetection(() => { if (real && focused.current) msgr.reportScreenshot(id, 'chat'); });
   const [mountedAt] = useState(() => Date.now());
@@ -233,8 +235,12 @@ export default function ChatScreen() {
         <Row label="Disappearing timer" detail={`${ttlLabel(chat.ttlMs)} from when each message is sent`} onPress={() => { close(); setTimeout(openTimer, 350); }} />
         {!isGroup && contact ? <Row label="Private alias" detail={contact.alias ? `You call them “${contact.alias}”` : 'Rename them just for you'} onPress={() => { close(); setTimeout(openAlias, 350); }} /> : null}
         {!isGroup && !real ? <Row label="Send a VIBE" detail="A real buzz on their phone (Phase 8)" onPress={() => { close(); router.push(`/vibe/${id}`); }} /> : null}
-        <Row label={chat.locked ? 'Unlock chat' : 'Lock chat'} detail={chat.locked ? 'Show in your inbox again' : 'Hide from inbox; open with PIN'} onPress={() => {
-          a.patchChat(id, { locked: !chat.locked }); close(); if (!chat.locked) router.replace('/chats');
+        <Row label={chat.locked ? 'Move back to inbox' : 'Lock chat'} detail={chat.locked ? 'Unlocked and shown in your inbox again' : 'Sealed with your PIN and hidden from your inbox'} onPress={async () => {
+          close();
+          if (chat.locked) { lock.unlockChat(id); return; }
+          const r = await lock.lockChat(id);
+          if (r === 'needs_pin') router.push('/lock-settings');
+          else router.replace('/chats');
         }} />
         <Row label={chat.muted ? 'Unmute' : 'Mute'} onPress={() => { if (real) msgr.savePrefs(id, { muted: !chat.muted }); else a.patchChat(id, { muted: !chat.muted }); close(); }} detail={chat.muted ? 'Muted: no alerts from this chat' : 'Alerts on'} right={<Tag kind={chat.muted ? 'prototype' : 'live'} text={chat.muted ? 'Muted' : 'Alerts on'} />} />
         {real && chat.peer

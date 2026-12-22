@@ -13,8 +13,10 @@ import { freshGhostPrefs, type GhostPrefs } from '@/features/ghost/policy';
 import { applyReaction, applyVote, reactionOf, toggleChoice } from '@/features/messaging/reactions';
 import { DEFAULT_TTL_MS, pruneExpired, ttlLabel } from '@/features/messaging/expiry';
 import type { Chat, Message, MessageStatus, Sender } from '@/features/messaging/types';
-import { sampleChats, sampleContacts, sampleInvites, sampleMessages, sampleNotes, sampleRequests } from '@/data/sample';
-import type { Contact, Me, Settings, State, StickerRef, VaultNote } from './types';
+import { sampleChats, sampleContacts, sampleInvites, sampleMessages, sampleRequests } from '@/data/sample';
+import type { Contact, Me, Settings, State, StickerRef } from './types';
+import type { Space } from '@/features/lock/lockKeys';
+import type { SpaceContent, VaultItem } from '@/features/lock/sealedSpace';
 import { mergeSnapshot, type Snapshot } from './persist';
 
 /** Real (server-backed) peers use their username in both ids, e.g. `u_mira.k`. */
@@ -42,11 +44,11 @@ export function initialState(): State {
     requests: sampleRequests(now),
     groupInvites: sampleInvites(now),
     blocked: [],
-    vault: { notes: sampleNotes(now) },
+    vault: { items: [] },
     savedLooks: [],
     stickerLib: { recent: [], favs: [] },
     lastVibeAt: {},
-    unlocked: { lockedChats: false, vault: false },
+    lock: { open: null, mode: 'real', lockedIds: {}, appLocked: false },
   };
 }
 
@@ -196,7 +198,8 @@ function makeActions(set: Set) {
     ensurePeerChat: (username: string) =>
       set((s) => {
         const id = peerId(username);
-        if (s.chats[id]) return s;
+        // A locked chat that's sealed away is never recreated in the inbox.
+        if (s.chats[id] || s.lock.lockedIds[id]) return s;
         const chat: Chat = { id, kind: 'direct', peer: username, members: [id], ttlMs: DEFAULT_TTL_MS, personality: 'nightbloom', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 0 };
         return { ...s, chats: { ...s.chats, [id]: chat }, messages: { ...s.messages, [id]: s.messages[id] ?? [] } };
       }),
@@ -272,11 +275,49 @@ function makeActions(set: Set) {
     saveLook: (avatar: AvatarConfig) => set((s) => ({ ...s, savedLooks: [avatar, ...s.savedLooks].slice(0, 6) })),
     deleteLook: (i: number) => set((s) => ({ ...s, savedLooks: s.savedLooks.filter((_, j) => j !== i) })),
 
-    // ---- vault & locks (PROTOTYPE) ----
-    addNote: (title: string, body: string) =>
-      set((s) => ({ ...s, vault: { notes: [{ id: localId('n'), title, body, createdAt: Date.now() } as VaultNote, ...s.vault.notes] } })),
-    deleteNote: (id: string) => set((s) => ({ ...s, vault: { notes: s.vault.notes.filter((n) => n.id !== id) } })),
-    setUnlocked: (key: keyof State['unlocked'], value: boolean) => set((s) => ({ ...s, unlocked: { ...s.unlocked, [key]: value } })),
+    // ---- chat lock, Vault, decoy (src/features/lock) ----
+    /** A space was unlocked: bring its locked chats and Vault into memory. */
+    spaceOpened: (space: Space, c: SpaceContent) =>
+      set((s) => {
+        const chats = { ...s.chats };
+        const messages = { ...s.messages };
+        const lockedIds = { ...s.lock.lockedIds };
+        for (const ch of c.chats) { chats[ch.id] = { ...ch, locked: true }; lockedIds[ch.id] = space; messages[ch.id] = c.messages[ch.id] ?? []; }
+        return { ...s, chats, messages, vault: { items: c.vault }, lock: { ...s.lock, open: space, lockedIds } };
+      }),
+    /** The space was sealed again: its chats and Vault leave memory. */
+    spaceClosed: () =>
+      set((s) => {
+        if (!s.lock.open) return s;
+        const chats = { ...s.chats };
+        const messages = { ...s.messages };
+        for (const [id, sp] of Object.entries(s.lock.lockedIds)) if (sp === s.lock.open) { delete chats[id]; delete messages[id]; }
+        return { ...s, chats, messages, vault: { items: [] }, lock: { ...s.lock, open: null } };
+      }),
+    /** Lock a chat into a space. If that space isn't open, the caller has already sealed it, so it leaves memory. */
+    lockChat: (chatId: string, space: Space) =>
+      set((s) => {
+        const chat = s.chats[chatId];
+        if (!chat) return s;
+        const lock = { ...s.lock, lockedIds: { ...s.lock.lockedIds, [chatId]: space } };
+        if (s.lock.open === space) return { ...s, chats: { ...s.chats, [chatId]: { ...chat, locked: true } }, lock };
+        const chats = { ...s.chats }; delete chats[chatId];
+        const messages = { ...s.messages }; delete messages[chatId];
+        return { ...s, chats, messages, lock };
+      }),
+    /** Back to the inbox (the space is open, so the chat is in memory). */
+    unlockChat: (chatId: string) =>
+      set((s) => {
+        const lockedIds = { ...s.lock.lockedIds }; delete lockedIds[chatId];
+        const chat = s.chats[chatId];
+        return { ...s, chats: chat ? { ...s.chats, [chatId]: { ...chat, locked: false } } : s.chats, lock: { ...s.lock, lockedIds } };
+      }),
+    setLockMode: (mode: Space) => set((s) => ({ ...s, lock: { ...s.lock, mode } })),
+    setAppLocked: (appLocked: boolean) => set((s) => ({ ...s, lock: { ...s.lock, appLocked } })),
+    addVaultItem: (item: VaultItem) => set((s) => (s.lock.open ? { ...s, vault: { items: [item, ...s.vault.items] } } : s)),
+    updateVaultItem: (id: string, patch: { title?: string; body?: string }) =>
+      set((s) => ({ ...s, vault: { items: s.vault.items.map((v) => (v.id === id ? { ...v, ...patch } as VaultItem : v)) } })),
+    deleteVaultItem: (id: string) => set((s) => ({ ...s, vault: { items: s.vault.items.filter((v) => v.id !== id) } })),
   };
 }
 
@@ -284,6 +325,33 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 export type Actions = ReturnType<typeof makeActions>;
 
 const StateCtx = createContext<State | null>(null);
+const RawStateCtx = createContext<State | null>(null);
+
+/**
+ * What the screens see after the decoy PIN: demo chats and the decoy space only.
+ * Real chats, real contacts, requests and invites aren't in it at all, so no screen
+ * can show them by mistake. (They're still in memory and still receive messages:
+ * decoy mode protects against someone looking at the screen, not against forensics.)
+ */
+export function decoyView(s: State): State {
+  const chats: State['chats'] = {};
+  const messages: State['messages'] = {};
+  for (const c of Object.values(s.chats)) {
+    const sp = s.lock.lockedIds[c.id];
+    if (sp === 'real' || (!sp && c.peer)) continue;
+    chats[c.id] = c;
+    messages[c.id] = s.messages[c.id] ?? [];
+  }
+  const contacts: State['contacts'] = {};
+  for (const c of Object.values(s.contacts)) if (c.id !== peerId(c.username)) contacts[c.id] = c;
+  const lockedIds: Record<string, Space> = {};
+  for (const [id, sp] of Object.entries(s.lock.lockedIds)) if (sp === 'decoy') lockedIds[id] = sp;
+  return {
+    ...s, chats, messages, contacts, requests: [], groupInvites: [], blocked: [],
+    vault: s.lock.open === 'decoy' ? s.vault : { items: [] },
+    lock: { ...s.lock, open: s.lock.open === 'decoy' ? 'decoy' : null, lockedIds },
+  };
+}
 const ActionsCtx = createContext<Actions | null>(null);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
@@ -312,16 +380,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return () => { if (tick.current) clearInterval(tick.current); };
   }, []);
 
+  const shown = useMemo(() => (state.lock.mode === 'decoy' ? decoyView(state) : state), [state]);
   return (
     <ActionsCtx.Provider value={actions}>
-      <StateCtx.Provider value={state}>{children}</StateCtx.Provider>
+      <RawStateCtx.Provider value={state}>
+        <StateCtx.Provider value={shown}>{children}</StateCtx.Provider>
+      </RawStateCtx.Provider>
     </ActionsCtx.Provider>
   );
 }
 
+/** What the screens show (the decoy view after the decoy PIN). */
 export function useAppState(): State {
   const s = useContext(StateCtx);
   if (!s) throw new Error('useAppState outside StoreProvider');
+  return s;
+}
+
+/** Everything, for the messenger, persistence and the lock itself. Never for display. */
+export function useRawAppState(): State {
+  const s = useContext(RawStateCtx);
+  if (!s) throw new Error('useRawAppState outside StoreProvider');
   return s;
 }
 export function useActions(): Actions {

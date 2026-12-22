@@ -13,6 +13,7 @@ import { radius } from '@/ui/theme/tokens';
 import { useActions, useAppState } from '@/state/store';
 import type { AutoDelete } from '@/state/types';
 import { useSkyApi } from '@/features/identity/api';
+import { useLock } from '@/features/lock/LockProvider';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
 import { BlockedSheet, LeaveSheet, RegistrationLockSheet } from '@/features/identity/AccountSheets';
 
@@ -28,6 +29,24 @@ export default function Settings() {
     api.updateMe({ discoverable }).catch(() => a.updateSettings({ discoverable: !discoverable }));
   };
   const planned = (title: string, phase: number, body: string, points?: string[]) => () => sheet.show({ title, phase, body, points });
+  const lock = useLock();
+
+  // Decoy view: only harmless settings. No account, security or sign-out controls.
+  if (s.lock.mode === 'decoy') {
+    return (
+      <Screen bottomInset={90}>
+        <T v="mega" style={{ marginTop: 8 }}>Settings</T>
+        <SectionLabel n="01">Appearance</SectionLabel>
+        <Row label="Theme, text size, motion" detail={APP_THEMES[s.settings.theme].name} onPress={() => router.push('/appearance')} />
+        <SectionLabel n="02">Storage</SectionLabel>
+        <Row label="SKY Vault" detail="Notes, images, documents" onPress={() => router.push('/vault')} />
+        <SectionLabel n="03">Permissions</SectionLabel>
+        <Row label="Every permission, explained" detail="Nothing granted. Nothing requested." onPress={() => router.push('/permissions')} />
+        <SectionLabel n="04">Lock</SectionLabel>
+        <Row label="Lock SKY now" onPress={() => { lock.close().catch(() => {}); a.setAppLocked(true); }} />
+      </Screen>
+    );
+  }
 
   return (
     <Screen bottomInset={90}>
@@ -79,10 +98,10 @@ export default function Settings() {
       <Row label="Network Protection" detail="Tor or a proxy · off by default" onPress={planned('Network Protection', 7, 'Route SKY through Tor (Arti/Orbot on Android) or your own SOCKS5/HTTPS proxy. It hides your IP address from SKY’s servers.', ['Slower delivery and delayed push notifications', 'iOS has limits on system-wide Tor', 'Not complete anonymity. Nothing is.'])} />
 
       <SectionLabel n="03">Security</SectionLabel>
-      <Row label="Locked chats" detail="PIN or biometrics" onPress={() => router.push('/locked')} />
-      <Row label="Decoy PIN" detail="Opens a harmless decoy inbox" onPress={planned('Decoy PIN', 7, 'A second PIN opens a believable decoy inbox and Vault. Your real data stays encrypted under keys the decoy PIN can’t unlock.', ['Protects you socially, not against forensic analysis of the phone'])} />
-      <Row label="Linked devices" detail="This phone only" onPress={planned('Linked devices', 4, 'Link a tablet or desktop by scanning its QR with this phone. Each device has its own keys; contacts see a security notice. Remove any device instantly.')} />
-      <Row label="Safety numbers" detail="Verify contacts’ keys" onPress={planned('Safety numbers', 4, 'Compare numbers or scan codes in person. A key change shows a warning you can’t dismiss without looking. Backed by a key transparency log (Phase 10).')} />
+      <Row label="Chat lock, app lock & Vault PIN" detail={lock.hasPin ? `On${lock.settings.appLock ? ' · SKY locks itself' : ''}${lock.settings.biometric ? ' · biometrics' : ''}` : 'Off · set a PIN'} tag={lock.hasPin ? <Tag kind="live" text="On" /> : undefined} onPress={() => router.push('/lock-settings')} />
+      <Row label="Locked chats" detail="Sealed with your PIN, hidden from the inbox" onPress={() => router.push('/locked')} />
+      <Row label="Decoy PIN" detail={lock.hasPin ? 'Opens a harmless decoy Vault and inbox' : 'Set a PIN first'} onPress={() => router.push('/lock-settings')} />
+      <Row label="Safety numbers" detail="In each chat’s ••• menu: compare 60 digits or scan" onPress={planned('Safety numbers', 4, 'Open a chat, tap ••• and choose “Verify safety number”. Compare 60 digits or scan each other’s code. A key change shows a warning you can’t dismiss without looking. A key transparency log comes in Phase 10.')} />
       <Row label="Security alerts" detail={alerts ? `${alerts} new · devices added or removed, restores` : 'New device, removal, restore'} tag={<Tag kind="live" text={alerts ? `${alerts} new` : undefined} />} onPress={() => router.push('/devices')} />
 
       <SectionLabel n="04">Appearance</SectionLabel>
@@ -100,8 +119,8 @@ export default function Settings() {
       <Row label="Delete account" detail="Erase everything on SKY’s server" onPress={() => sheet.sheet({ title: 'Delete your account?', render: (close) => <LeaveSheet kind="delete" close={close} /> })} />
 
       <View style={{ marginTop: 30, gap: 4 }}>
-        <T v="label" muted>SKY · v0.2.0 · Phase 2</T>
-        <T v="small" muted>Accounts, device keys and connections are real. Chats are still a local prototype and aren’t encrypted or sent yet. See docs/PHASES.md.</T>
+        <T v="label" muted>SKY · v0.7.0 · Phase 7</T>
+        <T v="small" muted>Real chats with your connections are end-to-end encrypted with the Signal protocol. Demo chats are marked “Prototype”. See docs/PHASES.md.</T>
       </View>
     </Screen>
   );

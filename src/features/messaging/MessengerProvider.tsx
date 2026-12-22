@@ -42,7 +42,7 @@ import { std } from '@/features/security/signal/bridge';
 import { nativeSignalCore } from '@/features/security/signal/nativeCore';
 import { approveLink } from '@/features/identity/linkDevice';
 import { KEYS, getSecure } from '@/storage/secure';
-import { peerId, useActions, useAppState } from '@/state/store';
+import { peerId, useActions, useRawAppState } from '@/state/store';
 import type { State } from '@/state/types';
 import { packVoice, unpackVoice } from '@/features/media/packing';
 import { decodeWire, encodeWire, type Effect, type ViewLimit, type Wire, type WireBody } from './protocol';
@@ -51,6 +51,8 @@ import { fetchBlob, revokeBlob, uploadBlob } from '@/features/media/blobAccess';
 import { forget, forgetAll, keepOnly } from '@/features/media/mediaMemory';
 import { fetchGif, sniffAnimated, type GifResult } from '@/features/media/gifs';
 import { isJpeg } from '@/features/media/jpegClean';
+import { useLock } from '@/features/lock/LockProvider';
+import type { Stashed } from '@/features/lock/sealedSpace';
 import type { PreparedPhoto } from '@/features/media/photo';
 import { SealedSender, pinnedTrustRoot } from './sealedSender';
 import { SentLog, remainingTtl } from './sentLog';
@@ -126,7 +128,8 @@ const newId = () => b64url(secureRandomBytes(16));
 
 export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const session = useSession();
-  const state = useAppState();
+  const lock = useLock();
+  const state = useRawAppState();
   const a = useActions();
   const [status, setStatus] = useState<RelayStatus>('offline');
   const [typing, setTypingMap] = useState<Record<string, number>>({});
@@ -582,6 +585,13 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       // Kinds must agree both ways: read receipts travel only as receipts, so the server's
       // Ghost Mode check can't be skipped by sending one as an ordinary (or sealed) message.
       if ((e.kind === 'receipt') !== (w.t === 'read')) return;
+      // A locked chat that's sealed away: seal this too, and replay it when the chat is opened.
+      const target = r.from === me ? (w.t === 'sync' ? peerId(w.to) : null) : w.t === 'ak' || w.t === 'retry' ? null : peerId(r.from);
+      if (target && lock.isSealed(target) && (r.from === me ? await isConnection((w as { to: string }).to) : true)) {
+        await lock.stash({ chatId: target, from: r.from, sentAt: e.sent_at, expiresAt: e.expires_at, w, mine: r.from === me });
+        if (r.from !== me && r.sealed && w.t === 'msg') queueDelivered(r.from, w.id);
+        return;
+      }
       if (r.from === me) {
         noOtherDevices.current = false; // evidently I have another device
         if (w.t === 'sync' && (await isConnection(w.to))) applySync(w, e.sent_at, e.expires_at);
@@ -607,7 +617,19 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       // Undeliverable junk shouldn't sit in the queue; what we couldn't try yet stays.
       if (!keep) ack(e.id);
     }
-  }, [a, ack, apply, applySync, askRetry, getSignal, queueDelivered, refreshConnections, resendFor, shareKey]);
+  }, [a, ack, apply, applySync, askRetry, getSignal, lock, queueDelivered, refreshConnections, resendFor, shareKey]);
+
+  // Replay what arrived for a locked chat while it was sealed, once it's opened.
+  useEffect(() => {
+    lock.setReplayer((list: Stashed[]) => {
+      for (const s of list) {
+        if (s.mine) { if (s.w.t === 'sync') applySync(s.w, s.sentAt, s.expiresAt); continue; }
+        if (s.w.t === 'dlv') a.setStatus(s.chatId, s.w.ids, 'delivered');
+        else apply(s.from, s.sentAt, s.expiresAt, s.w);
+      }
+    });
+    return () => lock.setReplayer(null);
+  }, [a, apply, applySync, lock]);
 
   const drain = useCallback(async () => {
     const r = await call<{ envelopes: Envelope[] }>('GET', '/v1/messages');

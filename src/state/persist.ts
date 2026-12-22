@@ -23,13 +23,16 @@ export type Snapshot = {
   messages: Record<string, Message[]>;
   savedLooks: AvatarConfig[];
   stickerLib?: State['stickerLib'];
+  /** Which chats are locked, and in which space. Their content is sealed elsewhere (features/lock). */
+  lockedIds?: Record<string, 'real' | 'decoy'>;
 };
 
 const isReal = (c: Chat) => !!c.peer;
 const realContact = (c: Contact) => c.id.startsWith('u_');
 
 export function takeSnapshot(s: State, now: number): Snapshot {
-  const chats = Object.values(s.chats).filter(isReal);
+  // Locked chats never go into the database in the clear: they're sealed in their space.
+  const chats = Object.values(s.chats).filter((c) => isReal(c) && !s.lock.lockedIds[c.id]);
   const messages: Record<string, Message[]> = {};
   for (const c of chats) {
     // A send still in flight is saved as failed, so after a restart it can be retried.
@@ -39,6 +42,7 @@ export function takeSnapshot(s: State, now: number): Snapshot {
   return {
     v: SNAPSHOT_VERSION, settings: s.settings, ghost: s.ghost,
     contacts: Object.values(s.contacts).filter(realContact), chats, messages, savedLooks: s.savedLooks, stickerLib: s.stickerLib,
+    lockedIds: s.lock.lockedIds,
   };
 }
 
@@ -111,7 +115,9 @@ export function mergeSnapshot(s: State, snap: Snapshot, now: number): State {
     const merged = [...saved.filter((m) => !ids.has(m.id)), ...live].sort((a, b) => a.sentAt - b.sentAt);
     messages[chatId] = pruneExpired(merged, now);
   }
-  return { ...s, settings: { ...s.settings, ...snap.settings }, ghost: snap.ghost ?? s.ghost, contacts, chats, messages, savedLooks: snap.savedLooks ?? s.savedLooks, stickerLib: cleanLib(snap.stickerLib) ?? s.stickerLib };
+  const lockedIds: Record<string, 'real' | 'decoy'> = { ...s.lock.lockedIds };
+  for (const [id, sp] of Object.entries(snap.lockedIds ?? {})) if (sp === 'real' || sp === 'decoy') { lockedIds[id] = sp; if (!s.lock.open) { delete chats[id]; delete messages[id]; } }
+  return { ...s, settings: { ...s.settings, ...snap.settings }, ghost: snap.ghost ?? s.ghost, contacts, chats, messages, savedLooks: snap.savedLooks ?? s.savedLooks, stickerLib: cleanLib(snap.stickerLib) ?? s.stickerLib, lock: { ...s.lock, lockedIds } };
 }
 
 const MAX_LIB = 12;

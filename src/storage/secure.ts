@@ -29,7 +29,37 @@ export const KEYS = {
   dbKey: 'sky.db.key',
   /** Phase 3 interim key; still wiped on sign-out from phones that had one. */
   kxSecret: 'sky.kx.secret',
+  /** Chat lock / Vault / decoy: wrapped space keys (no PIN, no PIN hash). */
+  lockRecord: 'sky.lock.record',
+  /** Wrong-PIN count and lockout time. */
+  lockAttempts: 'sky.lock.attempts',
+  /** App lock, auto-lock, biometrics on/off, wipe-after choice. */
+  lockSettings: 'sky.lock.settings',
 } as const;
+
+/**
+ * The real space's secret key, for biometric unlock. Stored with
+ * requireAuthentication: the keystore releases it only after Face ID / fingerprint,
+ * and the system invalidates it when new biometrics are enrolled (it then reads as
+ * null and SKY asks for the PIN). Never used for the decoy space.
+ */
+const BIO_KEY = 'sky.lock.bio';
+const BIO_OPTS: SecureStore.SecureStoreOptions = { requireAuthentication: true, authenticationPrompt: 'Unlock SKY', keychainAccessible: SecureStore.WHEN_PASSCODE_SET_THIS_DEVICE_ONLY };
+
+export function biometricsAvailable(): boolean {
+  try { return native && SecureStore.canUseBiometricAuthentication(); } catch { return false; }
+}
+export const setBioSecret = (v: string) => (native ? SecureStore.setItemAsync(BIO_KEY, v, BIO_OPTS) : Promise.resolve());
+/** Null if cancelled, unavailable or invalidated by new biometrics. */
+export async function getBioSecret(): Promise<string | null> {
+  if (!native) return null;
+  try { return await SecureStore.getItemAsync(BIO_KEY, BIO_OPTS); } catch { return null; }
+}
+export async function deleteBioSecret(): Promise<void> {
+  if (!native) return;
+  await SecureStore.deleteItemAsync(BIO_KEY, BIO_OPTS).catch(() => {});
+  await SecureStore.deleteItemAsync(BIO_KEY, OPTS).catch(() => {});
+}
 
 export const persistsAcrossLaunches = native;
 
@@ -48,5 +78,6 @@ export async function deleteSecure(key: string): Promise<void> {
 }
 
 export async function wipeIdentity(): Promise<void> {
+  await deleteBioSecret();
   await Promise.all(Object.values(KEYS).map((k) => deleteSecure(k)));
 }

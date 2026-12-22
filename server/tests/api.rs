@@ -1643,7 +1643,7 @@ async fn encrypted_blobs_reach_only_the_two_parties() {
         "strangers can't receive"
     );
     assert_eq!(
-        put(b.name.clone(), vec![0u8; 2 * 1024 * 1024 + 1])
+        put(b.name.clone(), vec![0u8; 16 * 1024 * 1024 + 1])
             .await
             .unwrap()
             .status(),

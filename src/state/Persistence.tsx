@@ -10,14 +10,14 @@ import { useSession } from '@/features/identity/session';
 import { strFromU8, strToU8 } from '@/features/messaging/utf8';
 import { encryptedDbAvailable, openEncryptedDb } from '@/storage/encryptedDb';
 import { parseSnapshot, takeSnapshot } from './persist';
-import { useActions, useAppState } from './store';
+import { useActions, useRawAppState } from './store';
 
 const KEY = 'app_state';
 const SAVE_AFTER_MS = 800;
 
 export function Persistence() {
   const { status } = useSession();
-  const state = useAppState();
+  const state = useRawAppState();
   const a = useActions();
   const loaded = useRef(false);
   const latest = useRef(state);

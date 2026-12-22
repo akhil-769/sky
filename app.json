@@ -53,7 +53,7 @@
       [
         "expo-secure-store",
         {
-          "faceIDPermission": false
+          "faceIDPermission": "SKY uses Face ID only if you turn on biometric unlock for locked chats and the Vault."
         }
       ],
       [

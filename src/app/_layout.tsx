@@ -22,6 +22,8 @@ import { StoreProvider } from '@/state/store';
 import { SessionProvider, useSession } from '@/features/identity/session';
 import { SessionBridge } from '@/features/identity/SessionBridge';
 import { Persistence } from '@/state/Persistence';
+import { LockProvider } from '@/features/lock/LockProvider';
+import { AppLockGate } from '@/features/lock/AppLockGate';
 import { ThemeProvider, useTheme } from '@/ui/theme/ThemeProvider';
 import { SheetProvider } from '@/ui/components/PhaseSheet';
 import { MessengerProvider } from '@/features/messaging/MessengerProvider';
@@ -42,6 +44,7 @@ export default function RootLayout() {
           <StoreProvider>
             <SessionBridge />
             <Persistence />
+            <LockProvider>
             <MessengerProvider>
               <ThemeProvider>
                 <SheetProvider>
@@ -49,6 +52,7 @@ export default function RootLayout() {
                 </SheetProvider>
               </ThemeProvider>
             </MessengerProvider>
+            </LockProvider>
           </StoreProvider>
         </SessionProvider>
       </SafeAreaProvider>
@@ -66,6 +70,7 @@ function RootStack() {
   if (status === 'loading') return null;
   const onboarded = status === 'signedIn';
   return (
+    <>
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg }, animation: reduceMotion ? 'none' : 'fade' }}>
       <Stack.Screen name="index" />
       <Stack.Protected guard={!onboarded}>
@@ -75,5 +80,7 @@ function RootStack() {
         <Stack.Screen name="(app)" />
       </Stack.Protected>
     </Stack>
+    {onboarded ? <AppLockGate /> : null}
+    </>
   );
 }
