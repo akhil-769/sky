@@ -123,7 +123,6 @@ async fn delivery_targets(tx: &mut Tx, group: Uuid) -> ApiResult<Vec<(Uuid, Uuid
 /// This device may post to the group: it is a leaf, its account is on the roster.
 async fn require_leaf(tx: &mut Tx, group: Uuid, me: &Authed) -> ApiResult<()> {
     require_member(tx, group, me.account).await?;
-    db::elevate(tx).await?;
     let leaf: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM group_devices WHERE group_id = $1 AND device_id = $2)",
     )
@@ -575,8 +574,8 @@ pub async fn create(
 
 /// My groups, invites waiting for me, and my join requests waiting for approval.
 pub async fn list(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> {
+    // Not elevated: members read their groups under RLS (migration 0013).
     let mut tx = db::begin_as(&st.db, me.account).await?;
-    db::elevate(&mut tx).await?;
     type G = (Uuid, String, i64, Option<i32>, bool, i64);
     let groups: Vec<G> = sqlx::query_as(
         "SELECT g.id, gm.role, g.epoch, g.timer_s, g.approval,
@@ -618,7 +617,7 @@ pub async fn get(
 ) -> ApiResult<Json<Value>> {
     let mut tx = db::begin_as(&st.db, me.account).await?;
     let role = require_member(&mut tx, group, me.account).await?;
-    db::elevate(&mut tx).await?;
+    // Not elevated: the roster comes through member-read RLS and sky_group_devices().
     let (epoch, timer, approval): (i64, Option<i32>, bool) =
         sqlx::query_as("SELECT epoch, timer_s, approval FROM groups WHERE id = $1")
             .bind(group)
@@ -633,21 +632,16 @@ pub async fn get(
     .await?;
     // Live devices of members, and whether each is a leaf of the MLS tree.
     let devices: Vec<(Uuid, Uuid, bool, bool)> = sqlx::query_as(
-        "SELECT d.account_id, d.id,
-                EXISTS (SELECT 1 FROM group_devices gd WHERE gd.group_id = $1 AND gd.device_id = d.id),
-                EXISTS (SELECT 1 FROM mls_key_packages k WHERE k.device_id = d.id)
-           FROM devices d JOIN group_members gm ON gm.group_id = $1 AND gm.account_id = d.account_id
-          WHERE d.revoked_at IS NULL ORDER BY d.created_at",
+        "SELECT account_id, device_id, in_group, has_key_packages FROM sky_group_devices($1)
+          WHERE member AND NOT revoked ORDER BY created_at",
     )
     .bind(group)
     .fetch_all(&mut *tx)
     .await?;
     // Leaves that should no longer be there (left, removed or revoked): to be removed.
     let stale: Vec<(Uuid, String)> = sqlx::query_as(
-        "SELECT gd.device_id, a.username FROM group_devices gd JOIN accounts a ON a.id = gd.account_id
-           JOIN devices d ON d.id = gd.device_id
-          WHERE gd.group_id = $1 AND (d.revoked_at IS NOT NULL
-             OR NOT EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = $1 AND gm.account_id = gd.account_id))",
+        "SELECT d.device_id, a.username FROM sky_group_devices($1) d JOIN accounts a ON a.id = d.account_id
+          WHERE d.in_group AND (d.revoked OR NOT d.member)",
     )
     .bind(group)
     .fetch_all(&mut *tx)
@@ -1285,6 +1279,8 @@ pub async fn commit(
     let mut tx = db::begin_as(&st.db, me.account).await?;
     let admin = require_member(&mut tx, group, me.account).await? == "admin";
     require_leaf(&mut tx, group, &me).await?;
+    // Elevated from here: a commit changes the roster's tree and fans out to everyone.
+    db::elevate(&mut tx).await?;
     let epoch: i64 = sqlx::query_scalar("SELECT epoch FROM groups WHERE id = $1 FOR UPDATE")
         .bind(group)
         .fetch_one(&mut *tx)
@@ -1414,6 +1410,8 @@ pub async fn post_message(
     }
     let mut tx = db::begin_as(&st.db, me.account).await?;
     require_leaf(&mut tx, group, &me).await?;
+    // Elevated from here: delivery rows are written for other members' devices.
+    db::elevate(&mut tx).await?;
     let (epoch, timer): (i64, Option<i32>) =
         sqlx::query_as("SELECT epoch, timer_s FROM groups WHERE id = $1 FOR SHARE")
             .bind(group)
@@ -1444,7 +1442,8 @@ pub async fn post_message(
 
 /// Everything queued for this device, in order, across its groups.
 pub async fn inbox(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> {
-    let mut tx = db::begin_system(&st.db).await?;
+    // Not elevated: a device reads its own deliveries under RLS (migration 0013).
+    let mut tx = db::begin_as(&st.db, me.account).await?;
     type Row = (
         Uuid,
         Uuid,
@@ -1487,12 +1486,15 @@ pub async fn ack(
     if req.ids.is_empty() || req.ids.len() > 500 {
         return Err(ApiError::BadRequest("bad_ids"));
     }
-    let mut tx = db::begin_system(&st.db).await?;
+    let mut tx = db::begin_as(&st.db, me.account).await?;
     let mine: Vec<Uuid> = sqlx::query_scalar("DELETE FROM group_deliveries WHERE device_id = $1 AND message_id = ANY($2) RETURNING message_id")
         .bind(me.device)
         .bind(&req.ids)
         .fetch_all(&mut *tx)
         .await?;
+    // Removing a message once nobody still needs it has to see other devices'
+    // deliveries: the one elevated step, after our own rows went.
+    db::elevate(&mut tx).await?;
     sqlx::query(
         "DELETE FROM group_messages m WHERE m.id = ANY($1)
             AND NOT EXISTS (SELECT 1 FROM group_deliveries d WHERE d.message_id = m.id)",

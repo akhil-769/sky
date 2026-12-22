@@ -5306,3 +5306,112 @@ async fn operators_can_sign_an_account_out_everywhere() {
         .await;
     assert_eq!(s, 200, "{v}");
 }
+
+/// Group reads run without elevation (migration 0013): RLS lets members read their
+/// own groups, admins see requests/invites/links, outsiders see nothing, and the
+/// helper functions never leave sky.system switched on.
+#[tokio::test]
+async fn group_reads_need_membership_not_elevation() {
+    let srv = server().await;
+    let mut alice = mls_user(&srv, register(&srv, "gra").await).await;
+    let bob = register(&srv, "grb").await;
+    let carol = register(&srv, "grc").await;
+    let eve = register(&srv, "gre").await;
+    connect(&srv, &alice.u, &bob).await;
+    connect(&srv, &alice.u, &carol).await;
+    let g = make_group(&srv, &mut alice, json!({ "timer_s": null })).await;
+    let (s, v) = srv
+        .post(
+            &format!("/v1/groups/{g}/invites"),
+            Some(&alice.u.access),
+            json!({ "usernames": [bob.name, carol.name] }),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    accept_invite(&srv, &bob, &g).await;
+    let gid = uuid::Uuid::parse_str(&g).unwrap();
+    let id_of = |n: String| {
+        let db = srv.db.clone();
+        async move {
+            sqlx::query_scalar::<_, uuid::Uuid>("SELECT id FROM accounts WHERE username = $1")
+                .bind(n)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    let (ida, idb, ide) = (
+        id_of(alice.u.name.clone()).await,
+        id_of(bob.name.clone()).await,
+        id_of(eve.name.clone()).await,
+    );
+
+    let counts = |who: uuid::Uuid| {
+        let db = srv.db.clone();
+        async move {
+            let mut tx = sky_server::db::begin_as(&db, who).await.unwrap();
+            let mut out = vec![];
+            for q in [
+                "SELECT count(*) FROM groups WHERE id = $1",
+                "SELECT count(*) FROM group_members WHERE group_id = $1",
+                "SELECT count(*) FROM group_invites WHERE group_id = $1",
+                "SELECT count(*) FROM sky_group_devices($1)",
+            ] {
+                out.push(
+                    sqlx::query_scalar::<_, i64>(q)
+                        .bind(gid)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .unwrap(),
+                );
+            }
+            // The helpers restored the setting: still not elevated afterwards.
+            let on: bool = sqlx::query_scalar("SELECT sky_system()")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            assert!(!on, "sky.system leaked");
+            // Other people's device rows (push tokens) stay closed.
+            let others: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM devices WHERE account_id <> $1")
+                    .bind(who)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .unwrap();
+            assert_eq!(others, 0);
+            tx.rollback().await.unwrap();
+            out
+        }
+    };
+    // Admin: the group, both members, carol's pending invite, both members' devices.
+    assert_eq!(counts(ida).await, vec![1, 2, 1, 2]);
+    // Member: the same roster, but not the admin-only invite list.
+    assert_eq!(counts(idb).await, vec![1, 2, 0, 2]);
+    // Outsider: nothing at all.
+    assert_eq!(counts(ide).await, vec![0, 0, 0, 0]);
+
+    // Writes still need explicit elevation, even for a member.
+    let mut tx = sky_server::db::begin_as(&srv.db, idb).await.unwrap();
+    let n = sqlx::query("UPDATE groups SET approval = true WHERE id = $1")
+        .bind(gid)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(n.rows_affected(), 0);
+    let n = sqlx::query("DELETE FROM group_members WHERE group_id = $1")
+        .bind(gid)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(n.rows_affected(), 0);
+    tx.rollback().await.unwrap();
+
+    // And the API still answers the same through the narrower rights.
+    let roster = srv.get(&format!("/v1/groups/{g}"), &bob.access).await.1;
+    assert_eq!(roster["members"].as_array().unwrap().len(), 2);
+    assert!(roster.get("invites").is_none());
+    assert_eq!(
+        srv.get(&format!("/v1/groups/{g}"), &eve.access).await.0,
+        404
+    );
+}
