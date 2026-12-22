@@ -1,8 +1,9 @@
 //! Fixed-window in-memory rate limiter.
 //!
-//! LIMITATION: state lives in one process. With more than one server instance the
-//! limits multiply by the instance count; a shared store (Postgres or Redis) is a
-//! Phase 9 hardening item (docs/security/THREAT_MODEL.md).
+//! State lives in the one active process (ADR-025: a second instance waits as a
+//! standby, so limits can't multiply). A restart resets these counters; limits that
+//! must survive one (recovery PIN backoff, auto-delete, VIBE cooldowns) are in the
+//! database.
 
 use std::collections::HashMap;
 use std::sync::Mutex;

@@ -5,7 +5,9 @@
 //! it keeps no history: when a socket closes, every trace of it is gone. Nothing
 //! here is written to the database or to logs (ADR-006: presence is never stored).
 //!
-//! LIMITATION: one process. Several instances need a shared fan-out (Phase 10).
+//! One process by design (ADR-025): the server holds an advisory lock so only one
+//! instance is active; others wait as standbys. Sharing sockets across instances
+//! would mean storing presence somewhere, which ADR-006 rules out.
 
 use std::collections::HashMap;
 use std::sync::Mutex;

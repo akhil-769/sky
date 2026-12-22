@@ -5113,3 +5113,94 @@ async fn accounts_missing_from_the_log_are_backfilled_and_audits_pass_remotely()
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn only_one_server_instance_is_active_at_a_time() {
+    use sqlx::Connection;
+    let mut first = sqlx::PgConnection::connect(&app_url()).await.unwrap();
+    let mut second = sqlx::PgConnection::connect(&app_url()).await.unwrap();
+    // Another test run's server might hold it briefly; wait for our turn.
+    assert!(
+        sky_server::take_active_lock(&mut first, true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !sky_server::take_active_lock(&mut second, false)
+            .await
+            .unwrap()
+    );
+    // The standby takes over as soon as the active one goes away.
+    let standby = tokio::spawn(async move {
+        let got = sky_server::take_active_lock(&mut second, true)
+            .await
+            .unwrap();
+        (got, second)
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!standby.is_finished());
+    first.close().await.unwrap();
+    let (got, second) = tokio::time::timeout(std::time::Duration::from_secs(10), standby)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(got);
+    second.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn registration_is_also_limited_per_network_range() {
+    let srv = server_with(vec!["127.0.0.1".parse().unwrap()]).await;
+    // 120 an hour from one /24, even spread over many addresses (30 each).
+    let base = (OsRng.next_u32() % 200) as u8 + 20;
+    let mut limited = None;
+    for i in 0..130u32 {
+        let ip = format!("198.51.{base}.{}", i % 200 + 1);
+        let s = register_from(&srv, &ip).await;
+        if s == 429 {
+            limited = Some(i);
+            break;
+        }
+        assert_eq!(s, 200, "registration {i} from {ip}");
+    }
+    assert_eq!(
+        limited,
+        Some(sky_server::routes::identity::REGISTER_PER_RANGE_HOUR)
+    );
+}
+
+async fn register_from(srv: &Srv, ip: &str) -> StatusCode {
+    let key = new_key();
+    let pk = b64(key.verifying_key().as_bytes());
+    let name = uname("rr");
+    let (s, v) = srv
+        .http
+        .post(format!("{}/v1/auth/challenge", srv.base))
+        .header("x-forwarded-for", ip)
+        .json(&json!({ "purpose": "register" }))
+        .send()
+        .await
+        .map(|r| (r.status(), r))
+        .unwrap();
+    assert_eq!(s, 200);
+    let v: Value = v.json().await.unwrap();
+    let sig = b64(&key
+        .sign(&msg(&[
+            "register",
+            v["nonce"].as_str().unwrap(),
+            &name,
+            &pk,
+        ]))
+        .to_bytes());
+    srv.http
+        .post(format!("{}/v1/accounts", srv.base))
+        .header("x-forwarded-for", ip)
+        .json(&json!({
+            "challenge_id": v["challenge_id"], "username": name, "public_key": pk, "signature": sig,
+            "recovery_verifier": b64(&[1u8; 32]),
+        }))
+        .send()
+        .await
+        .unwrap()
+        .status()
+}

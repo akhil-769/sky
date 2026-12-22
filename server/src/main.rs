@@ -46,6 +46,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use sky_server::{AppState, app, crypto, sealed, sweep};
+use sqlx::Connection;
 use sqlx::postgres::PgPoolOptions;
 
 #[tokio::main]
@@ -233,6 +234,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Err(e) => tracing::warn!(error = ?e, "key transparency publish failed"),
                 },
                 Err(e) => tracing::warn!(error = ?e, "key transparency unavailable"),
+            }
+        }
+    });
+    // One active instance (ADR-025): socket fan-out, presence and rate limits live in
+    // this process. A second instance waits here as a standby and takes over when the
+    // active one stops (also how a deploy hands over without two serving at once).
+    let mut active = sqlx::postgres::PgConnection::connect(&std::env::var("DATABASE_URL")?).await?;
+    if !sky_server::take_active_lock(&mut active, false).await? {
+        tracing::warn!("another sky-server instance is active: waiting as a standby");
+        sky_server::take_active_lock(&mut active, true).await?;
+        tracing::info!("now the active instance");
+    }
+    // If the lock's connection drops (database restart), stop: another instance may
+    // already be active. systemd starts this one again, as a standby if need be.
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            tick.tick().await;
+            if sqlx::query("SELECT 1").execute(&mut active).await.is_err() {
+                tracing::error!("lost the active-instance lock: exiting");
+                std::process::exit(75);
             }
         }
     });

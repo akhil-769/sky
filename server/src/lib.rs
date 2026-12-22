@@ -208,6 +208,51 @@ pub fn client_ip(ci: &ConnectInfo<SocketAddr>) -> String {
     ci.0.ip().to_string()
 }
 
+/// The client's network range, for limits that rotating addresses must not escape:
+/// IPv4 /24, IPv6 /48 (one site's allocation).
+pub fn client_range(ci: &ConnectInfo<SocketAddr>) -> String {
+    match ci.0.ip() {
+        std::net::IpAddr::V4(a) => {
+            let o = a.octets();
+            format!("{}.{}.{}.0/24", o[0], o[1], o[2])
+        }
+        std::net::IpAddr::V6(a) => match a.to_ipv4_mapped() {
+            Some(v4) => {
+                let o = v4.octets();
+                format!("{}.{}.{}.0/24", o[0], o[1], o[2])
+            }
+            None => {
+                let s = a.segments();
+                format!("{:x}:{:x}:{:x}::/48", s[0], s[1], s[2])
+            }
+        },
+    }
+}
+
+/// Takes the single-active-instance lock on `conn` (held while the connection lives).
+/// With `wait`, blocks until the active instance stops; otherwise returns whether it
+/// was free.
+pub async fn take_active_lock(
+    conn: &mut sqlx::PgConnection,
+    wait: bool,
+) -> Result<bool, sqlx::Error> {
+    let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+        .bind(ACTIVE_LOCK)
+        .fetch_one(&mut *conn)
+        .await?;
+    if got || !wait {
+        return Ok(got);
+    }
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(ACTIVE_LOCK)
+        .execute(&mut *conn)
+        .await?;
+    Ok(true)
+}
+
+/// Key for the single-active-instance lock ("SKY-ACT" in ASCII).
+pub const ACTIVE_LOCK: i64 = 0x0053_4b59_2d41_4354;
+
 /// Delete expired challenges, access tokens and pairing codes.
 /// Activity pushes an opted-in account's deletion date forward (Phase 7). Called
 /// on login and token refresh, which an app in use does every 15 minutes; the
@@ -284,4 +329,20 @@ pub async fn sweep(db: &PgPool) -> Result<(), sqlx::Error> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    #[test]
+    fn ranges_group_neighbours_and_unwrap_mapped_v4() {
+        let r = |s: &str| client_range(&ConnectInfo(s.parse::<SocketAddr>().unwrap()));
+        assert_eq!(r("203.0.113.7:1"), "203.0.113.0/24");
+        assert_eq!(r("203.0.113.250:1"), r("203.0.113.7:1"));
+        assert_ne!(r("203.0.114.7:1"), r("203.0.113.7:1"));
+        assert_eq!(r("[2001:db8:abcd:12::1]:1"), "2001:db8:abcd::/48");
+        assert_eq!(r("[2001:db8:abcd:ffff::9]:1"), r("[2001:db8:abcd:12::1]:1"));
+        assert_eq!(r("[::ffff:203.0.113.9]:1"), "203.0.113.0/24");
+    }
 }
