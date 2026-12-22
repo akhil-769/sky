@@ -29,11 +29,19 @@ export async function pickPhoto(maxSide = MAX_SIDE): Promise<PreparedPhoto | nul
   const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 1, exif: false, base64: false, allowsMultipleSelection: false });
   if (r.canceled || !r.assets?.[0]) return null;
   const asset = r.assets[0];
+  return prepareUri(asset.uri, asset.width, asset.height, maxSide);
+}
+
+/**
+ * Re-encode a picture file (picker copy or camera shot) into clean JPEG bytes in
+ * memory, then delete the file. Throws if it can't be prepared safely.
+ */
+export async function prepareUri(uri: string, width: number, height: number, maxSide = MAX_SIDE): Promise<PreparedPhoto> {
   try {
-    const scale = Math.min(1, maxSide / Math.max(asset.width || maxSide, asset.height || maxSide));
+    const scale = Math.min(1, maxSide / Math.max(width || maxSide, height || maxSide));
     for (const compress of [0.82, 0.7, 0.55, 0.4]) {
-      const ctx = ImageManipulator.manipulate(asset.uri);
-      if (scale < 1) ctx.resize({ width: Math.round(asset.width * scale), height: Math.round(asset.height * scale) });
+      const ctx = ImageManipulator.manipulate(uri);
+      if (scale < 1) ctx.resize({ width: Math.round(width * scale), height: Math.round(height * scale) });
       const img = await ctx.renderAsync();
       const out = await img.saveAsync({ format: SaveFormat.JPEG, compress, base64: true });
       drop(out.uri);
@@ -43,6 +51,14 @@ export async function pickPhoto(maxSide = MAX_SIDE): Promise<PreparedPhoto | nul
     }
     throw new Error('photo_too_big');
   } finally {
-    drop(asset.uri);
+    drop(uri);
   }
+}
+
+/** An edited photo captured from the editor as base64 JPEG (no file): stripped and size-checked. */
+export function prepareCaptured(base64: string, w: number, h: number): PreparedPhoto {
+  const clean = stripJpegMetadata(b64(base64));
+  if (!clean) throw new Error('photo_unreadable');
+  if (clean.length > MAX_PHOTO_BYTES) throw new Error('photo_too_big');
+  return { bytes: clean, w, h };
 }

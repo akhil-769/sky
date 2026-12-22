@@ -244,6 +244,7 @@ export default function ChatScreen() {
           <Row key={v} label={v === 1 ? 'View once' : `${viewLabel(v)}`} detail={v === 1 ? 'Gone from SKY after one look' : `Can be opened ${v} times`} onPress={() => { close(); setTimeout(() => sendPhoto(v), 350); }} />
         ))}
         <Row label="Until it expires" detail="Shown in the chat until the timer runs out" onPress={() => { close(); setTimeout(() => sendPhoto(), 350); }} />
+        <Row label="Edit first" detail="Add your SKY Self, stickers, text or doodles" onPress={() => { close(); router.push(`/camera/${id}`); }} />
         <T v="small" muted>SKY counts views on the server. It can’t stop a screenshot on every phone or another camera.</T>
       </View>
     ),
@@ -253,9 +254,10 @@ export default function ChatScreen() {
     setTray('none');
     if (kind === 'voice' && real) { setRecording(true); return; }
     if (kind === 'photo' && real) { choosePhotoLimit(); return; }
+    if (kind === 'camera' && real) { router.push(`/camera/${id}`); return; }
     const info = {
       photo: { title: 'Send a photo', phase: 5, body: 'Photos work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['The system photo picker: no permission, SKY sees only the photo you pick', 'Location, camera and time details (EXIF) removed before sending', 'View once, twice, three or five times, or until it expires, counted by the server', 'Each photo gets its own key; opening one needs a ticket that lasts a minute'] },
-      camera: { title: 'SKY Camera', phase: 6, body: 'Camera permission is asked only when you tap this, with an explanation first. Say no and everything else still works.', points: ['Drop your SKY Self into the photo as a sticker layer', 'Text, doodles and stickers'] },
+      camera: { title: 'SKY Camera', phase: 6, body: 'SKY Camera works in real chats with your connections. Camera permission is asked only when you take a photo, with an explanation first. Say no and you can still edit a photo you pick.', points: ['Drop your SKY Self into the photo as a layer: drag, pinch, twist, flip, change mood', 'Text, doodles and stickers', 'Flattened on your phone, stripped of metadata, sent encrypted with optional view limits'] },
       voice: { title: 'Voice notes', phase: 3, body: 'Voice notes work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['Microphone permission is asked the first time you tap Voice, never before', 'Encrypted on your phone; the server stores only scrambled bytes until they expire'] },
       file: { title: 'Files', phase: 7, body: 'PDFs and documents, end-to-end encrypted with expiring or one-time access. No permanent public links.', points: ['Anyone you send a file to can keep a copy they download. SKY can’t take it back.'] },
     }[kind];

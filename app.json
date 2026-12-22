@@ -60,14 +60,14 @@
         "expo-image-picker",
         {
           "photosPermission": false,
-          "cameraPermission": "SKY uses the camera only while you scan a SKY QR code.",
+          "cameraPermission": "SKY uses the camera only while you scan a SKY QR code or take a photo in SKY Camera.",
           "microphonePermission": "SKY uses the microphone only while you hold to record a voice note."
         }
       ],
       [
         "expo-camera",
         {
-          "cameraPermission": "SKY uses the camera only while you scan a SKY QR code.",
+          "cameraPermission": "SKY uses the camera only while you scan a SKY QR code or take a photo in SKY Camera.",
           "microphonePermission": false,
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true

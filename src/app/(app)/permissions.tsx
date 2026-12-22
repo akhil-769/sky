@@ -8,7 +8,7 @@ import { useTheme } from '@/ui/theme/ThemeProvider';
 
 const ASKED = [
   { name: 'Notifications', when: 'Only when you turn on notifications or Remote Vibe', why: 'Content-free wake-ups so SKY can fetch and decrypt new messages' },
-  { name: 'Camera', when: 'Only when you tap “Scan with camera” (and later, SKY Camera)', why: 'Scanning a friend’s SKY QR. Never in the background. Pasting a link works without it' },
+  { name: 'Camera', when: 'Only when you tap “Scan with camera” or take a photo in SKY Camera', why: 'Scanning a friend’s SKY QR, or a photo you’re about to edit. Never in the background. Pasting a link or picking a photo works without it' },
   { name: 'Microphone', when: 'Only when you tap record on a voice note', why: 'Recording voice notes. Never in the background' },
 ];
 const NEVER = ['Contacts', 'Location', 'Your whole photo library or storage', 'Phone number or SIM', 'Advertising ID'];
