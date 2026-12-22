@@ -228,7 +228,8 @@ function makeActions(set: Set) {
       }),
     /** Received view-limited media: how many views the server says are left. */
     setViewsLeft: (chatId: string, id: string, viewsLeft: number) =>
-      mapMessages(chatId, (m) => ((m.kind === 'image' || m.kind === 'voice') && m.id === id && m.from !== 'me' ? { ...m, viewsLeft } : m)),
+      // Used up: the key is forgotten too (the server has already deleted the file).
+      mapMessages(chatId, (m) => ((m.kind === 'image' || m.kind === 'voice') && m.id === id && m.from !== 'me' ? { ...m, viewsLeft, ...(viewsLeft === 0 ? { key: '' } : {}) } : m)),
     addEvent: (chatId: string, event: 'keyChange' | 'screenshot', text: string) =>
       set((s) => {
         if (!s.chats[chatId]) return s;
