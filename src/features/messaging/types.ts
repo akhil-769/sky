@@ -32,6 +32,7 @@ export type Message =
   // server last said; 0 = used up, the content is gone from SKY.
   | (Base & { kind: 'voice'; blob: string; key: string; ms: number; maxViews?: number; viewsLeft?: number })
   | (Base & { kind: 'image'; blob: string; key: string; w: number; h: number; maxViews?: number; viewsLeft?: number })
+  | (Base & { kind: 'gif'; blob: string; key: string; w: number; h: number; mime: 'image/gif' | 'image/webp' })
   | (Base & { kind: 'event'; event: 'screenshot' | 'timer' | 'joined' | 'keyChange'; text: string });
 
 export type ChatKind = 'direct' | 'group';

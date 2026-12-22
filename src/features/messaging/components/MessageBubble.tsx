@@ -15,6 +15,7 @@ import type { Personality } from '@/ui/theme/themes';
 import { VibeWave } from './VibeWave';
 import { VoiceBubble } from './VoiceBubble';
 import { ImageBubble } from './ImageBubble';
+import { GifBubble } from './GifBubble';
 
 export type BubbleCtx = {
   p: Personality;
@@ -38,9 +39,11 @@ export type BubbleCtx = {
   /** Real chats: fetch and decrypt a voice note. */
   loadVoice?: (m: Extract<Message, { kind: 'voice' }>) => Promise<{ ext: string; audio: Uint8Array }>;
   /** Real chats: fetch and decrypt a photo (in memory). */
-  loadImage?: (m: Extract<Message, { kind: 'image' }>) => Promise<Uint8Array>;
+  loadImage?: (m: Extract<Message, { kind: 'image' | 'gif' }>) => Promise<Uint8Array>;
   /** My own SKY Self, for my stickers and duo stickers. */
   myAvatar?: AvatarConfig;
+  /** Reduce Motion off: GIFs play. */
+  motion?: boolean;
   /** Effects on and Reduce Motion off: stickers wiggle once as they arrive. */
   lively?: boolean;
   /** Real chats: retry a message that failed to send. */
@@ -165,6 +168,11 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
         ? <VoiceBubble m={m} mine={mine} bg={mine ? p.mine : p.theirs} ink={ink} accent={p.accent} load={ctx.loadVoice} />
         : <T v="small" color={p.meta}>Voice note</T>;
       break;
+    case 'gif':
+      body = ctx.loadImage
+        ? <GifBubble m={m} bg={mine ? p.mine : p.theirs} ink={ink} load={ctx.loadImage} animate={ctx.motion !== false} />
+        : <T v="small" color={p.meta}>GIF</T>;
+      break;
     case 'image':
       body = ctx.loadImage
         ? <ImageBubble m={m} mine={mine} bg={mine ? p.mine : p.theirs} ink={ink} accent={p.accent} load={ctx.loadImage} />
@@ -179,7 +187,7 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
     <View style={{ alignItems: align, marginTop: firstInRun ? 12 : 3, paddingHorizontal: 14 }}>
       {ctx.isGroup && !mine && firstInRun ? <T v="label" color={ctx.nameColor(m.from)} style={{ marginBottom: 4, marginLeft: 6, letterSpacing: 0.6 }}>{ctx.nameOf(m.from)}</T> : null}
       <Press onLongPress={() => ctx.onLongPress(m)} delayLongPress={280} scaleTo={0.98} style={{ maxWidth: '82%' }}
-        accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' || m.kind === 'voice' || m.kind === 'image' ? 'none' : 'button'}
+        accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' || m.kind === 'voice' || m.kind === 'image' || m.kind === 'gif' ? 'none' : 'button'}
         accessibilityLabel={`${mine ? 'You' : ctx.nameOf(m.from)}: ${m.kind === 'text' ? m.text : m.kind}. ${formatDuration(remainingMs(m, ctx.now))} left. Long press for options.`}>
         {body}
       </Press>

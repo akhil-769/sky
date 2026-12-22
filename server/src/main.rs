@@ -17,6 +17,8 @@
 //!                          fine for development, but apps built with a pinned trust
 //!                          root will refuse its certificates and fall back to sending
 //!                          with the sender visible.
+//!   SKY_GIPHY_KEY          optional; GIPHY API key for GIF search (proxied, ADR-020).
+//!                          Without it, GIF search answers 503 gifs_not_configured.
 //!   RUST_LOG               tracing filter, default "info"
 //!
 //! `sky-server sealed-keys` prints a new trust root and server certificate and exits.
@@ -102,7 +104,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => return Err("set all three SKY_SEALED_SENDER_* variables, or none".into()),
     };
-    let state = AppState::with_sealed(db, secret, issuer);
+    let gifs = std::env::var("SKY_GIPHY_KEY")
+        .ok()
+        .filter(|k| !k.is_empty())
+        .map(sky_server::routes::gifs::Gifs::giphy);
+    let state = AppState::with_all(db, secret, issuer, gifs);
     let bind: SocketAddr = std::env::var("SKY_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()?;

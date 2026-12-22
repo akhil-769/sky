@@ -23,7 +23,9 @@ export type WireBody =
   /** `views`: 1 = listen once (counted by the server). */
   | { kind: 'voice'; blob: string; key: string; ms: number; views?: 1 }
   /** `views`: how many times it can be opened (counted by the server); none = until it expires. */
-  | { kind: 'image'; blob: string; key: string; w: number; h: number; views?: ViewLimit };
+  | { kind: 'image'; blob: string; key: string; w: number; h: number; views?: ViewLimit }
+  /** A GIF from the provider, re-sent as an encrypted attachment (the relay can't tell). */
+  | { kind: 'gif'; blob: string; key: string; w: number; h: number; mime: 'image/gif' | 'image/webp' };
 
 export type ViewLimit = 1 | 2 | 3 | 5;
 /** A one-off animation played when the message arrives. */
@@ -77,6 +79,11 @@ function body(b: unknown): WireBody | null {
       if (o.views !== undefined && o.views !== 1) return null;
       return isStr(o.blob, 40) && isStr(o.key, 64) && typeof o.ms === 'number' && o.ms > 0 && o.ms <= 5 * 60_000
         ? { kind: 'voice', blob: o.blob, key: o.key, ms: Math.round(o.ms), ...(o.views ? { views: 1 as const } : {}) } : null;
+    case 'gif': {
+      const d = (x: unknown) => typeof x === 'number' && Number.isInteger(x) && x > 0 && x <= 2048;
+      return isStr(o.blob, 40) && isStr(o.key, 64) && d(o.w) && d(o.h) && (o.mime === 'image/gif' || o.mime === 'image/webp')
+        ? { kind: 'gif', blob: o.blob, key: o.key, w: o.w as number, h: o.h as number, mime: o.mime } : null;
+    }
     case 'image': {
       const dim = (x: unknown) => typeof x === 'number' && Number.isInteger(x) && x > 0 && x <= 8192;
       if (o.views !== undefined && !VIEW_LIMITS.includes(o.views as ViewLimit)) return null;

@@ -1,4 +1,5 @@
 mod devices;
+pub mod gifs;
 pub mod identity;
 pub mod messaging;
 mod profile;
@@ -113,6 +114,8 @@ fn small() -> Router<Shared> {
         .route("/v1/blobs/{id}/open", post(messaging::open_blob))
         .route("/v1/ghost/{username}", put(messaging::put_ghost))
         .route("/v1/active", get(messaging::active))
+        .route("/v1/gifs", get(gifs::search))
+        .route("/v1/gifs/media", get(gifs::media))
         .route("/v1/ws", get(ws::upgrade))
 }
 

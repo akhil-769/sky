@@ -8,6 +8,7 @@ export function previewText(m: Message | undefined, nameOf: (id: string) => stri
     case 'text': return who + m.text;
     case 'sticker': return `${who}sticker · ${stickerById(m.stickerId)?.text.replace('\n', ' ') ?? ''}`;
     case 'avatarSticker': return `${who}SKY Self · ${m.caption}`;
+    case 'gif': return `${who}GIF`;
     case 'duo': return `${who}duo sticker · ${m.caption}`;
     case 'poll': return `poll · ${m.question}`;
     case 'vibe': return `${who}VIBE · ${m.pattern}`;

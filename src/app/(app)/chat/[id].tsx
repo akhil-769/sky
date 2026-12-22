@@ -3,6 +3,7 @@ import { FlatList, KeyboardAvoidingView, Platform, ScrollView, TextInput, View }
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { pickPhoto } from '@/features/media/photo';
 import { StickerTray } from '@/features/stickers/StickerTray';
+import { GifPicker } from '@/features/media/GifPicker';
 import { EffectBurst } from '@/features/personality/EffectBurst';
 import { useScreenshotDetection } from '@/features/media/screen';
 import { VIEW_LIMITS, type ViewLimit } from '@/features/messaging/protocol';
@@ -51,7 +52,7 @@ export default function ChatScreen() {
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
-  const [tray, setTray] = useState<'none' | 'attach' | 'stickers'>('none');
+  const [tray, setTray] = useState<'none' | 'attach' | 'stickers' | 'gifs'>('none');
   const [recording, setRecording] = useState(false);
   const [listenOnce, setListenOnce] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -102,6 +103,7 @@ export default function ChatScreen() {
     myAvatar: state.me.avatar,
     chatPeer: !isGroup ? chat?.members[0] : undefined,
     lively: effects && !reduceMotion,
+    motion: !reduceMotion,
     findMessage: (mid) => messages.find((x) => x.id === mid),
     onLongPress: (m) => openActions(m),
     onVote: (m, o) => a.vote(id, m.id, o),
@@ -338,6 +340,11 @@ export default function ChatScreen() {
                   <Icon name={icon} size={17} color={p.onTheirs} /><T v="mono" color={p.onTheirs}>{label}</T>
                 </Press>
               ))}
+              {real ? (
+                <Press onPress={() => setTray('gifs')} accessibilityLabel="GIF" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
+                  <T v="mono" color={p.onTheirs}>GIF</T>
+                </Press>
+              ) : null}
               {!isGroup && !real ? (
                 <Press onPress={() => { setTray('none'); router.push(`/vibe/${id}`); }} accessibilityLabel="VIBE" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.accent }}>
                   <Icon name="vibe" size={17} color="#0B0D17" /><T v="mono" color="#0B0D17">VIBE</T>
@@ -353,7 +360,11 @@ export default function ChatScreen() {
               onSend={(body, ref) => { if (real) msgr.sendBody(id, body); else a.send(id, body as Parameters<typeof a.send>[1]); if (ref) a.usedSticker(ref); setTray('none'); }} />
           ) : null}
 
-          {photoBusy ? <T v="small" color={p.meta} style={{ marginLeft: 8 }}>Encrypting and sending your photo…</T> : null}
+          {tray === 'gifs' ? (
+            <GifPicker ink={p.onTheirs} muted={p.meta} animate={!reduceMotion}
+              onPick={(g) => { setTray('none'); setPhotoBusy(true); msgr.sendGif(id, g).catch(() => sheet.show({ title: 'GIF not sent', phase: 6, body: 'It couldn’t be fetched or uploaded. Try again.' })).finally(() => setPhotoBusy(false)); }} />
+          ) : null}
+          {photoBusy ? <T v="small" color={p.meta} style={{ marginLeft: 8 }}>Encrypting and sending…</T> : null}
           {recording ? (
             <Press onPress={() => setListenOnce((x) => !x)} accessibilityRole="switch" accessibilityState={{ checked: listenOnce }} accessibilityLabel="Listen once"
               style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, height: 32, borderRadius: 16, backgroundColor: listenOnce ? p.accent : p.theirs }}>

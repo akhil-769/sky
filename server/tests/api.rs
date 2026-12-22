@@ -37,6 +37,13 @@ async fn server() -> Srv {
 }
 
 async fn server_with(proxies: Vec<std::net::IpAddr>) -> Srv {
+    server_full(proxies, None).await
+}
+
+async fn server_full(
+    proxies: Vec<std::net::IpAddr>,
+    gifs: Option<sky_server::routes::gifs::Gifs>,
+) -> Srv {
     let owner = PgPoolOptions::new()
         .max_connections(1)
         .connect(&owner_url())
@@ -51,7 +58,12 @@ async fn server_with(proxies: Vec<std::net::IpAddr>) -> Srv {
         .unwrap();
     let mut secret = [0u8; 32];
     OsRng.fill_bytes(&mut secret);
-    let state = AppState::new(db.clone(), secret);
+    let state = AppState::with_all(
+        db.clone(),
+        secret,
+        sky_server::sealed::Issuer::ephemeral(),
+        gifs,
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -2647,4 +2659,178 @@ async fn the_sender_can_take_media_back_and_nobody_else_can() {
     assert_eq!(del(&a).await.unwrap().status(), 204);
     assert_eq!(open_blob(&srv, &b, &id).await.0, 404, "revoked");
     assert_eq!(del(&a).await.unwrap().status(), 404);
+}
+
+// ---- GIFs (proxied provider) ----
+
+/// A stand-in for GIPHY: search/trending JSON and media, including hostile entries.
+async fn mock_gif_provider() -> String {
+    use axum::{Router, extract::Query, http::header, response::IntoResponse, routing::get};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap().to_string();
+    let h = host.clone();
+    let listing = move |Query(q): Query<std::collections::HashMap<String, String>>| {
+        let h = h.clone();
+        async move {
+            assert_eq!(
+                q.get("api_key").map(String::as_str),
+                Some("test-key"),
+                "the key is sent"
+            );
+            assert!(
+                !q.keys().any(|k| k.contains("user") || k == "random_id"),
+                "nothing about the user"
+            );
+            let img = |url: String, size: &str| json!({ "url": url, "width": "200", "height": "150", "size": size });
+            axum::Json(json!({ "data": [
+                { "id": "good1", "title": q.get("q").cloned().unwrap_or_else(|| "trending".into()),
+                  "images": { "fixed_width": img(format!("http://{h}/media/good.gif"), "1000"), "fixed_width_small": img(format!("http://{h}/media/small.gif"), "500") } },
+                { "id": "evil", "title": "x", "images": { "fixed_width": img("http://169.254.169.254/latest".into(), "10") } },
+                { "id": "huge", "title": "x", "images": { "fixed_width": img(format!("http://{h}/media/huge.gif"), "99999999") } },
+                { "id": "../x", "title": "x", "images": { "fixed_width": img(format!("http://{h}/media/good.gif"), "10") } },
+                // Listed as small, but the media itself misbehaves:
+                { "id": "redir", "title": "x", "images": { "fixed_width": img(format!("http://{h}/media/redirect"), "10") } },
+                { "id": "html", "title": "x", "images": { "fixed_width": img(format!("http://{h}/media/html"), "10") } },
+                { "id": "big", "title": "x", "images": { "fixed_width": img(format!("http://{h}/media/big.gif"), "10") } },
+            ] }))
+        }
+    };
+    let app = Router::new()
+        .route("/v1/gifs/search", get(listing.clone()))
+        .route("/v1/gifs/trending", get(listing))
+        .route(
+            "/media/good.gif",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/gif")],
+                    b"GIF89a-good".to_vec(),
+                )
+            }),
+        )
+        .route(
+            "/media/small.gif",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/gif")],
+                    b"GIF89a-small".to_vec(),
+                )
+            }),
+        )
+        .route(
+            "/media/html",
+            get(|| async { ([(header::CONTENT_TYPE, "text/html")], "<script>") }),
+        )
+        .route(
+            "/media/redirect",
+            get(|| async {
+                (
+                    axum::http::StatusCode::FOUND,
+                    [(header::LOCATION, "http://169.254.169.254/")],
+                )
+                    .into_response()
+            }),
+        )
+        .route(
+            "/media/big.gif",
+            get(|| async { ([(header::CONTENT_TYPE, "image/gif")], vec![0u8; 1_900_000]) }),
+        );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    host
+}
+
+#[tokio::test]
+async fn gif_search_is_proxied_and_media_links_are_signed_and_fenced() {
+    use sky_server::routes::gifs::Gifs;
+    let host = mock_gif_provider().await;
+    let srv = server_full(
+        vec![],
+        Some(Gifs::custom(
+            format!("http://{host}"),
+            "test-key".into(),
+            vec![host.clone()],
+            true,
+        )),
+    )
+    .await;
+    let a = register(&srv, "gf").await;
+    let get = |path: String| {
+        srv.http
+            .get(format!("{}{path}", srv.base))
+            .bearer_auth(&a.access)
+            .send()
+    };
+
+    // Search: only well-formed results from the provider's media host survive.
+    let r = get("/v1/gifs?q=happy%20cat".into()).await.unwrap();
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["attribution"], "Powered by GIPHY");
+    let results = v["results"].as_array().unwrap();
+    let ids: Vec<&str> = results.iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        ["good1", "redir", "html", "big"],
+        "off-host, oversized and odd ids are dropped"
+    );
+    assert_eq!(results[0]["title"], "happy cat");
+    let full = results[0]["full"].as_str().unwrap().to_owned();
+    assert!(
+        !full.contains("giphy") && !full.contains(&host),
+        "the URL is opaque to the app: {full}"
+    );
+    // Trending without a query.
+    assert_eq!(get("/v1/gifs".into()).await.unwrap().status(), 200);
+    assert_eq!(
+        get(format!("/v1/gifs?q={}", "x".repeat(51)))
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+
+    // Media: signed links work; forged, re-pointed or off-host ones don't.
+    let media = |t: String| get(format!("/v1/gifs/media?t={}", urlencode(&t)));
+    let r = media(full.clone()).await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "image/gif");
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    assert_eq!(&r.bytes().await.unwrap()[..], b"GIF89a-good");
+    let (_, mac) = full.split_once('.').unwrap();
+    let forged = format!(
+        "{}.{mac}",
+        b64(format!("http://{host}/media/small.gif").as_bytes())
+    );
+    assert_eq!(media(forged).await.unwrap().status(), 403);
+    assert_eq!(media("junk".into()).await.unwrap().status(), 403);
+    // Signed but misbehaving media fails closed: no redirect is followed, no non-image is
+    // passed on, nothing over the size cap.
+    for (i, why) in [(1, "redirect"), (2, "not an image"), (3, "too big")] {
+        let t = results[i]["full"].as_str().unwrap().to_owned();
+        assert_eq!(media(t).await.unwrap().status(), 503, "{why}");
+    }
+    let unauth = srv
+        .http
+        .get(format!("{}/v1/gifs?q=x", srv.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), 401);
+}
+
+#[tokio::test]
+async fn gifs_answer_not_configured_without_a_provider_key() {
+    let srv = server().await;
+    let a = register(&srv, "gn").await;
+    let r = srv
+        .http
+        .get(format!("{}/v1/gifs?q=x", srv.base))
+        .bearer_auth(&a.access)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 503);
+    assert_eq!(
+        r.json::<Value>().await.unwrap()["error"],
+        "gifs_not_configured"
+    );
 }

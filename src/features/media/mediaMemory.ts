@@ -8,9 +8,9 @@ import { b64url } from '@/lib/b64';
 const MAX = 24;
 const cache = new Map<string, string>();
 
-export const toDataUri = (jpeg: Uint8Array) => {
-  const s = b64url(jpeg).replace(/-/g, '+').replace(/_/g, '/');
-  return `data:image/jpeg;base64,${s}${'='.repeat((4 - (s.length % 4)) % 4)}`;
+export const toDataUri = (bytes: Uint8Array, mime: 'image/jpeg' | 'image/gif' | 'image/webp' = 'image/jpeg') => {
+  const s = b64url(bytes).replace(/-/g, '+').replace(/_/g, '/');
+  return `data:${mime};base64,${s}${'='.repeat((4 - (s.length % 4)) % 4)}`;
 };
 
 export function remember(id: string, uri: string) {

@@ -4,11 +4,13 @@ import { router } from 'expo-router';
 import { Screen } from '@/ui/components/Screen';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
-import { Field, Row, SectionLabel, Segmented, Tag } from '@/ui/components/Controls';
+import { Row, SectionLabel, Segmented, Tag } from '@/ui/components/Controls';
 import { Press } from '@/ui/components/Press';
 import { useSheet } from '@/ui/components/PhaseSheet';
 import { STICKERS, StickerArt, stickerById } from '@/features/stickers/stickers';
 import { refBody } from '@/features/stickers/StickerTray';
+import { GifPicker } from '@/features/media/GifPicker';
+import type { GifResult } from '@/features/media/gifs';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
 import type { WireBody } from '@/features/messaging/protocol';
 import type { StickerRef } from '@/state/types';
@@ -23,12 +25,11 @@ type Tab = 'packs' | 'self' | 'gifs';
 const CAPTIONS: Record<AvatarConfig['expression'], string> = { happy: 'heyyy', chill: 'ok.', smirk: 'sure jan', shocked: 'WAIT', laugh: 'LMAO', wink: 'ur welcome' };
 
 export default function Stickers() {
-  const { t } = useTheme();
+  const { t, reduceMotion } = useTheme();
   const { me, stickerLib, contacts } = useAppState();
   const a = useActions();
   const sheet = useSheet();
   const [tab, setTab] = useState<Tab>('packs');
-  const [gifQ, setGifQ] = useState('');
 
   const sendTo = (body: DistributiveOmit<Message, 'id' | 'chatId' | 'from' | 'sentAt' | 'ttlMs'>, label: string, sref?: StickerRef) =>
     sheet.sheet({ title: `Send “${label}”`, render: (close) => <ChatPicker body={body} sref={sref} close={close} /> });
@@ -99,21 +100,11 @@ export default function Stickers() {
           ))}
         </>
       ) : (
-        <>
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 20 }}>
-            <Field value={gifQ} onChangeText={setGifQ} placeholder="Search GIFs" style={{ flex: 1 }} accessibilityLabel="Search GIFs" />
-            <Button label="Search" size="m" variant="ink" disabled={!gifQ.trim()} onPress={() => sheet.show({
-              title: 'GIF search', phase: 6,
-              body: 'GIFs come from a licensed provider, with attribution shown. Your search words go through SKY’s proxy so the provider doesn’t get your IP address or identity.',
-              points: ['Trending, recent, saved and favourites', 'The GIF is sent end-to-end encrypted like any other message'],
-            })} />
-          </View>
-          <View style={{ marginTop: 24, padding: 18, borderRadius: radius.l, borderWidth: 1.5, borderStyle: 'dashed', borderColor: t.textMuted, gap: 8 }}>
-            <Tag kind="planned" text="Phase 6" />
-            <T v="h3">No GIF provider connected yet.</T>
-            <T v="small" muted>We won’t fake search results. Use SKY packs and your SKY Self for now.</T>
-          </View>
-        </>
+        <View style={{ marginTop: 20 }}>
+          <GifPicker ink={t.text} muted={t.textMuted} animate={!reduceMotion} height={520}
+            onPick={(g) => sheet.sheet({ title: 'Send GIF to', render: (close) => <GifChatPicker gif={g} close={close} /> })} />
+          <T v="small" muted style={{ marginTop: 10 }}>The GIF is sent end-to-end encrypted, like a photo. GIFs work in real chats only.</T>
+        </View>
       )}
     </Screen>
   );
@@ -147,4 +138,25 @@ function refBodyOfMessage(b: DistributiveOmit<Message, 'id' | 'chatId' | 'from' 
   if (b.kind === 'sticker') return { kind: 'sticker', stickerId: b.stickerId };
   if (b.kind === 'avatarSticker') return { kind: 'avatarSticker', expression: b.expression, caption: b.caption };
   return null;
+}
+
+function GifChatPicker({ gif, close }: { gif: GifResult; close: () => void }) {
+  const { chats } = useAppState();
+  const msgr = useMessenger();
+  const nameOf = useContactName();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const list = Object.values(chats).filter((c) => c.peer && !c.locked);
+  if (!list.length) return <T v="small" muted>GIFs go to real chats. Connect with someone first.</T>;
+  return (
+    <View>
+      {list.map((c) => (
+        <Row key={c.id} label={nameOf(c.members[0]!)} detail={busy === c.id ? 'Sending…' : 'End-to-end encrypted'} onPress={() => {
+          setBusy(c.id); setFailed(false);
+          msgr.sendGif(c.id, gif).then(() => { close(); router.push(`/chat/${c.id}`); }).catch(() => { setBusy(null); setFailed(true); });
+        }} />
+      ))}
+      {failed ? <T v="small" muted>Couldn’t send it. Try again.</T> : null}
+    </View>
+  );
 }

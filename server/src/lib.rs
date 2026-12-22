@@ -36,6 +36,8 @@ pub struct AppState {
     pub hub: hub::Hub,
     /// Issues sealed-sender certificates (ADR-018).
     pub sealed: sealed::Issuer,
+    /// GIF provider proxy; None when no provider key is configured.
+    pub gifs: Option<routes::gifs::Gifs>,
 }
 
 impl AppState {
@@ -45,7 +47,17 @@ impl AppState {
     }
 
     pub fn with_sealed(db: PgPool, secret: [u8; 32], sealed: sealed::Issuer) -> Shared {
+        Self::with_all(db, secret, sealed, None)
+    }
+
+    pub fn with_all(
+        db: PgPool,
+        secret: [u8; 32],
+        sealed: sealed::Issuer,
+        gifs: Option<routes::gifs::Gifs>,
+    ) -> Shared {
         Arc::new(AppState {
+            gifs,
             db,
             secret,
             limiter: RateLimiter::default(),

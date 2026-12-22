@@ -15,6 +15,8 @@ hmac = "0.12"
 # there); the certificate format is the same protobuf, and the contract tests check it.
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.110.0" }
 rand = "0.9"
+# GIF provider proxy only (TLS via rustls; redirects off; see routes/gifs.rs).
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "query"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

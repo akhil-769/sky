@@ -23,6 +23,9 @@ pub enum ApiError {
     DeviceMismatch(Vec<i32>),
     #[error("rate limited")]
     RateLimited { retry_after_secs: u64 },
+    /// A feature this server isn't set up for, or an upstream that failed (503).
+    #[error("unavailable: {0}")]
+    Unavailable(&'static str),
     #[error("internal: {0}")]
     Internal(String),
 }
@@ -45,6 +48,7 @@ impl IntoResponse for ApiError {
             ApiError::Conflict(c) => (StatusCode::CONFLICT, *c),
             ApiError::DeviceMismatch(_) => (StatusCode::CONFLICT, "device_mismatch"),
             ApiError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+            ApiError::Unavailable(c) => (StatusCode::SERVICE_UNAVAILABLE, *c),
             ApiError::Internal(msg) => {
                 tracing::error!(error = %msg, "internal error");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal")

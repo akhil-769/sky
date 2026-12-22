@@ -49,6 +49,7 @@ import { decodeWire, encodeWire, type Effect, type ViewLimit, type Wire, type Wi
 import type { Prefs } from './prefs';
 import { fetchBlob, revokeBlob, uploadBlob } from '@/features/media/blobAccess';
 import { forget, forgetAll } from '@/features/media/mediaMemory';
+import { fetchGif, type GifResult } from '@/features/media/gifs';
 import type { PreparedPhoto } from '@/features/media/photo';
 import { SealedSender, pinnedTrustRoot } from './sealedSender';
 import { SentLog, remainingTtl } from './sentLog';
@@ -91,7 +92,8 @@ export type Messenger = {
   loadVoice: (m: Extract<Message, { kind: 'voice' }>) => Promise<{ ext: string; audio: Uint8Array }>;
   sendImage: (chatId: string, photo: PreparedPhoto, views?: ViewLimit) => Promise<void>;
   /** Decrypted JPEG bytes, in memory only. Uses up a view when limited. */
-  loadImage: (m: Extract<Message, { kind: 'image' }>) => Promise<Uint8Array>;
+  loadImage: (m: Extract<Message, { kind: 'image' | 'gif' }>) => Promise<Uint8Array>;
+  sendGif: (chatId: string, g: GifResult) => Promise<void>;
   reportScreenshot: (chatId: string, what: 'chat' | 'media') => void;
   /** Alias, chat style, mute: applied here and synced to my own devices only. */
   savePrefs: (chatId: string, p: Prefs) => void;
@@ -316,7 +318,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const sendDelete = useCallback((chatId: string, id: string) => {
     const m = stateRef.current.messages[chatId]?.find((x) => x.id === id);
     // Deleting a photo or voice note takes its encrypted file off the server too.
-    if (m && m.from === 'me' && (m.kind === 'image' || m.kind === 'voice')) {
+    if (m && m.from === 'me' && (m.kind === 'image' || m.kind === 'voice' || m.kind === 'gif')) {
       sessionRef.current.token().then((t) => revokeBlob(t, m.blob)).catch(() => {});
     }
     forget(id);
@@ -352,7 +354,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [sendBody]);
 
   /** Fetch and decrypt media. Uses up a view when limited; when none are left, the key is forgotten too. */
-  const openMedia = useCallback(async (m: Extract<Message, { kind: 'voice' | 'image' }>): Promise<Uint8Array> => {
+  const openMedia = useCallback(async (m: Extract<Message, { kind: 'voice' | 'image' | 'gif' }>): Promise<Uint8Array> => {
     try {
       const { data: sealed, viewsLeft } = await fetchBlob(await sessionRef.current.token(), m.blob);
       if (viewsLeft !== null && m.from !== 'me') a.setViewsLeft(m.chatId, m.id, viewsLeft);
@@ -361,7 +363,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       return data;
     } catch (e) {
       // Already used up (or expired) on the server: mark it, so it isn't offered again.
-      if (e instanceof ApiError && (e.status === 404 || e.status === 409) && m.maxViews && m.from !== 'me') a.setViewsLeft(m.chatId, m.id, 0);
+      if (e instanceof ApiError && (e.status === 404 || e.status === 409) && m.kind !== 'gif' && m.maxViews && m.from !== 'me') a.setViewsLeft(m.chatId, m.id, 0);
       throw e;
     }
   }, [a]);
@@ -372,7 +374,18 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     return v;
   }, [openMedia]);
 
-  const loadImage = useCallback((m: Extract<Message, { kind: 'image' }>) => openMedia(m), [openMedia]);
+  const loadImage = useCallback((m: Extract<Message, { kind: 'image' | 'gif' }>) => openMedia(m), [openMedia]);
+
+  /** A GIF picked from the provider: fetched through SKY's proxy, then sent encrypted like a photo. */
+  const sendGif = useCallback(async (chatId: string, g: GifResult) => {
+    const chat = stateRef.current.chats[chatId];
+    if (!chat?.peer) return;
+    const token = await sessionRef.current.token();
+    const { bytes, mime } = await fetchGif(token, g.full);
+    const { sealed, key } = sealBlob(bytes);
+    const blob = await uploadBlob(token, chat.peer, ttlSec(chat.ttlMs), sealed);
+    sendBody(chatId, { kind: 'gif', blob, key: b64url(key), w: g.w, h: g.h, mime });
+  }, [sendBody]);
 
   /** Alias Mode: apply here, and copy to my other devices (never to the person). */
   const savePrefs = useCallback((chatId: string, p: Prefs) => {
@@ -704,9 +717,9 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [call, getSignal]);
 
   const value = useMemo<Messenger>(() => ({
-    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot, savePrefs, setDuo,
+    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, reportScreenshot, savePrefs, setDuo,
     setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice,
-  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
+  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -725,6 +738,7 @@ function wireBodyOf(m: Message): WireBody | null {
     case 'duo': return { kind: 'duo', mine: m.mine, yours: m.yours, caption: m.caption };
     case 'voice': return { kind: 'voice', blob: m.blob, key: m.key, ms: m.ms, ...(m.maxViews === 1 ? { views: 1 as const } : {}) };
     case 'image': return { kind: 'image', blob: m.blob, key: m.key, w: m.w, h: m.h, ...(m.maxViews ? { views: m.maxViews as ViewLimit } : {}) };
+    case 'gif': return { kind: 'gif', blob: m.blob, key: m.key, w: m.w, h: m.h, mime: m.mime };
     default: return null;
   }
 }
