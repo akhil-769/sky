@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Screen, TopBar } from '@/ui/components/Screen';
@@ -10,6 +10,7 @@ import { SectionLabel, Tag, Toggle } from '@/ui/components/Controls';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { palette, radius } from '@/ui/theme/tokens';
 import { useMessenger, type SafetyInfo } from '@/features/messaging/MessengerProvider';
+import type { ContactKt } from '@/features/kt/transparency';
 import { groupDigits } from '@/features/security/signal/safetyFormat';
 
 /**
@@ -27,6 +28,13 @@ export default function SafetyNumber() {
   const [scanning, setScanning] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const busy = useRef(false);
+  const [log, setLog] = useState<ContactKt | null>(null);
+  const { ktContact } = msgr;
+  useEffect(() => {
+    let live = true;
+    ktContact(name).then((r) => { if (live) setLog(r); }, () => { if (live) setLog({ state: 'unavailable', why: 'offline' }); });
+    return () => { live = false; };
+  }, [ktContact, name]);
 
   const { safety, e2ee } = msgr;
   const fetchInfo = useCallback(() => safety(name).then(
@@ -128,7 +136,32 @@ export default function SafetyNumber() {
         </>
       ) : null}
 
+      <SectionLabel n="03">Public key log</SectionLabel>
+      <LogStatus log={log} name={name} />
+      <Button label="About the public key log" size="s" variant="ghost" style={{ marginTop: 8, alignSelf: 'flex-start' }} onPress={() => router.push('/key-log')} />
+
       {error ? <T v="small" color={t.danger} style={{ marginTop: 12 }}>{error}</T> : null}
     </Screen>
+  );
+}
+
+function LogStatus({ log, name }: { log: ContactKt | null; name: string }) {
+  const { t } = useTheme();
+  if (!log) return <T v="small" muted>Checking…</T>;
+  const [tag, label, body, danger] = ((): [ 'live' | 'planned' | 'prototype', string, string, boolean] => {
+    switch (log.state) {
+      case 'verified': return ['live', 'Matches', `The key this phone uses for @${name} is the one in SKY’s public log (epoch ${log.epoch}).`, false];
+      case 'changed': return ['prototype', 'Different', `@${name}’s key in the public log isn’t the one this phone uses. A new phone or reinstall explains it, and their next message brings the new key. Otherwise compare safety numbers.`, true];
+      case 'deleted': return ['planned', 'Deleted', `The log says @${name}’s account was deleted.`, true];
+      case 'pending': return ['planned', 'Waiting', `@${name} isn’t in the log yet (new accounts appear within minutes).`, false];
+      case 'failed': return ['prototype', 'Problem', 'The server’s answer didn’t check out. See Settings › Public key log.', true];
+      default: return ['planned', 'Not checked', log.why === 'no_pins' ? 'This build doesn’t check the log.' : log.why === 'no_core' ? 'Needs the SKY app.' : 'Couldn’t reach SKY right now.', false];
+    }
+  })();
+  return (
+    <View style={{ gap: 6 }} accessibilityLiveRegion={danger ? 'assertive' : 'polite'}>
+      <View style={{ flexDirection: 'row' }}><Tag kind={tag} text={label} /></View>
+      <T v="small" color={danger ? t.danger : t.textMuted}>{body}</T>
+    </View>
   );
 }

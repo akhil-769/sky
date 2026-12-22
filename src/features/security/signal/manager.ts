@@ -331,6 +331,8 @@ export class SignalManager {
   setVerified(name: string, v: boolean) { return this.store.setVerified(name, v); }
   approveIdentity(name: string) { return this.store.approve(name); }
   peerIdentity(name: string) { return this.store.peer(name); }
+  /** This account's identity public key (33 bytes), once loaded. */
+  localIdentityKey(): Bytes | null { return this.local?.identityKey ?? null; }
   forget(name: string) { return this.serial(() => this.store.forgetPeer(name)); }
 
   private toBundle(d: BundleDevice): PublicBundle {

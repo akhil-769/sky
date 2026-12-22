@@ -58,6 +58,8 @@ import { isVibePattern } from '@/features/push/pushPayload';
 import type { Stashed } from '@/features/lock/sealedSpace';
 import type { PreparedPhoto } from '@/features/media/photo';
 import { SealedSender, pinnedTrustRoot } from './sealedSender';
+import { KeyTransparency, pinnedKtKeys, type ContactKt, type KtAlert, type KtAnswer, type SelfKt } from '@/features/kt/transparency';
+import { nativeMls } from '@/features/groups/mlsCore';
 import { emitGroupFrame, sendToGroup, setViewingChat } from '@/features/groups/groupBus';
 import { SentLog, remainingTtl } from './sentLog';
 import { signalSend, type Sealing } from './signalSend';
@@ -125,6 +127,10 @@ export type Messenger = {
   clearSecurityAlerts: () => void;
   /** Approve the new device whose link QR was scanned (hands over keys and chats). */
   linkDevice: (qr: string) => Promise<{ history: 'full' | 'trimmed' | 'none' }>;
+  /** Key transparency (ADR-024): my own entry in the public key log, and its alerts. */
+  kt: { self: SelfKt; alerts: KtAlert[]; acknowledge: (i: number) => void; checkSelf: () => void };
+  /** Check someone's key against the public key log. */
+  ktContact: (username: string) => Promise<ContactKt>;
 };
 
 const Ctx = createContext<Messenger | null>(null);
@@ -142,6 +148,10 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const [active, setActive] = useState<string[]>([]);
   const [e2ee, setE2ee] = useState<E2eeState>(() => (e2eeAvailable() ? 'starting' : 'unavailable'));
   const [securityAlerts, setSecurityAlerts] = useState<SecurityAlert[]>([]);
+  const [ktSelf, setKtSelf] = useState<SelfKt>({ state: 'unknown' });
+  const [ktAlerts, setKtAlerts] = useState<KtAlert[]>([]);
+  const ktRef = useRef<KeyTransparency | null>(null);
+  const ktChecked = useRef(new Map<string, number>());
 
   // Callbacks below run long after render; they read the latest state through refs.
   // Layout effects run before any screen's passive effects, so screens never see stale state.
@@ -176,6 +186,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   // ---- Signal -------------------------------------------------------------------
   const onIdentity = useCallback((e: IdentityEvent) => {
+    ktChecked.current.delete(e.name);
     a.addEvent(peerId(e.name), 'keyChange', e.wasVerified
       ? `@${e.name}’s safety number changed. You had verified them, so sending is paused until you check the new number.`
       : `@${e.name}’s safety number changed (new phone or reinstall). Check it in chat options if you want to be sure.`);
@@ -197,6 +208,18 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
         await ss.certificate().catch(() => null);
         m.trustRoot = ss.trustRoot();
         ss.myKey().catch(() => {}); // uploaded once; retried on the next start if offline
+        const me = sessionRef.current.account?.username;
+        const core = nativeMls();
+        if (me) {
+          const kt = new KeyTransparency({
+            keys: () => sessionRef.current.call('GET', '/v1/kt/keys'),
+            lookup: (u) => sessionRef.current.call<KtAnswer>('GET', `/v1/kt/lookup/${encodeURIComponent(u)}`),
+            history: () => sessionRef.current.call<KtAnswer>('GET', '/v1/kt/history'),
+          }, core ? (op, args) => core(op, args) : null, m.kv, pinnedKtKeys(), __DEV__, me);
+          kt.onAlerts = (list) => setKtAlerts([...list]);
+          ktRef.current = kt;
+          kt.alerts().then((list) => setKtAlerts([...list])).catch(() => {});
+        }
         return m;
       })();
       signal.current = p;
@@ -764,6 +787,54 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [status, state.ghost, state.contacts, call]);
 
   // ---- safety numbers -----------------------------------------------------------
+  // ---- key transparency (ADR-024) ----------------------------------------------
+  const ktWarned = useRef(new Set<string>());
+  const ktContact = useCallback(async (username: string): Promise<ContactKt> => {
+    const m = await getSignal();
+    const kt = ktRef.current;
+    if (!kt) return { state: 'unavailable', why: 'no_core' };
+    const p = await m.peerIdentity(username);
+    const r = await kt.checkContact(username, p ? b64url(p.identityKey) : null);
+    ktChecked.current.set(username, Date.now());
+    if (r.state === 'changed' && !ktWarned.current.has(`${username}:${r.version}`)) {
+      ktWarned.current.add(`${username}:${r.version}`);
+      a.addEvent(peerId(username), 'keyChange',
+        `@${username}’s key in SKY’s public key log isn’t the one this phone uses for them. If they got a new phone, their next message brings the new key; otherwise check the safety number in chat options.`);
+    }
+    return r;
+  }, [getSignal, a]);
+
+  const ktCheckSelf = useCallback(async () => {
+    const m = await getSignal();
+    const kt = ktRef.current;
+    const mine = m.localIdentityKey();
+    if (!kt || !mine) return;
+    setKtSelf(await kt.checkSelf(b64url(mine)));
+  }, [getSignal]);
+
+  // My own entry now and every 6 hours; contacts not checked in the last day, a few at a time.
+  const contactsRef = useRef(state.contacts);
+  useLayoutEffect(() => { contactsRef.current = state.contacts; }, [state.contacts]);
+  useEffect(() => {
+    if (!signedIn || e2ee !== 'ready') return;
+    const tick = () => {
+      ktCheckSelf().catch(() => {});
+      const day = Date.now() - 86_400_000;
+      const due = Object.values(contactsRef.current)
+        .filter((c) => c.id.startsWith('u_') && (ktChecked.current.get(c.username) ?? 0) < day)
+        .slice(0, 20);
+      (async () => { for (const c of due) await ktContact(c.username).catch(() => null); })();
+    };
+    tick();
+    const t = setInterval(tick, 6 * 3_600_000);
+    return () => clearInterval(t);
+  }, [signedIn, e2ee, ktCheckSelf, ktContact]);
+
+  const ktAcknowledge = useCallback((i: number) => { ktRef.current?.acknowledge(i).catch(() => {}); }, []);
+  const kt = useMemo(() => ({
+    self: ktSelf, alerts: ktAlerts, acknowledge: ktAcknowledge, checkSelf: () => { ktCheckSelf().catch(() => {}); },
+  }), [ktSelf, ktAlerts, ktAcknowledge, ktCheckSelf]);
+
   const safety = useCallback(async (username: string): Promise<SafetyInfo | null> => {
     const m = await getSignal();
     const [n, p] = await Promise.all([m.safetyNumber(username), m.peerIdentity(username)]);
@@ -808,8 +879,8 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<Messenger>(() => ({
     status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, sendFile, loadFile, reportScreenshot, savePrefs, setDuo,
-    setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice,
-  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, sendFile, loadFile, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
+    setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice, kt, ktContact,
+  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, sendFile, loadFile, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice, kt, ktContact]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

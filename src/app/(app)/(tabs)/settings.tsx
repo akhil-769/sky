@@ -25,7 +25,9 @@ export default function Settings() {
   const a = useActions();
   const sheet = useSheet();
   const api = useSkyApi();
-  const alerts = useMessenger().securityAlerts.length;
+  const msgr = useMessenger();
+  const alerts = msgr.securityAlerts.length;
+  const ktOpen = msgr.kt.alerts.filter((x) => !x.acknowledged).length;
   const setDiscoverable = (discoverable: boolean) => {
     a.updateSettings({ discoverable });
     api.updateMe({ discoverable }).catch(() => a.updateSettings({ discoverable: !discoverable }));
@@ -38,7 +40,6 @@ export default function Settings() {
       sheet.show({ title: 'Not changed', phase: 7, body: 'SKY couldn’t reach its server, so the setting wasn’t saved. Try again when you’re online.' });
     });
   };
-  const planned = (title: string, phase: number, body: string, points?: string[]) => () => sheet.show({ title, phase, body, points });
   const lock = useLock();
   const vibes = useVibes();
 
@@ -109,7 +110,8 @@ export default function Settings() {
       <Row label="Chat lock, app lock & Vault PIN" detail={lock.hasPin ? `On${lock.settings.appLock ? ' · SKY locks itself' : ''}${lock.settings.biometric ? ' · biometrics' : ''}` : 'Off · set a PIN'} tag={lock.hasPin ? <Tag kind="live" text="On" /> : undefined} onPress={() => router.push('/lock-settings')} />
       <Row label="Locked chats" detail="Sealed with your PIN, hidden from the inbox" onPress={() => router.push('/locked')} />
       <Row label="Decoy PIN" detail={lock.hasPin ? 'Opens a harmless decoy Vault and inbox' : 'Set a PIN first'} onPress={() => router.push('/lock-settings')} />
-      <Row label="Safety numbers" detail="In each chat’s ••• menu: compare 60 digits or scan" onPress={planned('Safety numbers', 4, 'Open a chat, tap ••• and choose “Verify safety number”. Compare 60 digits or scan each other’s code. A key change shows a warning you can’t dismiss without looking. A key transparency log comes in Phase 10.')} />
+      <Row label="Safety numbers" detail="In each chat’s ••• menu: compare 60 digits or scan" tag={<Tag kind="live" />} onPress={() => sheet.show({ title: 'Safety numbers', phase: 4, body: 'Open a chat, tap ••• and choose “Verify safety number”. Compare 60 digits or scan each other’s code. A key change shows a warning you can’t dismiss without looking.' })} />
+      <Row label="Public key log" detail={ktOpen ? `${ktOpen} alert${ktOpen === 1 ? '' : 's'} · check now` : 'Key transparency: your key and your contacts’, checked'} tag={<Tag kind={ktOpen ? 'prototype' : 'live'} text={ktOpen ? 'Alert' : undefined} />} onPress={() => router.push('/key-log')} />
       <Row label="Security alerts" detail={alerts ? `${alerts} new · devices added or removed, restores` : 'New device, removal, restore'} tag={<Tag kind="live" text={alerts ? `${alerts} new` : undefined} />} onPress={() => router.push('/devices')} />
 
       <SectionLabel n="04">Appearance</SectionLabel>
@@ -127,7 +129,7 @@ export default function Settings() {
       <Row label="Delete account" detail="Erase everything on SKY’s server" onPress={() => sheet.sheet({ title: 'Delete your account?', render: (close) => <LeaveSheet kind="delete" close={close} /> })} />
 
       <View style={{ marginTop: 30, gap: 4 }}>
-        <T v="label" muted>SKY · v0.9.0 · Phase 9</T>
+        <T v="label" muted>SKY · v0.10.0 · Phase 10</T>
         <T v="small" muted>Real chats with your connections are end-to-end encrypted with the Signal protocol. Demo chats are marked “Prototype”. See docs/PHASES.md.</T>
       </View>
     </Screen>

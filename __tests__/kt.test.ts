@@ -1,0 +1,127 @@
+import { KeyTransparency, pinnedKtKeys, SELF_MISSING_AFTER_MS, type KtAnswer, type KtVerify } from '@/features/kt/transparency';
+
+// The native verifier is tested in Rust against a real AKD directory (native/sky-kt,
+// native/sky-mls/tests/kt.rs). Here a fake stands in: a "proof" is the JSON the core
+// would return, or "bad:<code>" for one that doesn't verify.
+const fakeVerify: KtVerify = async (_op, args) => {
+  const p = String(args.proof);
+  if (p.startsWith('bad:')) throw Object.assign(new Error('kt'), { code: p.slice(4) });
+  return JSON.parse(p) as Record<string, unknown>;
+};
+
+const PIN = { signing: 'S'.repeat(43), vrf: 'V'.repeat(43) };
+const head = (epoch: number, root = `r${epoch}`) => ({ epoch, root, signature: 'sig' });
+const lookup = (epoch: number, version: number, key: string | null, root?: string): KtAnswer => ({
+  head: head(epoch, root),
+  proof: JSON.stringify({ version, epoch: epoch - 1, entry: key ? { kind: 'identity', key } : { kind: 'deleted' } }),
+  pending: false,
+});
+const history = (epoch: number, keys: [number, string][], root?: string): KtAnswer => ({
+  head: head(epoch, root),
+  proof: JSON.stringify({ versions: keys.map(([e, k], i) => ({ version: keys.length - i, epoch: e, entry: { kind: 'identity', key: k } })) }),
+  pending: false,
+});
+
+function setup(opts: { pinned?: typeof PIN | null; dev?: boolean; verify?: KtVerify | null } = {}) {
+  const store = new Map<string, Uint8Array>();
+  const kv = { getKv: async (k: string) => store.get(k) ?? null, setKv: async (k: string, v: Uint8Array) => { store.set(k, v); } };
+  const answers = { lookup: new Map<string, KtAnswer>(), history: null as KtAnswer | null, keys: { signing_key: 'A'.repeat(43), vrf_key: 'B'.repeat(43) } };
+  const api = {
+    keys: async () => answers.keys,
+    lookup: async (u: string) => answers.lookup.get(u) ?? { head: null, proof: null, pending: true },
+    history: async () => answers.history ?? { head: null, proof: null, pending: false },
+  };
+  let t = 1_000_000;
+  const clock = { now: () => t, advance: (ms: number) => { t += ms; } };
+  const make = () => new KeyTransparency(api, opts.verify === undefined ? fakeVerify : opts.verify, kv,
+    opts.pinned === undefined ? PIN : opts.pinned, opts.dev ?? false, 'me', clock.now);
+  return { kt: make(), make, answers, clock };
+}
+
+describe('key transparency on the phone', () => {
+  it('verifies a contact whose logged key is the one in use, and notices a different one', async () => {
+    const { kt, answers } = setup();
+    answers.lookup.set('bob', lookup(5, 1, 'KEY1'));
+    expect(await kt.checkContact('bob', 'KEY1')).toEqual({ state: 'verified', epoch: 4, version: 1 });
+    answers.lookup.set('bob', lookup(6, 2, 'KEY2'));
+    expect(await kt.checkContact('bob', 'KEY1')).toEqual({ state: 'changed', epoch: 5, version: 2 });
+    answers.lookup.set('bob', lookup(7, 3, null));
+    expect(await kt.checkContact('bob', 'KEY2')).toEqual({ state: 'deleted' });
+    answers.lookup.delete('bob');
+    expect(await kt.checkContact('bob', null)).toEqual({ state: 'pending' });
+    expect(await kt.alerts()).toEqual([]);
+  });
+
+  it('catches a rollback, a split view and a proof that does not verify, and remembers them', async () => {
+    const { kt, make, answers } = setup();
+    answers.lookup.set('bob', lookup(9, 2, 'K'));
+    await kt.checkContact('bob', 'K');
+    // An older epoch.
+    answers.lookup.set('bob', lookup(8, 2, 'K'));
+    expect(await kt.checkContact('bob', 'K')).toEqual({ state: 'failed', reason: 'rollback' });
+    // The same epoch with another root.
+    answers.lookup.set('bob', lookup(9, 2, 'K', 'other'));
+    expect(await kt.checkContact('bob', 'K')).toEqual({ state: 'failed', reason: 'split' });
+    // A newer epoch but an older version of Bob's entry.
+    answers.lookup.set('bob', lookup(10, 1, 'K'));
+    expect(await kt.checkContact('bob', 'K')).toEqual({ state: 'failed', reason: 'rollback' });
+    // Garbage.
+    answers.lookup.set('carol', { head: head(11), proof: 'bad:invalid_proof', pending: false });
+    expect(await kt.checkContact('carol', 'K')).toEqual({ state: 'failed', reason: 'bad_proof' });
+    const kinds = (await make().alerts()).map((a) => a.kind);
+    expect(kinds.sort()).toEqual(['bad_proof', 'rollback', 'rollback', 'split']);
+  });
+
+  it('monitors my own entry: catches a substitution even after the server reverts it', async () => {
+    const { kt, answers } = setup();
+    // Recovered once (OLD), then my key.
+    answers.history = history(5, [[4, 'MINE'], [2, 'OLD']]);
+    expect(await kt.checkSelf('MINE')).toEqual({ state: 'verified', epoch: 5, versions: 2 });
+    // The server published someone else's key for me, then put mine back.
+    answers.history = history(8, [[7, 'MINE'], [6, 'EVIL'], [4, 'MINE'], [2, 'OLD']]);
+    expect(await kt.checkSelf('MINE')).toEqual({ state: 'alert', reason: 'self_key' });
+    expect((await kt.alerts())[0]).toMatchObject({ kind: 'self_key', detail: expect.stringContaining('epoch 6') });
+    // A log that never showed my key at all.
+    const other = setup();
+    other.answers.history = history(3, [[2, 'EVIL']]);
+    expect(await other.kt.checkSelf('MINE')).toEqual({ state: 'alert', reason: 'self_key' });
+  });
+
+  it('expects my account in the log within an hour', async () => {
+    const { kt, answers, clock } = setup();
+    expect(await kt.checkSelf('MINE')).toEqual({ state: 'pending' });
+    clock.advance(SELF_MISSING_AFTER_MS + 1);
+    answers.history = { head: null, proof: null, pending: true };
+    expect(await kt.checkSelf('MINE')).toEqual({ state: 'pending' }); // queued: fine
+    answers.history = { head: null, proof: null, pending: false };
+    expect(await kt.checkSelf('MINE')).toEqual({ state: 'alert', reason: 'self_missing' });
+  });
+
+  it('uses pinned keys; development builds remember served keys and warn if they change', async () => {
+    const release = setup({ pinned: null, dev: false });
+    expect(await release.kt.checkContact('bob', 'K')).toEqual({ state: 'unavailable', why: 'no_pins' });
+    expect(await release.kt.checkSelf('K')).toEqual({ state: 'unavailable', why: 'no_pins' });
+
+    const dev = setup({ pinned: null, dev: true });
+    dev.answers.lookup.set('bob', lookup(2, 1, 'K'));
+    expect((await dev.kt.checkContact('bob', 'K')).state).toBe('verified');
+    dev.answers.keys = { signing_key: 'C'.repeat(43), vrf_key: 'B'.repeat(43) };
+    expect(await dev.kt.checkContact('bob', 'K')).toEqual({ state: 'failed', reason: 'keys_changed' });
+
+    expect(await setup({ verify: null }).kt.checkContact('bob', 'K')).toEqual({ state: 'unavailable', why: 'no_core' });
+    expect(pinnedKtKeys('x', 'y')).toBeNull();
+    expect(pinnedKtKeys(' ' + 'a'.repeat(43), 'b'.repeat(43))).toEqual({ signing: 'a'.repeat(43), vrf: 'b'.repeat(43) });
+  });
+
+  it('acknowledging hides an alert but keeps it', async () => {
+    const { kt, answers } = setup();
+    answers.lookup.set('bob', { head: head(3), proof: 'bad:bad_head', pending: false });
+    await kt.checkContact('bob', 'K');
+    const seen: number[] = [];
+    kt.onAlerts = (a) => seen.push(a.length);
+    const after = await kt.acknowledge(0);
+    expect(after).toHaveLength(1);
+    expect(after[0]!.acknowledged).toBe(true);
+    expect(seen).toEqual([1]);
+  });
+});
