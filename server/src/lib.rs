@@ -168,8 +168,28 @@ pub fn client_ip(ci: &ConnectInfo<SocketAddr>) -> String {
 }
 
 /// Delete expired challenges, access tokens and pairing codes.
+/// Activity pushes an opted-in account's deletion date forward (Phase 7). Called
+/// on login and token refresh, which an app in use does every 15 minutes; the
+/// date only changes once a day, so it records nothing finer than the day.
+pub async fn touch_activity(tx: &mut db::Tx, account: uuid::Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE accounts SET delete_after = current_date + autodelete_days
+          WHERE id = $1 AND autodelete_days IS NOT NULL
+            AND delete_after < current_date + autodelete_days",
+    )
+    .bind(account)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub async fn sweep(db: &PgPool) -> Result<(), sqlx::Error> {
     let mut tx = db::begin_system(db).await?;
+    // Accounts inactive past the period their owner chose (with everything tied
+    // to them: devices, keys, sessions, connections, queued messages, files).
+    sqlx::query("DELETE FROM accounts WHERE delete_after < current_date")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM challenges WHERE expires_at < now() - interval '1 hour'")
         .execute(&mut *tx)
         .await?;

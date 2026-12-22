@@ -2874,3 +2874,115 @@ async fn attachments_up_to_16_mib_within_a_per_account_quota() {
         .unwrap();
     assert_eq!(r.status(), 200);
 }
+
+#[tokio::test]
+async fn auto_delete_after_inactivity_is_opt_in_private_and_enforced() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let (_, v) = srv.get("/v1/me", &a.access).await;
+    assert_eq!(v["auto_delete_days"], 0, "off by default");
+    assert_eq!(
+        v["delete_after"],
+        Value::Null,
+        "no activity date kept when off"
+    );
+
+    for bad in [1, 31, 364, -30] {
+        let (s, _) = srv
+            .call(
+                "PATCH",
+                "/v1/me",
+                Some(&a.access),
+                Some(json!({ "auto_delete_days": bad })),
+            )
+            .await;
+        assert_eq!(s, 400, "{bad}");
+    }
+    let (s, v) = srv
+        .call(
+            "PATCH",
+            "/v1/me",
+            Some(&a.access),
+            Some(json!({ "auto_delete_days": 30 })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["auto_delete_days"], 30);
+    let today: String = sqlx::query_scalar("SELECT (current_date + 30)::text")
+        .fetch_one(&srv.db)
+        .await
+        .unwrap();
+    assert_eq!(v["delete_after"], json!(today), "a date, nothing finer");
+
+    // Nobody else learns it: not in B's view of A.
+    for path in [
+        format!("/v1/directory/{}", a.name),
+        "/v1/connections".into(),
+    ] {
+        let (st, seen) = srv.get(&path, &b.access).await;
+        assert_eq!(st, 200, "{path}");
+        assert!(seen.to_string().contains(&a.name), "{seen}");
+        assert!(!seen.to_string().contains("delete"), "{seen}");
+    }
+
+    // Pretend A went quiet: the deadline is yesterday.
+    let set_deadline = |days: i32| {
+        let db = srv.db.clone();
+        let name = a.name.clone();
+        async move {
+            let mut tx = sky_server::db::begin_system(&db).await.unwrap();
+            sqlx::query("UPDATE accounts SET delete_after = current_date + $1 WHERE username = $2")
+                .bind(days)
+                .bind(name)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+    };
+    // Using SKY (a token refresh) pushes it forward again.
+    set_deadline(3).await;
+    let (s, t) = refresh(&srv, &a.key, &a.refresh).await;
+    assert_eq!(s, 200);
+    let access = t["access_token"].as_str().unwrap().to_owned();
+    let (_, v) = srv.get("/v1/me", &access).await;
+    assert_eq!(v["delete_after"], json!(today));
+
+    // Off again: the date is gone.
+    let (_, v) = srv
+        .call(
+            "PATCH",
+            "/v1/me",
+            Some(&access),
+            Some(json!({ "auto_delete_days": 0 })),
+        )
+        .await;
+    assert_eq!(
+        (v["auto_delete_days"].clone(), v["delete_after"].clone()),
+        (json!(0), Value::Null)
+    );
+
+    // On, then inactive past the deadline: the sweep deletes the account, and only it.
+    srv.call(
+        "PATCH",
+        "/v1/me",
+        Some(&access),
+        Some(json!({ "auto_delete_days": 90 })),
+    )
+    .await;
+    set_deadline(0).await;
+    sky_server::sweep(&srv.db).await.unwrap();
+    assert_eq!(
+        srv.get("/v1/me", &access).await.0,
+        200,
+        "the last day still counts"
+    );
+    set_deadline(-1).await;
+    sky_server::sweep(&srv.db).await.unwrap();
+    assert_eq!(srv.get("/v1/me", &access).await.0, 401, "deleted");
+    assert_eq!(
+        srv.get("/v1/me", &b.access).await.0,
+        200,
+        "others untouched"
+    );
+}

@@ -13,7 +13,7 @@ export function useSkyApi() {
   const { call } = useSession();
   return useMemo(() => ({
     me: () => call<MeResponse>('GET', '/v1/me'),
-    updateMe: (patch: Partial<Pick<MeResponse, 'discoverable' | 'display_name' | 'bio' | 'avatar' | 'strangers_see'>>) =>
+    updateMe: (patch: Partial<Pick<MeResponse, 'discoverable' | 'display_name' | 'bio' | 'avatar' | 'strangers_see' | 'auto_delete_days'>>) =>
       call<MeResponse>('PATCH', '/v1/me', patch),
     directory: (username: string) => call<Profile>('GET', `/v1/directory/${encodeURIComponent(username)}`),
     sendRequest: (username: string) => call<Profile>('POST', '/v1/requests', { username }),

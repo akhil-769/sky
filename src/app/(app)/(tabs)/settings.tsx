@@ -12,6 +12,7 @@ import { APP_THEMES } from '@/ui/theme/themes';
 import { radius } from '@/ui/theme/tokens';
 import { useActions, useAppState } from '@/state/store';
 import type { AutoDelete } from '@/state/types';
+import { AUTO_DELETE_DAYS } from '@/features/identity/types';
 import { useSkyApi } from '@/features/identity/api';
 import { useLock } from '@/features/lock/LockProvider';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
@@ -27,6 +28,14 @@ export default function Settings() {
   const setDiscoverable = (discoverable: boolean) => {
     a.updateSettings({ discoverable });
     api.updateMe({ discoverable }).catch(() => a.updateSettings({ discoverable: !discoverable }));
+  };
+  const setAutoDelete = (autoDelete: AutoDelete) => {
+    const before = s.settings.autoDelete;
+    a.updateSettings({ autoDelete });
+    api.updateMe({ auto_delete_days: AUTO_DELETE_DAYS[autoDelete] }).catch(() => {
+      a.updateSettings({ autoDelete: before });
+      sheet.show({ title: 'Not changed', phase: 7, body: 'SKY couldn’t reach its server, so the setting wasn’t saved. Try again when you’re online.' });
+    });
   };
   const planned = (title: string, phase: number, body: string, points?: string[]) => () => sheet.show({ title, phase, body, points });
   const lock = useLock();
@@ -76,10 +85,13 @@ export default function Settings() {
         onPress={() => sheet.sheet({ title: 'Registration Lock', render: (close) => <RegistrationLockSheet close={close} /> })} />
       <Row label="Linked devices" detail="Up to five · link a tablet, laptop or new phone" tag={<Tag kind="live" />} onPress={() => router.push('/devices')} />
       <View style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
-        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}><T v="bodyStrong">Delete account if inactive</T><Tag kind="planned" text="Server · Phase 7" /></View>
-        <Segmented<AutoDelete> label="Auto-delete after inactivity" value={s.settings.autoDelete} onChange={(autoDelete) => a.updateSettings({ autoDelete })}
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}><T v="bodyStrong">Delete account if inactive</T><Tag kind="live" text={s.settings.autoDelete === 'off' ? 'Off' : 'On'} /></View>
+        <Segmented<AutoDelete> label="Auto-delete after inactivity" value={s.settings.autoDelete} onChange={setAutoDelete}
           options={[{ value: 'off', label: 'Off' }, { value: '30d', label: '30 d' }, { value: '90d', label: '90 d' }, { value: '6m', label: '6 mo' }, { value: '1y', label: '1 yr' }]} />
-        <T v="small" muted>Saved on this phone for now. Once enforced by the server, you’ll get reminders 7 days and 1 day before. Contacts only ever see “deleted”, never why.</T>
+        <T v="small" muted>{s.settings.autoDelete === 'off'
+          ? 'Off: your account stays until you delete it.'
+          : 'If you don’t open SKY on any of your devices for this long, SKY’s server deletes your account and everything it holds for you. Opening SKY resets the clock.'}</T>
+        <T v="small" muted>The server keeps only the date, not when you were online, and only while this is on. Contacts only ever see “deleted”, never why. Reminders 7 days and 1 day before need notifications (Phase 8), so for now there are none.</T>
       </View>
 
       <SectionLabel n="02">Privacy</SectionLabel>

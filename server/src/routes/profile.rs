@@ -25,11 +25,13 @@ pub async fn me(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> 
     .bind(me.account)
     .fetch_one(&mut *tx)
     .await?;
-    let lock: bool =
-        sqlx::query_scalar("SELECT reglock_hash IS NOT NULL FROM accounts WHERE id = $1")
-            .bind(me.account)
-            .fetch_one(&mut *tx)
-            .await?;
+    let (lock, auto_days, delete_after): (bool, Option<i16>, Option<String>) = sqlx::query_as(
+        "SELECT reglock_hash IS NOT NULL, autodelete_days, delete_after::text
+           FROM accounts WHERE id = $1",
+    )
+    .bind(me.account)
+    .fetch_one(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({
         "username": a.username,
@@ -41,6 +43,9 @@ pub async fn me(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> 
         "avatar": a.avatar,
         "strangers_see": a.strangers_see,
         "registration_lock": lock,
+        // Only ever shown to the account itself.
+        "auto_delete_days": auto_days.unwrap_or(0),
+        "delete_after": delete_after,
     })))
 }
 
@@ -52,6 +57,8 @@ pub struct UpdateMe {
     bio: Option<String>,
     avatar: Option<Value>,
     strangers_see: Option<StrangersSee>,
+    /// Delete the account after this many days without using SKY; 0 = never.
+    auto_delete_days: Option<i16>,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -93,7 +100,24 @@ pub async fn update_me(
         .map(serde_json::to_value)
         .transpose()
         .map_err(|e| ApiError::Internal(e.to_string()))?;
+    if let Some(d) = req.auto_delete_days
+        && ![0, 30, 90, 183, 365].contains(&d)
+    {
+        return Err(ApiError::BadRequest("bad_auto_delete"));
+    }
     let mut tx = db::begin_as(&st.db, me.account).await?;
+    if let Some(d) = req.auto_delete_days {
+        // Setting it counts as activity: the clock starts today.
+        sqlx::query(
+            "UPDATE accounts SET autodelete_days = nullif($2, 0),
+                    delete_after = CASE WHEN $2 = 0 THEN NULL ELSE current_date + $2 END
+              WHERE id = $1",
+        )
+        .bind(me.account)
+        .bind(d)
+        .execute(&mut *tx)
+        .await?;
+    }
     // RLS (own_update) restricts this to the caller's row as well.
     sqlx::query(
         "UPDATE accounts SET

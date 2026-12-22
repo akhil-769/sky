@@ -258,6 +258,7 @@ pub async fn session(
         return Err(ApiError::Unauthorized);
     }
     let (_, tokens) = auth::open_session(&mut tx, account, req.device_id).await?;
+    crate::touch_activity(&mut tx, account).await?;
     tx.commit().await?;
     Ok(Json(auth::token_json(&tokens)))
 }
@@ -284,9 +285,9 @@ pub async fn refresh(
     let mut tx = db::begin_system(&st.db).await?;
     let nonce = consume_challenge(&mut tx, req.challenge_id, "refresh").await?;
 
-    let live: Option<(Uuid, bool, bool, Vec<u8>)> = sqlx::query_as(
+    let live: Option<(Uuid, bool, bool, Vec<u8>, Uuid)> = sqlx::query_as(
         "SELECT s.id, s.revoked_at IS NOT NULL OR d.revoked_at IS NOT NULL,
-                s.refreshed_at < now() - make_interval(secs => $2), d.public_key
+                s.refreshed_at < now() - make_interval(secs => $2), d.public_key, d.account_id
            FROM sessions s JOIN devices d ON d.id = s.device_id
           WHERE s.refresh_hash = $1
           FOR UPDATE OF s",
@@ -296,7 +297,7 @@ pub async fn refresh(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some((session, revoked, idle, pk)) = live else {
+    let Some((session, revoked, idle, pk, account)) = live else {
         let reused: Option<Uuid> =
             sqlx::query_scalar("SELECT session_id FROM refresh_history WHERE refresh_hash = $1")
                 .bind(&hash[..])
@@ -347,6 +348,7 @@ pub async fn refresh(
         .execute(&mut *tx)
         .await?;
     let access = auth::issue_access(&mut tx, session).await?;
+    crate::touch_activity(&mut tx, account).await?;
     tx.commit().await?;
     Ok(Json(auth::token_json(&auth::Tokens {
         access,

@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { DEFAULT_AVATAR, sanitizeAvatar } from '@/features/avatar/config';
 import { useActions } from '@/state/store';
 import { useSkyApi } from './api';
+import { autoDeleteOf } from './types';
 import { useSession } from './session';
 
 /**
@@ -23,7 +24,7 @@ export function SessionBridge() {
         username: me.username, skyId: me.sky_id, displayName: me.display_name ?? '', bio: me.bio ?? '',
         avatar: me.avatar ? sanitizeAvatar(me.avatar) : DEFAULT_AVATAR, registrationLock: me.registration_lock,
       });
-      a.updateSettings({ discoverable: me.discoverable, strangersSee: me.strangers_see });
+      a.updateSettings({ discoverable: me.discoverable, strangersSee: me.strangers_see, autoDelete: autoDeleteOf(me.auto_delete_days) });
     }).catch(() => {});
     return () => { live = false; };
   }, [status, account, api, a]);
