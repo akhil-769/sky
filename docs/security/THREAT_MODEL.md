@@ -136,9 +136,9 @@ check for receipts and typing, and the Close Circle check for "active".
 | Native bridge leaks keys in errors | Only the exception's type crosses to JS; no messages or key data are logged. |
 | Relay learns who messages whom | Sealed sender (ADR-018): sealed envelopes store no sender. The certificate chains to a pinned root, and libsignal binds it to the sealing key. Still visible: recipient, time, size and IP address. |
 | Strangers spam via anonymous sends | Sealed sends need the recipient's access key (shared only with connections, rotated when one leaves), plus IP and per-recipient rate limits, and are message-only. |
-| Rogue linked device | Linking needs a signature from an existing device over the exact new device key, and the HPKE payload opens only with the QR's key (camera only). At most 5 devices; same identity required by server and app. Removal needs a fresh signature. |
+| Rogue linked device | Linking needs a signature from an existing device over the exact new device key, and the HPKE payload opens only with the QR's key (camera only). The approving phone shows the device's name and a scam warning and requires confirmation (QR phishing). At most 5 devices; same identity required by server and app. Removal needs a fresh signature. |
 | Silent device added | Security events (linked, removed, restored) are recorded for 90 days and pushed live to every device; shown under Linked devices. |
-| Broken session loses messages | Retry receipts: reset and re-request once; the sender resends once (rate limited, in-memory, 24 h). |
+| Broken session loses messages | Retry receipts: reset and re-request once; the sender resends once (rate limited, in-memory, never past the message's own expiry, same envelope kind). |
 | Forged "sync" from someone else | Sync copies are accepted only from my own identity (checked by the session, not the relay's label). |
 
 ## 6. Known gaps (tracked)

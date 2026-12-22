@@ -1,5 +1,5 @@
 import { SealedSender, pinnedTrustRoot } from '@/features/messaging/sealedSender';
-import { SentLog } from '@/features/messaging/sentLog';
+import { SentLog, remainingTtl } from '@/features/messaging/sentLog';
 import { decodeWire, encodeWire } from '@/features/messaging/protocol';
 import { b64url } from '@/lib/b64';
 
@@ -63,16 +63,27 @@ describe('sealed sender (app side)', () => {
 
 describe('retry receipts', () => {
   const pt = new Uint8Array([1]);
+  const now = Date.now();
+  const e = (to: string, at = now, expiresAt = now + 86_400_000, kind: 'message' | 'receipt' = 'message') => ({ to, chatId: `u_${to}`, plaintext: pt, kind, at, expiresAt });
   it('resends only the asker’s own envelopes, once, within a day and a rate limit', () => {
     const log = new SentLog();
-    const now = Date.now();
-    log.record('e1', { to: 'bob', chatId: 'u_bob', plaintext: pt, at: now });
-    log.record('e2', { to: 'cleo', chatId: 'u_cleo', plaintext: pt, at: now });
-    log.record('e3', { to: 'bob', chatId: 'u_bob', plaintext: pt, at: now - 2 * 86_400_000 });
+    log.record('e1', e('bob'));
+    log.record('e2', e('cleo'));
+    log.record('e3', e('bob', now - 2 * 86_400_000));
     expect(log.takeForRetry('bob', ['e1', 'e2', 'e3', 'nope'], now).length).toBe(1);
     expect(log.takeForRetry('bob', ['e1'], now)).toEqual([]);
-    for (let i = 0; i < 40; i++) log.record(`x${i}`, { to: 'dan', chatId: 'u_dan', plaintext: pt, at: now });
+    for (let i = 0; i < 40; i++) log.record(`x${i}`, e('dan'));
     expect(log.takeForRetry('dan', Array.from({ length: 40 }, (_, i) => `x${i}`), now).length).toBe(30);
+  });
+
+  it('never resends past the message’s timer, and keeps its kind and remaining time', () => {
+    const log = new SentLog();
+    log.record('short', e('bob', now - 10_000, now - 5_000)); // a 5 s message, expired
+    log.record('rcpt', e('bob', now, now + 60_000, 'receipt'));
+    const got = log.takeForRetry('bob', ['short', 'rcpt'], now);
+    expect(got.map((x) => x.kind)).toEqual(['receipt']);
+    expect(remainingTtl(got[0]!, now)).toBe(60);
+    expect(remainingTtl({ expiresAt: now + 1000 }, now)).toBe(5);
   });
 });
 

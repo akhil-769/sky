@@ -61,6 +61,7 @@ fn small() -> Router<Shared> {
         // linked devices
         .route("/v1/links", post(devices::create_link))
         .route("/v1/links/{id}", get(devices::poll_link))
+        .route("/v1/links/{id}/info", get(devices::link_info))
         .route("/v1/devices", get(devices::list_devices))
         .route("/v1/devices/{id}", delete(devices::revoke))
         .route("/v1/security-events", get(devices::security_events))

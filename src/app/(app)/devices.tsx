@@ -52,24 +52,49 @@ export default function Devices() {
     return { d, e };
   }, [call]);
 
-  // Reload when a device change is pushed while this screen is open.
+  // Load on open, and again when a device change is pushed while this screen is open.
+  // Clearing the alerts empties the list, which must not trigger another load.
+  const loaded = useRef(false);
+  const alertCount = securityAlerts.length;
   useEffect(() => {
+    if (loaded.current && alertCount === 0) return;
     let live = true;
     load().then(({ d, e }) => {
       if (!live) return;
+      loaded.current = true;
       setDevices(d.devices); setMax(d.max); setEvents(e.events);
-      clearSecurityAlerts();
+      if (alertCount) clearSecurityAlerts();
     }).catch((err) => { if (live) setError(describeError(err)); });
     return () => { live = false; };
-  }, [load, securityAlerts.length, clearSecurityAlerts]);
+  }, [load, alertCount, clearSecurityAlerts]);
 
-  const approve = async (raw: string) => {
+  // Step 1: a scanned or pasted code. Nothing is approved yet: first show what it is.
+  const [pending, setPending] = useState<{ raw: string; name: string; expiresAt: number } | null>(null);
+  const inspect = async (raw: string) => {
     if (handling.current) return;
-    if (!parseLinkQr(raw)) { setError('That isn’t a SKY link code. On the new device, choose “Link to my SKY”.'); return; }
+    const q = parseLinkQr(raw);
+    if (!q) { setError('That isn’t a SKY link code. On the new device, choose “Link to my SKY”.'); return; }
     handling.current = true;
-    setBusy(true); setError(null); setScanning(false);
+    setError(null); setNote(null); setScanning(false);
+    try {
+      const info = await call<{ name: string; expires_at: number }>('GET', `/v1/links/${q.linkId}/info?d=${q.deviceKey}`);
+      setPending({ raw, name: info.name, expiresAt: info.expires_at });
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 404 ? 'That code has expired or was already used. Start again on the new device.' : describeError(e));
+    } finally {
+      handling.current = false;
+    }
+  };
+
+  // Step 2: only after the person confirms it's their own device.
+  const approve = async () => {
+    if (!pending || handling.current) return;
+    const raw = pending.raw;
+    handling.current = true;
+    setBusy(true); setError(null);
     try {
       await messenger.linkDevice(raw);
+      setPending(null);
       setNote('Linked. The new device is finishing set-up: it gets your chats and keys, sealed so only it can open them.');
       setPasted('');
       const { d, e } = await load();
@@ -121,7 +146,7 @@ export default function Devices() {
       <T v="small" muted>On the new device: “I already have a SKY” → “Link to my SKY”. Then scan its code here.</T>
       {scanning ? (
         <View style={{ marginTop: 14, height: 300, borderRadius: radius.l, overflow: 'hidden', backgroundColor: '#000' }}>
-          <CameraView style={{ flex: 1 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={({ data }) => { approve(data); }} />
+          <CameraView style={{ flex: 1 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={({ data }) => { inspect(data); }} />
         </View>
       ) : null}
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
@@ -131,8 +156,20 @@ export default function Devices() {
       </View>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
         <Field value={pasted} onChangeText={(v) => { setPasted(v); setError(null); }} placeholder="sky://link/…" autoCapitalize="none" autoCorrect={false} style={{ flex: 1 }} accessibilityLabel="Link code" />
-        <Button label="Link" size="m" variant="ink" disabled={!pasted.trim() || busy} onPress={() => approve(pasted)} />
+        <Button label="Check" size="m" variant="ink" disabled={!pasted.trim() || busy} onPress={() => inspect(pasted)} />
       </View>
+      {pending ? (
+        <View style={{ marginTop: 14, padding: 16, borderRadius: radius.l, backgroundColor: t.surface, borderWidth: 2, borderColor: t.danger, gap: 10 }} accessibilityLiveRegion="polite">
+          <T v="h3">Link “{pending.name}” to your SKY?</T>
+          <T>This device will be able to read all your messages, now and in the future, and send as you, until you remove it.</T>
+          <T v="bodyStrong" color={t.danger}>Only link a device you own and are holding right now. If someone sent you this code or asked you to scan it, it’s a scam: SKY never asks you to scan a code to join, verify or get help.</T>
+          <T v="small" muted>{`Code expires ${new Date(pending.expiresAt).toLocaleTimeString()}. Your other devices will be told.`}</T>
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Button label="Yes, it’s my device" size="m" disabled={busy} onPress={approve} />
+            <Button label="Cancel" size="m" variant="ghost" onPress={() => setPending(null)} />
+          </View>
+        </View>
+      ) : null}
       {note ? <T v="small" style={{ marginTop: 10 }} accessibilityLiveRegion="polite">{note}</T> : null}
       {error ? <T v="small" color={t.danger} style={{ marginTop: 10 }} accessibilityLiveRegion="assertive">{error}</T> : null}
 

@@ -290,3 +290,20 @@ day.
 0.0.2–0.0.3, which have advisories. SKY uses single-shot HPKE only (a fresh context per
 message, no export API, no incremental SHAKE). The server is on v0.110.0, which is clean.
 The apps move when Signal publishes a newer Android artifact SKY can fetch.
+
+**Phase 4 review fixes (2026-12-22):**
+- **QR phishing.** A scanned link code is no longer approved immediately. The phone
+  fetches the new device's name (`GET /v1/links/{id}/info`, which needs the QR's device
+  key) and shows a warning that the device will read every message. The person must
+  confirm. The "Add someone" scanner explains that a link code is not a person.
+- **Resends.** A resend keeps the original's kind, and keeps its expiry: nothing is
+  resent once its timer has run out, and a resend gets only the time that was left.
+  Receivers accept read receipts only in receipt envelopes, so they always pass the
+  server's Ghost Mode check.
+- **Strangers' sealed messages.** These are refused after the outer layer is opened and
+  before the inner message is touched. No session, prekey or identity is stored for them.
+- **Interrupted linking.** The approval is kept and the sign-in and import are retried,
+  so a device is never left half-linked.
+- **No other devices.** Sync copies stop after the server says there are no other
+  devices. They start again on a security alert or when a copy arrives.
+

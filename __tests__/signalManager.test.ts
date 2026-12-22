@@ -196,7 +196,10 @@ describe('SignalManager', () => {
     bob.m.trustRoot = tr.trustRoot;
     // The relay can't claim it came from someone else.
     await expect(bob.m.receive('mallory', e.body)).rejects.toThrow('does not match');
-    const r = await bob.m.receive(null, e.body);
+    // Not a connection: refused before the inner message is touched (no session kept).
+    expect(await bob.m.receive(null, e.body, { acceptSealedFrom: async () => false })).toBeNull();
+    expect(await bob.m.peerIdentity('alice')).toBeNull();
+    const r = await bob.m.receive(null, e.body, { acceptSealedFrom: async (n) => n === 'alice' });
     expect([r!.from, dec(r!.plaintext), r!.sealed]).toEqual(['alice', 'sealed hi', true]);
     // The session works both ways afterwards, sealed or not.
     const back = await bob.m.encrypt('alice', enc('got it'));

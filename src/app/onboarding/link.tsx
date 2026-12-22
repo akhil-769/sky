@@ -10,7 +10,7 @@ import { useTheme } from '@/ui/theme/ThemeProvider';
 import { radius } from '@/ui/theme/tokens';
 import { useSession, type PendingLink } from '@/features/identity/session';
 import { e2eeAvailable } from '@/features/security/signal/appSignal';
-import { describeError } from '@/net/api';
+import { ApiError, describeError } from '@/net/api';
 
 /**
  * New device: link to an account that lives on another device. Shows a QR the
@@ -22,29 +22,41 @@ export default function Link() {
   const [name, setName] = useState('My new device');
   const [link, setLink] = useState<PendingLink | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState(false);
   const polling = useRef(false);
 
   useEffect(() => {
     if (!link) return;
     const tick = async () => {
       if (polling.current) return;
-      if (Date.now() > link.expiresAt) { setLink(null); setError('The code expired. Make a new one.'); return; }
+      if (!link.approved() && Date.now() > link.expiresAt) { setLink(null); setError('The code expired. Make a new one.'); return; }
       polling.current = true;
       try {
         if ((await link.poll()) === 'linked') router.replace('/');
+        else if (link.approved()) setFinishing(true);
       } catch (e) {
-        setLink(null);
-        setError(describeError(e));
+        if (e instanceof ApiError && e.code === 'link_payload') {
+          setLink(null);
+          setError('The other device’s answer couldn’t be opened. Remove this device under Linked devices there, then start again.');
+        } else if (link.approved()) {
+          // Approved but not finished: keep trying (every 2 s) rather than give up.
+          setFinishing(true);
+          setError(`Approved, but finishing set-up failed (${describeError(e)}). Retrying… If it keeps failing, remove “${name.trim() || 'My new device'}” under Linked devices on your other device and start again.`);
+        } else {
+          setLink(null);
+          setError(describeError(e));
+        }
       } finally {
         polling.current = false;
       }
     };
     const id = setInterval(tick, 2000);
     return () => clearInterval(id);
-  }, [link]);
+  }, [link, name]);
 
   const start = async () => {
     setError(null);
+    setFinishing(false);
     try { setLink(await session.startLink(name.trim().slice(0, 40) || 'My new device')); } catch (e) { setError(describeError(e)); }
   };
 
@@ -68,8 +80,8 @@ export default function Link() {
           <View style={{ padding: 16, borderRadius: radius.l, backgroundColor: '#fff' }}>
             <QR value={link.qr} size={240} />
           </View>
-          <T v="small" muted accessibilityLiveRegion="polite">Waiting for your other device… The code works for 10 minutes and only once.</T>
-          <Button label="Cancel" size="m" variant="ghost" onPress={() => setLink(null)} />
+          <T v="small" muted accessibilityLiveRegion="polite">{finishing ? 'Approved. Bringing over your keys and chats…' : 'Waiting for your other device… The code works for 10 minutes and only once.'}</T>
+          {finishing ? null : <Button label="Cancel" size="m" variant="ghost" onPress={() => setLink(null)} />}
         </View>
       ) : (
         <View style={{ marginTop: 22, gap: 12 }}>

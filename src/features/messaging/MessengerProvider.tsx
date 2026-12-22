@@ -48,7 +48,7 @@ import { packVoice, unpackVoice } from '@/features/media/packing';
 import { strFromU8 } from './utf8';
 import { decodeWire, encodeWire, type Wire, type WireBody } from './protocol';
 import { SealedSender, pinnedTrustRoot } from './sealedSender';
-import { SentLog } from './sentLog';
+import { SentLog, remainingTtl } from './sentLog';
 import { signalSend, type Sealing } from './signalSend';
 import type { Message } from './types';
 
@@ -139,6 +139,8 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const retryAsked = useRef(new Map<string, number[]>());
   const sharing = useRef(new Set<string>());
   const dlvQueue = useRef(new Map<string, string[]>());
+  /** Learned "this account has no other device": skip sync copies until that changes. */
+  const noOtherDevices = useRef(false);
   const call = useCallback(<T,>(m: string, p: string, b?: unknown) => sessionRef.current.call<T>(m, p, b), []);
 
   // ---- Signal -------------------------------------------------------------------
@@ -198,22 +200,24 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   // ---- outgoing -----------------------------------------------------------------
   const myName = () => sessionRef.current.account?.username ?? null;
 
+  type Posted = { id?: string; expires_at?: number };
+
   /** Encrypt for every device of `to` and post: sealed when possible, else identified. */
   const post = useCallback(async (to: string, ttl: number, plaintext: Uint8Array, kind: 'message' | 'receipt') => {
     const m = await getSignal();
     const ss = sealedRef.current;
-    let sealing: Sealing<{ id?: string }> | null = null;
+    let sealing: Sealing<Posted> | null = null;
     if (kind === 'message' && ss) {
       const [cert, key] = await Promise.all([ss.certificate(), ss.peerKey(to)]);
       m.trustRoot = ss.trustRoot();
       if (cert && key) {
-        sealing = { certificate: cert, post: (body, devices) => request<{ id?: string }>('POST', '/v1/messages/sealed', {
+        sealing = { certificate: cert, post: (body, devices) => request<Posted>('POST', '/v1/messages/sealed', {
           body: { to, body: b64url(body), ttl, devices }, headers: { 'Unidentified-Access-Key': key },
         }) };
       }
     }
     return signalSend(m, to, plaintext, (body, devices) =>
-      call<{ id?: string }>('POST', '/v1/messages', { to, kind, body: b64url(body), ttl, devices }), sealing);
+      call<Posted>('POST', '/v1/messages', { to, kind, body: b64url(body), ttl, devices }), sealing);
   }, [call, getSignal]);
 
   /** Give `to` my current access key, once per key (so they can send to me sealed). */
@@ -230,13 +234,24 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [post]);
 
-  /** A copy of what I sent to `to`, for my other devices. Nothing to do if I have none. */
+  /**
+   * A copy of what I sent to `to`, for my other devices. With none, the server says
+   * so once (`no_keys`) and we stop asking until a device is linked (security alert)
+   * or a copy arrives from one.
+   */
   const syncToSelf = useCallback(async (to: string, ttl: number, w: Wire) => {
     const me = myName();
-    if (!me) return;
+    if (!me || noOtherDevices.current) return;
     const m = await getSignal();
-    await signalSend(m, me, encodeWire({ v: 1, t: 'sync', to, w }), (body, devices) =>
-      devices.length ? call<{ id?: string }>('POST', '/v1/messages', { to: me, kind: 'message', body: b64url(body), ttl, devices }) : Promise.resolve({}));
+    try {
+      await signalSend(m, me, encodeWire({ v: 1, t: 'sync', to, w }), (body, devices) => {
+        if (!devices.length) { noOtherDevices.current = true; return Promise.resolve({}); }
+        return call<{ id?: string }>('POST', '/v1/messages', { to: me, kind: 'message', body: b64url(body), ttl, devices });
+      });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'no_keys') noOtherDevices.current = true;
+      else throw e;
+    }
   }, [call, getSignal]);
 
   const deliver = useCallback(async (chatId: string, wire: Wire, kind: 'message' | 'receipt', trackId?: string) => {
@@ -248,7 +263,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       if (kind === 'message') await shareKey(to, ttl).catch(() => {});
       const pt = encodeWire(wire);
       const r = await post(to, ttl, pt, kind);
-      if (r.id) sentLog.current.record(r.id, { to, chatId, plaintext: pt, at: Date.now() });
+      if (r.id) sentLog.current.record(r.id, { to, chatId, plaintext: pt, kind, at: Date.now(), expiresAt: r.expires_at ?? Date.now() + ttl * 1000 });
       if (trackId && r.id) {
         if (!r.sealed) sentEnvelopes.current.set(r.id, { chatId, msgId: trackId }); // sealed: the E2EE receipt says delivered
         a.setStatus(chatId, [trackId], 'sent');
@@ -406,8 +421,8 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     if (!again.length) return;
     await (await getSignal()).resetSession(from); // they started over; so do we
     for (const s of again) {
-      const chat = stateRef.current.chats[s.chatId];
-      const r = await post(s.to, ttlSec(chat?.ttlMs ?? 86_400_000), s.plaintext, 'message').catch(() => null);
+      // Same kind (receipts stay identified, for Ghost Mode), and only the time it had left.
+      const r = await post(s.to, remainingTtl(s), s.plaintext, s.kind).catch(() => null);
       if (r?.id) sentLog.current.record(r.id, { ...s, at: Date.now() });
     }
   }, [getSignal, post]);
@@ -444,13 +459,17 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
         keep = true; // our own setup failed, not their message: leave it queued
         return;
       }
-      const r = await m.receive(e.from, fromB64url(e.body)); // null: not for this device
+      // null: not for this device, or sealed by someone who isn't a connection (checked
+      // before anything inside is decrypted or stored).
+      const r = await m.receive(e.from, fromB64url(e.body), { acceptSealedFrom: isConnection });
       if (!r) return;
-      if (r.sealed && !(await isConnection(r.from))) return;
       const w = decodeWire(r.plaintext);
       if (!w) return;
-      if (e.kind === 'receipt' && w.t !== 'read') return; // kinds must agree
+      // Kinds must agree both ways: read receipts travel only as receipts, so the server's
+      // Ghost Mode check can't be skipped by sending one as an ordinary (or sealed) message.
+      if ((e.kind === 'receipt') !== (w.t === 'read')) return;
       if (r.from === me) {
+        noOtherDevices.current = false; // evidently I have another device
         if (w.t === 'sync' && (await isConnection(w.to))) applySync(w, e.sent_at, e.expires_at);
         return;
       }
@@ -493,6 +512,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
         setTypingMap((m) => ({ ...m, [f.from]: f.on ? Date.now() + 6000 : 0 }));
         break;
       case 'security':
+        noOtherDevices.current = false; // a device was linked or removed: ask again
         setSecurityAlerts((l) => [{ id: f.id, kind: f.kind, deviceName: f.device_name, at: f.at }, ...l.filter((x) => x.id !== f.id)].slice(0, 20));
         break;
       case 'revoked':
@@ -510,6 +530,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       signal.current = null;
       sealedRef.current = null;
       sentLog.current.clear();
+      noOtherDevices.current = false;
       retryAsked.current.clear();
       dlvQueue.current.clear();
       sentEnvelopes.current.clear();

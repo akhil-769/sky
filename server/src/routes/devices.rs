@@ -261,6 +261,41 @@ pub async fn approve_link(
 }
 
 #[derive(Deserialize)]
+pub struct InfoQuery {
+    /// The new device's key, from the same QR: without the QR there is nothing to see.
+    d: String,
+}
+
+/// Existing device, before approving: the name the new device gave itself and when
+/// its code expires, so the person can check it's their own device (QR phishing:
+/// "scan this to join" codes that are really link codes).
+pub async fn link_info(
+    State(st): State<Shared>,
+    me: Authed,
+    Path(id): Path<Uuid>,
+    Query(q): Query<InfoQuery>,
+) -> ApiResult<Json<Value>> {
+    st.limiter
+        .hit(&format!("linkinfo:{}", me.account), 30, HOUR)?;
+    let pk: [u8; 32] = unb64_fixed(&q.d).ok_or(ApiError::BadRequest("bad_public_key"))?;
+    let mut tx = db::begin_system(&st.db).await?;
+    let row: Option<(Vec<u8>, String, OffsetDateTime)> = sqlx::query_as(
+        "SELECT device_public_key, name, expires_at FROM device_links
+          WHERE id = $1 AND expires_at > now() AND account_id IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    match row {
+        Some((stored, name, expires)) if crypto::ct_eq(&stored, &pk) => {
+            Ok(Json(json!({ "name": name, "expires_at": ms(expires) })))
+        }
+        _ => Err(ApiError::NotFound),
+    }
+}
+
+#[derive(Deserialize)]
 pub struct PollQuery {
     token: String,
 }

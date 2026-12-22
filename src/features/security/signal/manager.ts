@@ -249,9 +249,11 @@ export class SignalManager {
    * Decrypt an envelope. `from` is the sender the relay named, or null for a sealed
    * envelope, whose sender comes from its certificate (checked against the trust
    * root and expiry, and bound by libsignal to the key that sealed it). Returns null
-   * if the envelope has nothing for this device.
+   * if the envelope has nothing for this device, or if `acceptSealedFrom` refuses the
+   * sealed sender: that check runs before the inner message is touched, so a stranger
+   * can't create sessions, use up prekeys or pin an identity here.
    */
-  receive(from: string | null, body: Bytes): Promise<{ from: string; plaintext: Bytes; sealed: boolean } | null> {
+  receive(from: string | null, body: Bytes, opts: { acceptSealedFrom?: (name: string) => Promise<boolean> } = {}): Promise<{ from: string; plaintext: Bytes; sealed: boolean } | null> {
     return this.serial(async () => {
       await this.loadLocal();
       const w = decodeEnvelope(body);
@@ -266,6 +268,7 @@ export class SignalManager {
       if (!this.trustRoot) throw new Error('no trust root for sealed sender');
       const o = await this.core.openSealed({ local: this.local!, body: mine.body, trustRoot: this.trustRoot, now: Date.now() });
       if (from !== null && from !== o.sender.name) throw new Error('sealed sender does not match the relay');
+      if (opts.acceptSealedFrom && !(await opts.acceptSealedFrom(o.sender.name))) return null;
       const plaintext = await this.guard(o.sender.name, () => this.openInner(o.sender, o.type, o.body, o.senderIdentity));
       return { from: o.sender.name, plaintext, sealed: true };
     });

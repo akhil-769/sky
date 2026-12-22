@@ -19,7 +19,7 @@ import { KEYS, deleteSecure, getSecure, setSecure, wipeIdentity } from '@/storag
 import { destroyEncryptedDb, encryptedDbAvailable } from '@/storage/encryptedDb';
 import { secureRandomBytes } from '@/lib/random';
 import { nativeSignalCore } from '@/features/security/signal/nativeCore';
-import { encodeLinkQr, newRegistrationId, openLinkPayload } from './linking';
+import { encodeLinkQr, newRegistrationId, openLinkPayload, type LinkPayload } from './linking';
 import { importLinked } from './linkDevice';
 import { createDeviceKey, deviceKeyFromSecret, signProof, type DeviceKey } from './deviceKey';
 import { pinVerifier, recoveryVerifier, type PinKdf } from './secrets';
@@ -137,7 +137,13 @@ export type RegisterInput = {
 };
 
 /** A pending link on a new device: show `qr`, then `poll` until it says linked. */
-export type PendingLink = { qr: string; expiresAt: number; poll: () => Promise<'pending' | 'linked'> };
+export type PendingLink = {
+  qr: string;
+  expiresAt: number;
+  /** 'approved' once the other device said yes: the code's expiry no longer applies. */
+  poll: () => Promise<'pending' | 'linked'>;
+  approved: () => boolean;
+};
 
 type RecoverResult = { ok: true } | { ok: false; needPin: true; salt: Uint8Array; kdf: PinKdf };
 
@@ -244,28 +250,41 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const prov = await core.newKeyPair();
       const deviceKey = b64url(key.publicKey);
       const r = await request<{ link_id: string; poll_token: string; expires_in: number }>('POST', '/v1/links', { body: { device_public_key: deviceKey, name } });
+      // The server hands the approval over exactly once, so it's kept here: if signing
+      // in or importing fails (offline, app backgrounded), the next poll retries that
+      // step instead of leaving a device on the account that never finished.
+      let approved: { deviceId: string; payload: LinkPayload } | null = null;
       let done = false;
+      const finish = async ({ deviceId, payload }: { deviceId: string; payload: LinkPayload }) => {
+        const c = await challenge('login');
+        const t = await request<TokenResponse>('POST', '/v1/auth/session', {
+          body: { device_id: deviceId, challenge_id: c.challenge_id, signature: signProof(key, ['login', c.nonce, deviceId]) },
+        });
+        // Same Signal identity as my other devices; a registration id of its own (kept across retries).
+        if (!(await getSecure(KEYS.signalIdentity))) {
+          await setSecure(KEYS.signalIdentity, JSON.stringify({ ikp: payload.ikp, ik: payload.ik, reg: newRegistrationId(secureRandomBytes) }));
+        }
+        await importLinked(payload, t.access_token);
+        await engine.save({ ...t, username: payload.username, sky_id: payload.skyId, device_id: deviceId }, key);
+        done = true;
+        setAccount(engine.account);
+        setRevoked(false);
+        setStatus('signedIn');
+      };
       return {
         qr: encodeLinkQr({ linkId: r.link_id, deviceKey, provisioningKey: prov.publicKey }),
         expiresAt: Date.now() + r.expires_in * 1000,
+        approved: () => approved !== null,
         poll: async () => {
           if (done) return 'linked';
-          const p = await request<{ status: string; device_id?: string; sealed?: string }>('GET', `/v1/links/${r.link_id}?token=${encodeURIComponent(r.poll_token)}`);
-          if (p.status !== 'approved' || !p.device_id || !p.sealed) return 'pending';
-          done = true; // the server hands the payload over once
-          const payload = await openLinkPayload(core, prov.privateKey, fromB64url(p.sealed));
-          if (!payload) throw new ApiError(400, 'link_payload');
-          const c = await challenge('login');
-          const t = await request<TokenResponse>('POST', '/v1/auth/session', {
-            body: { device_id: p.device_id, challenge_id: c.challenge_id, signature: signProof(key, ['login', c.nonce, p.device_id]) },
-          });
-          // Same Signal identity as my other devices; a registration id of its own.
-          await setSecure(KEYS.signalIdentity, JSON.stringify({ ikp: payload.ikp, ik: payload.ik, reg: newRegistrationId(secureRandomBytes) }));
-          await importLinked(payload, t.access_token);
-          await engine.save({ ...t, username: payload.username, sky_id: payload.skyId, device_id: p.device_id } as AccountResponse, key);
-          setAccount(engine.account);
-          setRevoked(false);
-          setStatus('signedIn');
+          if (!approved) {
+            const p = await request<{ status: string; device_id?: string; sealed?: string }>('GET', `/v1/links/${r.link_id}?token=${encodeURIComponent(r.poll_token)}`);
+            if (p.status !== 'approved' || !p.device_id || !p.sealed) return 'pending';
+            const payload = await openLinkPayload(core, prov.privateKey, fromB64url(p.sealed));
+            if (!payload) throw new ApiError(400, 'link_payload'); // permanent: start again
+            approved = { deviceId: p.device_id, payload };
+          }
+          await finish(approved);
           return 'linked';
         },
       };

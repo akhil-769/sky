@@ -1961,6 +1961,16 @@ async fn link_device(srv: &Srv, u: &User, name: &str) -> User {
         .call("GET", &format!("/v1/links/{link}?token={poll}"), None, None)
         .await;
     assert_eq!((s.as_u16(), v["status"].as_str()), (200, Some("pending")));
+    // The approving device sees the name first, only with the QR's device key.
+    let (s, v) = srv
+        .get(&format!("/v1/links/{link}/info?d={pk}"), &u.access)
+        .await;
+    assert_eq!((s.as_u16(), v["name"].as_str()), (200, Some(name)));
+    let other = b64(new_key().verifying_key().as_bytes());
+    let (s, _) = srv
+        .get(&format!("/v1/links/{link}/info?d={other}"), &u.access)
+        .await;
+    assert_eq!(s, 404);
     let sig = b64(&u.key.sign(&msg(&["link", &link, &pk])).to_bytes());
     let (s, v) = srv
         .post(

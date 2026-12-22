@@ -36,7 +36,10 @@ export default function Scan() {
     if (busy.current) return;
     const token = parseQrLink(raw);
     if (!token) {
-      setError('That isn’t a SKY code.');
+      // A device-link code here is how QR phishing works ("scan to add me").
+      setError(raw.trim().startsWith('sky://link/')
+        ? 'That’s a code for linking a device to an account, not a person. Never scan one someone sent you: it would let them read your messages.'
+        : 'That isn’t a SKY code.');
       return;
     }
     busy.current = true;
