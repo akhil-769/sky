@@ -1,0 +1,10 @@
+# cargo audit configuration for sky-kt. Every ignore states why SKY's build is not
+# affected (docs/security/DEPENDENCIES.md).
+[advisories]
+ignore = [
+  # curve25519-dalek 4.1.3 AVX-512 backend bug, reached through akd_core's VRF. For
+  # 4.0.0-4.1.3 that backend exists only in nightly builds; SKY builds on stable (CI,
+  # Android, server), which use the serial/AVX2 backends the advisory says are fine.
+  # Remove when akd_core moves to curve25519-dalek >= 5.1.
+  "RUSTSEC-2026-0620",
+]

@@ -1,0 +1,21 @@
+[package]
+name = "sky-kt"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "SKY key transparency rules shared by the server and the phones: entry format, signed epoch heads, and verification of AKD proofs (ADR-024)."
+publish = false
+
+[dependencies]
+# Meta's Auditable Key Directory, client half (audited by NCC Group, 2023). WhatsApp's
+# production configuration; pinned exactly so server and phones never disagree.
+akd_core = { version = "=0.13.1", default-features = false, features = ["whatsapp_v1", "vrf", "protobuf"] }
+protobuf = "3"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+akd = { version = "=0.13.1", default-features = false, features = ["whatsapp_v1", "public_auditing"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+async-trait = "0.1"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"

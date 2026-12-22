@@ -1,0 +1,186 @@
+//! sky-kt against a real AKD directory (in memory): what the server publishes, a
+//! phone can verify, and what a lying server serves, it can't.
+
+use akd::ecvrf::{VRFKeyStorage, VrfError};
+use akd::storage::StorageManager;
+use akd::storage::memory::AsyncInMemoryDatabase;
+use akd::{AzksParallelismConfig, Directory, HistoryParams};
+use ed25519_dalek::{Signer, SigningKey};
+use sky_kt::{Config, Entry, Error, Head, Keys, encode_history, encode_lookup, head_message, label, verify_history, verify_lookup};
+
+#[derive(Clone)]
+struct Vrf([u8; 32]);
+
+#[async_trait::async_trait]
+impl VRFKeyStorage for Vrf {
+    async fn retrieve(&self) -> Result<Vec<u8>, VrfError> {
+        Ok(self.0.to_vec())
+    }
+}
+
+type Dir = Directory<Config, AsyncInMemoryDatabase, Vrf>;
+
+struct Server {
+    dir: Dir,
+    signer: SigningKey,
+    keys: Keys,
+}
+
+impl Server {
+    async fn new() -> Server {
+        let vrf = Vrf(rand::random());
+        let signer = SigningKey::generate(&mut rand::rngs::OsRng);
+        let dir = Dir::new(
+            StorageManager::new_no_cache(AsyncInMemoryDatabase::new()),
+            vrf.clone(),
+            AzksParallelismConfig::default(),
+        )
+        .await
+        .unwrap();
+        let vrf_pub = dir.get_public_key().await.unwrap().to_bytes();
+        let keys = Keys {
+            signing: signer.verifying_key().to_bytes(),
+            vrf: vrf_pub,
+        };
+        Server { dir, signer, keys }
+    }
+
+    async fn publish(&self, updates: &[(&str, Entry)]) {
+        self.dir
+            .publish(updates.iter().map(|(u, e)| (label(u), akd::AkdValue(e.encode()))).collect())
+            .await
+            .unwrap();
+    }
+
+    async fn head(&self) -> Head {
+        let h = self.dir.get_epoch_hash().await.unwrap();
+        Head {
+            epoch: h.0,
+            root: h.1,
+            signature: self.signer.sign(&head_message(h.0, &h.1)).to_bytes(),
+        }
+    }
+
+    async fn lookup(&self, u: &str) -> (Head, Vec<u8>) {
+        let (p, h) = self.dir.lookup(label(u)).await.unwrap();
+        (
+            Head {
+                epoch: h.0,
+                root: h.1,
+                signature: self.signer.sign(&head_message(h.0, &h.1)).to_bytes(),
+            },
+            encode_lookup(&p),
+        )
+    }
+
+    async fn history(&self, u: &str) -> (Head, Vec<u8>) {
+        let (p, h) = self.dir.key_history(&label(u), HistoryParams::Complete).await.unwrap();
+        (
+            Head {
+                epoch: h.0,
+                root: h.1,
+                signature: self.signer.sign(&head_message(h.0, &h.1)).to_bytes(),
+            },
+            encode_history(&p),
+        )
+    }
+}
+
+fn key(b: u8) -> Entry {
+    let mut k = [b; 33];
+    k[0] = 0x05;
+    Entry::Identity(k)
+}
+
+#[tokio::test]
+async fn lookups_and_histories_verify_and_show_every_change() {
+    let s = Server::new().await;
+    s.publish(&[("alice", key(1)), ("bob", key(2))]).await;
+    s.publish(&[("carol", key(3))]).await;
+
+    let (head, proof) = s.lookup("alice").await;
+    let v = verify_lookup(&s.keys, &head, "alice", &proof).unwrap();
+    assert_eq!((v.version, v.epoch, v.entry), (1, 1, key(1)));
+    assert_eq!(head.epoch, 2);
+
+    // Alice recovers her account with a new key, then deletes it.
+    s.publish(&[("alice", key(9))]).await;
+    s.publish(&[("alice", Entry::Deleted)]).await;
+    let (head, proof) = s.lookup("alice").await;
+    assert_eq!(verify_lookup(&s.keys, &head, "alice", &proof).unwrap().entry, Entry::Deleted);
+
+    let (head, proof) = s.history("alice").await;
+    let h = verify_history(&s.keys, &head, "alice", &proof).unwrap();
+    let seen: Vec<_> = h.iter().map(|v| (v.version, v.epoch, v.entry.clone())).collect();
+    assert_eq!(seen, vec![(3, 4, Entry::Deleted), (2, 3, key(9)), (1, 1, key(1))]);
+}
+
+#[tokio::test]
+async fn a_lying_server_is_caught() {
+    let s = Server::new().await;
+    s.publish(&[("alice", key(1)), ("bob", key(2))]).await;
+    let (head, proof) = s.lookup("alice").await;
+
+    // Bob's proof passed off as Alice's.
+    let (_, bobs) = s.lookup("bob").await;
+    assert!(matches!(verify_lookup(&s.keys, &head, "alice", &bobs), Err(Error::Invalid(_))));
+    // A head with another root, or re-signed by someone else.
+    let mut forged = head.clone();
+    forged.root[0] ^= 1;
+    assert_eq!(verify_lookup(&s.keys, &forged, "alice", &proof), Err(Error::BadHead));
+    let other = SigningKey::generate(&mut rand::rngs::OsRng);
+    forged.signature = other.sign(&head_message(forged.epoch, &forged.root)).to_bytes();
+    assert_eq!(verify_lookup(&s.keys, &forged, "alice", &proof), Err(Error::BadHead));
+    // A correctly signed head for a different tree (a split view) doesn't fit the proof.
+    let s2 = Server {
+        dir: Server::new().await.dir,
+        signer: s.signer.clone(),
+        keys: s.keys.clone(),
+    };
+    s2.publish(&[("alice", key(7))]).await;
+    let head2 = s2.head().await;
+    assert!(verify_lookup(&s.keys, &head2, "alice", &proof).is_err());
+    // The wrong VRF key.
+    let wrong = Keys {
+        signing: s.keys.signing,
+        vrf: Server::new().await.keys.vrf,
+    };
+    assert!(verify_lookup(&wrong, &head, "alice", &proof).is_err());
+    // Garbage and flipped bytes.
+    assert_eq!(verify_lookup(&s.keys, &head, "alice", b"\xff\x00junk"), Err(Error::BadProof));
+    // No change to the proof changes what it proves. (A few bytes are slack: fields that
+    // verification recomputes, such as a sibling's direction, so proofs aren't unique
+    // byte strings. Nothing compares them as bytes.)
+    let truth = verify_lookup(&s.keys, &head, "alice", &proof).unwrap();
+    let mut failed = 0;
+    for i in 0..proof.len() {
+        for bit in [0x01, 0x40, 0x80] {
+            let mut p = proof.clone();
+            p[i] ^= bit;
+            match verify_lookup(&s.keys, &head, "alice", &p) {
+                Ok(v) => assert_eq!(v, truth, "byte {i} bit {bit:#x} changed the result"),
+                Err(_) => failed += 1,
+            }
+        }
+    }
+    assert!(
+        failed > proof.len() * 3 * 9 / 10,
+        "only {failed} of {} changes were refused",
+        proof.len() * 3
+    );
+    // Someone who was never published.
+    assert!(s.dir.lookup(label("mallory")).await.is_err());
+}
+
+#[test]
+fn entries_round_trip_and_reject_anything_else() {
+    for e in [key(4), Entry::Deleted] {
+        assert_eq!(Entry::decode(&e.encode()), Some(e));
+    }
+    let mut bad = key(4).encode();
+    bad[8] = 0x04; // not a libsignal key type
+    assert_eq!(Entry::decode(&bad), None);
+    assert_eq!(Entry::decode(b"SKY-KT1\x01\x00"), None);
+    assert_eq!(Entry::decode(b"SKY-KT2\x01"), None);
+    assert_eq!(Entry::decode(b""), None);
+}
