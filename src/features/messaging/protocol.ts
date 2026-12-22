@@ -6,10 +6,10 @@
 import { parsePrefs, type Prefs } from './prefs';
 import { AVATAR_OPTIONS } from '@/features/avatar/config';
 import { strFromU8, strToU8 } from './utf8';
+import { POLL_MAX, POLL_MIN, POLL_OPTION_ID, POLL_OPTION_MAX, POLL_QUESTION_MAX, isEmoji } from './reactions';
 
 export const MAX_TEXT = 4000;
 const ID = /^[A-Za-z0-9_-]{16,32}$/;
-const EMOJI_MAX = 16;
 const ENVELOPE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ACCESS_KEY = /^[A-Za-z0-9_-]{22}$/; // 16 bytes, base64url
 const USERNAME = /^[a-z0-9._]{3,32}$/;
@@ -25,7 +25,9 @@ export type WireBody =
   /** `views`: how many times it can be opened (counted by the server); none = until it expires. */
   | { kind: 'image'; blob: string; key: string; w: number; h: number; views?: ViewLimit }
   /** A GIF from the provider, re-sent as an encrypted attachment (the relay can't tell). */
-  | { kind: 'gif'; blob: string; key: string; w: number; h: number; mime: 'image/gif' | 'image/webp' };
+  | { kind: 'gif'; blob: string; key: string; w: number; h: number; mime: 'image/gif' | 'image/webp' }
+  /** A poll. Votes travel separately (`vote`), so nobody can change the question later. */
+  | { kind: 'poll'; question: string; options: { id: string; label: string }[]; multi?: true };
 
 export type ViewLimit = 1 | 2 | 3 | 5;
 /** A one-off animation played when the message arrives. */
@@ -38,7 +40,10 @@ export type Wire =
   | { v: 1; t: 'msg'; id: string; body: WireBody; replyTo?: string; fx?: Effect }
   /** "I allow / no longer allow duo stickers with you." */
   | { v: 1; t: 'duo'; on: boolean }
+  /** One reaction per person: `on` replaces my earlier reaction to that message. */
   | { v: 1; t: 'react'; id: string; emoji: string; on: boolean }
+  /** My whole vote on a poll (empty = I took it back). Replaces my previous vote. */
+  | { v: 1; t: 'vote'; id: string; opts: string[] }
   | { v: 1; t: 'edit'; id: string; text: string }
   | { v: 1; t: 'delete'; id: string }
   | { v: 1; t: 'timer'; ttlMs: number }
@@ -90,6 +95,19 @@ function body(b: unknown): WireBody | null {
       return isStr(o.blob, 40) && isStr(o.key, 64) && dim(o.w) && dim(o.h)
         ? { kind: 'image', blob: o.blob, key: o.key, w: o.w as number, h: o.h as number, ...(o.views ? { views: o.views as ViewLimit } : {}) } : null;
     }
+    case 'poll': {
+      if (!isStr(o.question, POLL_QUESTION_MAX) || !Array.isArray(o.options)) return null;
+      if (o.multi !== undefined && o.multi !== true) return null;
+      if (o.options.length < POLL_MIN || o.options.length > POLL_MAX) return null;
+      const opts: { id: string; label: string }[] = [];
+      for (const x of o.options as unknown[]) {
+        const r = (typeof x === 'object' && x !== null ? x : {}) as Record<string, unknown>;
+        if (typeof r.id !== 'string' || !POLL_OPTION_ID.test(r.id) || !isStr(r.label, POLL_OPTION_MAX)) return null;
+        if (opts.some((p) => p.id === r.id)) return null;
+        opts.push({ id: r.id, label: r.label });
+      }
+      return { kind: 'poll', question: o.question, options: opts, ...(o.multi ? { multi: true as const } : {}) };
+    }
     default: return null;
   }
 }
@@ -116,7 +134,10 @@ function parse(v: unknown, outer: boolean): Wire | null {
     case 'duo':
       return typeof o.on === 'boolean' ? { v: 1, t: 'duo', on: o.on } : null;
     case 'react':
-      return isId(o.id) && isStr(o.emoji, EMOJI_MAX) && typeof o.on === 'boolean' ? { v: 1, t: 'react', id: o.id, emoji: o.emoji, on: o.on } : null;
+      return isId(o.id) && isEmoji(o.emoji) && typeof o.on === 'boolean' ? { v: 1, t: 'react', id: o.id, emoji: o.emoji, on: o.on } : null;
+    case 'vote':
+      return isId(o.id) && Array.isArray(o.opts) && o.opts.length <= POLL_MAX && o.opts.every((x) => typeof x === 'string' && POLL_OPTION_ID.test(x))
+        ? { v: 1, t: 'vote', id: o.id, opts: o.opts as string[] } : null;
     case 'edit':
       return isId(o.id) && isStr(o.text, MAX_TEXT) ? { v: 1, t: 'edit', id: o.id, text: o.text } : null;
     case 'delete':
@@ -136,7 +157,7 @@ function parse(v: unknown, outer: boolean): Wire | null {
       // One level only, and only things a person sends in a chat.
       if (!outer || typeof o.to !== 'string' || !USERNAME.test(o.to)) return null;
       const w = parse(o.w, false);
-      return w && ['msg', 'react', 'edit', 'delete', 'timer', 'prefs'].includes(w.t) ? { v: 1, t: 'sync', to: o.to, w } : null;
+      return w && ['msg', 'react', 'vote', 'edit', 'delete', 'timer', 'prefs'].includes(w.t) ? { v: 1, t: 'sync', to: o.to, w } : null;
     }
     case 'prefs': {
       if (outer) return null; // only ever inside a sync from myself

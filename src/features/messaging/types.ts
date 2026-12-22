@@ -26,7 +26,8 @@ export type Message =
   | (Base & { kind: 'sticker'; stickerId: string })
   | (Base & { kind: 'avatarSticker'; expression: string; caption: string })
   | (Base & { kind: 'duo'; mine: string; yours: string; caption: string })
-  | (Base & { kind: 'poll'; question: string; options: { id: string; label: string; votes: Sender[] }[] })
+  /** `multi`: people may pick several options. Each person's vote replaces their last. */
+  | (Base & { kind: 'poll'; question: string; options: { id: string; label: string; votes: Sender[] }[]; multi?: boolean })
   | (Base & { kind: 'vibe'; pattern: string; vibeStatus: 'prototype-not-sent' })
   // maxViews: a view limit the server counts. viewsLeft (received only): what the
   // server last said; 0 = used up, the content is gone from SKY.

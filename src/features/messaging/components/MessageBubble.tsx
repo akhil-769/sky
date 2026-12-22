@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
-import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
-import { View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+import { Text, View } from 'react-native';
 import type { Message } from '@/features/messaging/types';
 import { remainingFraction, remainingMs } from '@/features/messaging/expiry';
 import { StickerArt } from '@/features/stickers/stickers';
@@ -16,6 +16,8 @@ import { VibeWave } from './VibeWave';
 import { VoiceBubble } from './VoiceBubble';
 import { ImageBubble } from './ImageBubble';
 import { GifBubble } from './GifBubble';
+import { PollBubble } from './PollBubble';
+import { reactionSummary } from '@/features/messaging/reactions';
 
 export type BubbleCtx = {
   p: Personality;
@@ -30,8 +32,13 @@ export type BubbleCtx = {
   /** Direct chats: the other person's contact id (for duo stickers I sent). */
   chatPeer?: string;
   findMessage: (id: string) => Message | undefined;
-  onLongPress: (m: Message) => void;
+  /** `y`: where the finger was (page Y), so the menu opens next to the message. */
+  onLongPress: (m: Message, y: number) => void;
+  /** Double-tap: react with a heart (or take it back). */
+  onDoubleTap: (m: Message) => void;
   onVote: (m: Message, optionId: string) => void;
+  onShowVotes: (m: Message) => void;
+  onShowReactions: (m: Message) => void;
   /** Real chats: open the safety number from a key-change notice. */
   onKeyChange?: () => void;
   onReact: (m: Message, emoji: string) => void;
@@ -52,9 +59,11 @@ export type BubbleCtx = {
 
 const STATUS_TEXT = { sending: 'sending…', sent: 'sent', delivered: 'delivered', read: 'read', failed: 'not sent · tap to retry' } as const;
 
-export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleCtx; firstInRun: boolean }) {
+export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: BubbleCtx; firstInRun: boolean; still?: boolean }) {
   const { p } = ctx;
   const mine = m.from === 'me';
+  const lastTap = useRef(0);
+  const [heart, setHeart] = useState(0);
 
   if (m.kind === 'event') {
     const pill = (
@@ -86,7 +95,7 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
               <T v="small" color={ink} numberOfLines={2}>{quoted.kind === 'text' ? quoted.text : quoted.kind}</T>
             </View>
           ) : m.replyTo ? <T v="small" color={ink} style={{ opacity: 0.6, marginBottom: 4 }}>↳ replied to an expired message</T> : null}
-          <T style={text} selectable>{m.text}</T>
+          <T style={text}>{m.text}</T>
         </View>
       );
       break;
@@ -123,29 +132,9 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
       );
       break;
     }
-    case 'poll': {
-      const total = m.options.reduce((s, o) => s + o.votes.length, 0) || 1;
-      body = (
-        <View style={[{ backgroundColor: p.theirs, padding: 16, width: 270, gap: 10 }, radius]}>
-          <T v="label" color={p.meta}>Poll</T>
-          <T v="h3" color={p.onTheirs}>{m.question}</T>
-          {m.options.map((o) => {
-            const voted = o.votes.includes('me');
-            return (
-              <Press key={o.id} onPress={() => ctx.onVote(m, o.id)} accessibilityRole="radio" accessibilityState={{ selected: voted }} accessibilityLabel={`${o.label}, ${o.votes.length} votes`}
-                style={{ height: 42, borderRadius: 10, overflow: 'hidden', justifyContent: 'center', borderWidth: 1.5, borderColor: voted ? p.accent : p.meta + '44' }}>
-                <View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${(o.votes.length / total) * 100}%`, backgroundColor: voted ? p.accent + '55' : p.meta + '22' }} />
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 12 }}>
-                  <T v="bodyStrong" color={p.onTheirs}>{o.label}</T>
-                  <T v="mono" color={p.onTheirs}>{o.votes.length}</T>
-                </View>
-              </Press>
-            );
-          })}
-        </View>
-      );
+    case 'poll':
+      body = <PollBubble m={m} p={p} mine={mine} radius={radius} motion={!!ctx.motion} onVote={(o) => ctx.onVote(m, o)} onShowVotes={() => ctx.onShowVotes(m)} />;
       break;
-    }
     case 'vibe': {
       const pat = VIBE_PATTERNS.find((v) => v.id === m.pattern);
       body = (
@@ -180,27 +169,39 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
       break;
   }
 
-  const reactions = Object.entries(m.reactions ?? {});
+  const reactions = reactionSummary(m.reactions);
+  const reactors = reactions.reduce((n, r) => n + r.who.length, 0);
+  // Instagram-style: double-tap a message to heart it. Single taps do nothing here,
+  // so nothing waits; photos, GIFs, polls and voice notes keep their own taps.
+  const onTap = () => {
+    const t = Date.now();
+    if (t - lastTap.current < 300) {
+      lastTap.current = 0;
+      ctx.onDoubleTap(m);
+      if (ctx.lively) setHeart((n) => n + 1);
+    } else lastTap.current = t;
+  };
   const frac = remainingFraction(m, ctx.now);
 
   return (
     <View style={{ alignItems: align, marginTop: firstInRun ? 12 : 3, paddingHorizontal: 14 }}>
       {ctx.isGroup && !mine && firstInRun ? <T v="label" color={ctx.nameColor(m.from)} style={{ marginBottom: 4, marginLeft: 6, letterSpacing: 0.6 }}>{ctx.nameOf(m.from)}</T> : null}
-      <Press onLongPress={() => ctx.onLongPress(m)} delayLongPress={280} scaleTo={0.98} style={{ maxWidth: '82%' }}
+      <Press onPress={still ? undefined : onTap} onLongPress={still ? undefined : (e) => ctx.onLongPress(m, e.nativeEvent.pageY)} delayLongPress={280} scaleTo={0.98} style={{ maxWidth: '82%' }}
+        accessibilityHint="Double-tap to react with a heart. Long press for reactions and options."
+        accessibilityActions={[{ name: 'longpress', label: 'Reactions and options' }, { name: 'magicTap', label: 'Heart' }]}
+        onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'longpress') ctx.onLongPress(m, 300); else ctx.onDoubleTap(m); }}
         accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' || m.kind === 'voice' || m.kind === 'image' || m.kind === 'gif' ? 'none' : 'button'}
         accessibilityLabel={`${mine ? 'You' : ctx.nameOf(m.from)}: ${m.kind === 'text' ? m.text : m.kind}. ${formatDuration(remainingMs(m, ctx.now))} left. Long press for options.`}>
         {body}
+        {heart ? <HeartPop key={heart} /> : null}
       </Press>
       {reactions.length ? (
-        <View style={{ flexDirection: 'row', gap: 4, marginTop: -6, [mine ? 'marginRight' : 'marginLeft']: 10 }}>
-          {reactions.map(([e, who]) => (
-            <Press key={e} onPress={() => ctx.onReact(m, e)} accessibilityLabel={`${e} reaction, ${who.length}`}
-              style={{ flexDirection: 'row', gap: 3, alignItems: 'center', backgroundColor: p.dark ? '#000000AA' : '#FFFFFFEE', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2, borderWidth: who.includes('me') ? 1.5 : 0, borderColor: p.accent }}>
-              <T style={{ fontSize: 13 }}>{e}</T>
-              {who.length > 1 ? <T v="label" color={p.meta} style={{ letterSpacing: 0 }}>{who.length}</T> : null}
-            </Press>
-          ))}
-        </View>
+        <Press onPress={still ? undefined : () => ctx.onShowReactions(m)} scaleTo={0.92}
+          accessibilityLabel={`Reactions: ${reactions.map((r) => `${r.emoji} ${r.who.length}`).join(', ')}. Show who reacted`}
+          style={{ flexDirection: 'row', gap: 2, alignItems: 'center', marginTop: -8, [mine ? 'marginRight' : 'marginLeft']: 10, backgroundColor: p.dark ? '#14161F' : '#FFFFFF', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 2, borderWidth: 2, borderColor: p.bg, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 3, elevation: 2 }}>
+          {reactions.slice(0, 3).map((r) => <Text key={r.emoji} style={{ fontSize: 14 }}>{r.emoji}</Text>)}
+          {reactors > 1 ? <T v="label" color={p.dark ? '#FFFFFFCC' : '#0B0D17AA'} style={{ letterSpacing: 0, marginLeft: 2 }}>{reactors}</T> : null}
+        </Press>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, marginHorizontal: 6 }}>
         <ExpiryRing fraction={frac} size={11} color={p.meta} track={p.meta + '33'} />
@@ -212,6 +213,22 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
         ) : null}
       </View>
     </View>
+  );
+}
+
+/** The heart that pops over a message when you double-tap it. */
+function HeartPop() {
+  const s = useSharedValue(0);
+  const o = useSharedValue(1);
+  useEffect(() => {
+    s.value = withSequence(withSpring(1.25, { damping: 7, stiffness: 320 }), withTiming(1, { duration: 120 }));
+    o.value = withDelay(520, withTiming(0, { duration: 260 }));
+  }, [s, o]);
+  const style = useAnimatedStyle(() => ({ opacity: o.value, transform: [{ scale: s.value }] }));
+  return (
+    <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }, style]}>
+      <Text style={{ fontSize: 54, textShadowColor: 'rgba(0,0,0,0.35)', textShadowRadius: 8 }}>❤️</Text>
+    </Animated.View>
   );
 }
 

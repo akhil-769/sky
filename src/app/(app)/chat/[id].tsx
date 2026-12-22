@@ -32,8 +32,12 @@ import { useNow } from '@/ui/hooks';
 import { MINUTE } from '@/lib/time';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
 import { VoiceRecorder } from '@/features/media/VoiceRecorder';
+import { MessageActions, type MessageAction } from '@/features/messaging/components/MessageActions';
+import { EmojiPicker } from '@/features/messaging/components/EmojiPicker';
+import { PollComposer } from '@/features/messaging/components/PollComposer';
+import { PollVotes } from '@/features/messaging/components/PollBubble';
+import { DOUBLE_TAP_REACTION, reactionOf, reactionSummary, toggleChoice } from '@/features/messaging/reactions';
 
-const QUICK_REACTIONS = ['❤️', '😂', '💀', '🔥', '😭', '👀'];
 const NAME_COLORS_DARK = [palette.lime, palette.pink, palette.lavender, '#00E5FF', palette.sunset];
 const NAME_COLORS_LIGHT = [palette.violet, '#C2185B', palette.electric, '#0F7B5F', '#B4480F'];
 
@@ -56,6 +60,8 @@ export default function ChatScreen() {
   const [recording, setRecording] = useState(false);
   const [listenOnce, setListenOnce] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
+  // The long-press menu: which message, and where the finger was.
+  const [menu, setMenu] = useState<{ id: string; y: number } | null>(null);
   // Only the screen in front reports screenshots (the photo viewer reports its own).
   const focused = useRef(false);
   useFocusEffect(useCallback(() => { focused.current = true; return () => { focused.current = false; }; }, []));
@@ -105,8 +111,11 @@ export default function ChatScreen() {
     lively: effects && !reduceMotion,
     motion: !reduceMotion,
     findMessage: (mid) => messages.find((x) => x.id === mid),
-    onLongPress: (m) => openActions(m),
-    onVote: (m, o) => a.vote(id, m.id, o),
+    onLongPress: (m, y) => { if (m.kind !== 'event') setMenu({ id: m.id, y }); },
+    onDoubleTap: (m) => react(m, DOUBLE_TAP_REACTION),
+    onVote: (m, o) => vote(m, o),
+    onShowVotes: (m) => showVotes(m),
+    onShowReactions: (m) => showReactions(m),
     onKeyChange: real && chat?.peer ? () => router.push(`/safety/${encodeURIComponent(chat.peer!)}`) : undefined,
     onReact: (m, e) => react(m, e),
     loadVoice: real ? msgr.loadVoice : undefined,
@@ -116,33 +125,55 @@ export default function ChatScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [p, font, chat?.textSize, chat?.members, chat?.peer, textScale, now, isGroup, nameOf, state.contacts, messages, id, a, real, msgr]);
 
+  /** One reaction per person (WhatsApp): a new one replaces mine, the same one again removes it. */
   function react(m: Message, e: string) {
+    if (m.kind === 'event') return;
     if (!real) return a.toggleReaction(id, m.id, e);
-    msgr.sendReaction(id, m.id, e, !(m.reactions?.[e] ?? []).includes('me'));
+    msgr.sendReaction(id, m.id, e, reactionOf(m.reactions, 'me') !== e);
   }
 
-  const openActions = useCallback((m: Message) => {
+  function vote(m: Message, optionId: string) {
+    if (m.kind !== 'poll') return;
+    if (real) msgr.sendVote(id, m.id, toggleChoice(m, 'me', optionId));
+    else a.vote(id, m.id, optionId);
+  }
+
+  function showVotes(m: Message) {
+    if (m.kind !== 'poll') return;
+    sheet.sheet({ title: 'Votes', render: () => <PollVotes m={m} nameOf={(c) => nameOf(c)} /> });
+  }
+
+  function showReactions(m: Message) {
+    const list = reactionSummary(m.reactions);
     sheet.sheet({
-      title: m.from === 'me' ? 'Your message' : `From ${nameOf(m.from)}`,
+      title: 'Reactions',
       render: (close) => (
-        <View style={{ gap: 14 }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-            {QUICK_REACTIONS.map((e) => (
-              <Press key={e} onPress={() => { react(m, e); close(); }} accessibilityLabel={`React ${e}`}
-                style={{ width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF14' }}>
-                <T style={{ fontSize: 24, lineHeight: 30 }}>{e}</T>
-              </Press>
-            ))}
-          </View>
-          {m.kind !== 'event' ? <Button label="Reply" variant="ghost" icon="reply" full onPress={() => { setReplyTo(m); setEditing(null); close(); input.current?.focus(); }} /> : null}
-          {m.from === 'me' && m.kind === 'text' ? <Button label="Edit" variant="ghost" icon="edit" full onPress={() => { setEditing(m); setReplyTo(null); setText(m.text); close(); input.current?.focus(); }} /> : null}
-          {m.from === 'me' && m.kind !== 'event' ? <Button label={real ? 'Delete for everyone' : 'Delete'} variant="danger" icon="trash" full onPress={() => { if (real) msgr.sendDelete(id, m.id); else a.deleteMessage(id, m.id); close(); }} /> : null}
-          <T v="small" muted>{real ? 'Forwarding is off for disappearing chats. Edits and deletes reach their phone too, but they may already have seen or screenshotted the original.' : 'Forwarding is off for disappearing chats. This is a demo chat: nothing here is sent.'}</T>
+        <View style={{ gap: 4 }}>
+          {list.flatMap((r) => r.who.map((w) => (
+            <Row key={`${r.emoji}-${w}`} label={w === 'me' ? 'You' : nameOf(w)} detail={w === 'me' ? 'Tap to remove' : undefined}
+              right={<T style={{ fontSize: 24 }}>{r.emoji}</T>}
+              onPress={w === 'me' ? () => { react(m, r.emoji); close(); } : undefined} />
+          )))}
         </View>
       ),
     });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [a, id, nameOf, sheet, real, msgr]);
+  }
+
+  function openPicker(m: Message) {
+    sheet.sheet({ title: 'React', render: (close) => <EmojiPicker selected={reactionOf(m.reactions, 'me')} onPick={(e) => { react(m, e); close(); }} /> });
+  }
+
+  const openPoll = () => sheet.sheet({
+    title: 'New poll',
+    render: (close) => (
+      <PollComposer onSend={({ question, options, multi }) => {
+        close();
+        if (real) msgr.sendBody(id, { kind: 'poll', question, options, ...(multi ? { multi: true as const } : {}) });
+        else a.send(id, { kind: 'poll', question, options: options.map((o) => ({ ...o, votes: [] })), multi });
+      }} />
+    ),
+  });
+
 
   if (!chat) {
     return (
@@ -264,6 +295,22 @@ export default function ChatScreen() {
     sheet.show(info);
   };
 
+  // The menu follows the live message (a reaction lands, it expires and the menu closes).
+  const menuMsg = menu ? messages.find((x) => x.id === menu.id) : undefined;
+  function runAction(kind: string, m: Message) {
+    setMenu(null);
+    if (kind === 'reply') { setReplyTo(m); setEditing(null); input.current?.focus(); }
+    else if (kind === 'votes') showVotes(m);
+    else if (kind === 'edit' && m.kind === 'text') { setEditing(m); setReplyTo(null); setText(m.text); input.current?.focus(); }
+    else if (kind === 'delete') { if (real) msgr.sendDelete(id, m.id); else a.deleteMessage(id, m.id); }
+  }
+  const menuActions = (m: Message): MessageAction[] => [
+    { id: 'reply', label: 'Reply', icon: 'reply' },
+    ...(m.kind === 'poll' ? [{ id: 'votes', label: 'View votes', icon: 'check' as const }] : []),
+    ...(m.from === 'me' && m.kind === 'text' ? [{ id: 'edit', label: 'Edit', icon: 'edit' as const }] : []),
+    ...(m.from === 'me' ? [{ id: 'delete', label: real ? 'Delete for everyone' : 'Delete', icon: 'trash' as const, danger: true }] : []),
+  ];
+
   const enter = (m: Message) => {
     if (!effects || reduceMotion || m.sentAt < mountedAt || m.from !== 'me') return undefined;
     return chat.effect === 'bounce' ? BounceIn.duration(500) : chat.effect === 'pop' ? ZoomIn.springify().damping(14) : FadeIn;
@@ -342,6 +389,9 @@ export default function ChatScreen() {
                   <Icon name={icon} size={17} color={p.onTheirs} /><T v="mono" color={p.onTheirs}>{label}</T>
                 </Press>
               ))}
+              <Press onPress={() => { setTray('none'); openPoll(); }} accessibilityLabel="Poll" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
+                <Icon name="check" size={17} color={p.onTheirs} /><T v="mono" color={p.onTheirs}>Poll</T>
+              </Press>
               {real ? (
                 <Press onPress={() => setTray('gifs')} accessibilityLabel="GIF" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
                   <T v="mono" color={p.onTheirs}>GIF</T>
@@ -396,6 +446,16 @@ export default function ChatScreen() {
           )}
         </View>
       </KeyboardAvoidingView>
+      {menu && menuMsg ? (
+        <MessageActions p={p} anchorY={menu.y} mine={menuMsg.from === 'me'} mineReaction={reactionOf(menuMsg.reactions, 'me')} motion={!reduceMotion}
+          preview={<MessageBubble m={menuMsg} ctx={ctx} firstInRun={false} still />}
+          actions={menuActions(menuMsg)}
+          onAction={(k) => runAction(k, menuMsg)}
+          note={real ? 'Copying and forwarding are off in disappearing chats. Edits and deletes reach their phone too, but they may already have seen the original.' : 'Demo chat: nothing here is sent.'}
+          onReact={(e) => { react(menuMsg, e); setMenu(null); }}
+          onMore={() => { setMenu(null); setTimeout(() => openPicker(menuMsg), 200); }}
+          onClose={() => setMenu(null)} />
+      ) : null}
     </View>
   );
 }

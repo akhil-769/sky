@@ -67,6 +67,22 @@ Work goes one phase at a time, with a review stop at the end of each.
 8. The GIF picker's mounted flag resets on remount.
 9. The saved sticker library accepts only built-in stickers and expressions.
 
+### Reactions and polls (asked for during the Phase 6 review)
+- **Reactions, WhatsApp rule:** one per person per message; a new one replaces yours, the same one
+  again removes it. Any emoji from a 445-emoji picker with search, plus six quick ones.
+  The wire accepts emoji only (no letters, spaces or direction marks).
+- **Instagram-style long press:** the chat dims, the message lifts, a reaction bar pops in above it
+  with a light haptic, and actions (Reply, View votes, Edit, Delete) sit below. Double-tap a message
+  to heart it. Under Reduce Motion nothing springs. Screen readers get the same through actions.
+- **Reaction pill** under a message (top three emoji and a count); tap it to see who reacted and to
+  remove yours.
+- **Polls in real chats:** a question and 2–12 options, one answer or several. Each vote is the
+  person's whole choice, sent end to end (`vote`) and synced to my devices; votes for unknown
+  options, repeats, or several in a one-answer poll are ignored. Live bars and "View votes".
+- Text messages are no longer selectable, so long-press always opens the menu (and copying
+  out of disappearing chats isn't offered).
+- **Not verified on a phone yet:** the overlay position, springs and haptics.
+
 ### Not done / not verified
 - **On a phone:** gestures, view capture, the camera, GIF playback and effects haven't
   run on a device. iOS has never been compiled.

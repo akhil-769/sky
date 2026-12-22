@@ -70,7 +70,7 @@ export const SAFETY_QR_PREFIX = 'SKYSN1:';
 export type SecurityAlert = { id: string; kind: 'device_linked' | 'device_revoked' | 'recovered'; deviceName: string | null; at: number };
 
 /** Wire types a person sends in a chat; these are copied to my other devices. */
-const SYNCED = new Set<Wire['t']>(['msg', 'react', 'edit', 'delete', 'timer']);
+const SYNCED = new Set<Wire['t']>(['msg', 'react', 'vote', 'edit', 'delete', 'timer']);
 type Envelope = Extract<RelayFrame, { type: 'envelope' }>;
 
 export type Messenger = {
@@ -88,6 +88,8 @@ export type Messenger = {
   sendEdit: (chatId: string, id: string, text: string) => void;
   sendDelete: (chatId: string, id: string) => void;
   sendReaction: (chatId: string, id: string, emoji: string, on: boolean) => void;
+  /** My whole vote on a poll (empty = take it back). */
+  sendVote: (chatId: string, id: string, opts: string[]) => void;
   sendTimer: (chatId: string, ttlMs: number) => void;
   sendVoice: (chatId: string, audio: Uint8Array, ms: number, ext: string, once?: boolean) => Promise<void>;
   loadVoice: (m: Extract<Message, { kind: 'voice' }>) => Promise<{ ext: string; audio: Uint8Array }>;
@@ -339,6 +341,11 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     deliver(chatId, { v: 1, t: 'react', id, emoji, on }, 'message');
   }, [a, deliver]);
 
+  const sendVote = useCallback((chatId: string, id: string, opts: string[]) => {
+    a.remoteVote(chatId, id, 'me', opts);
+    deliver(chatId, { v: 1, t: 'vote', id, opts }, 'message');
+  }, [a, deliver]);
+
   const sendTimer = useCallback((chatId: string, ttlMs: number) => {
     a.setTimer(chatId, ttlMs);
     deliver(chatId, { v: 1, t: 'timer', ttlMs }, 'message');
@@ -474,6 +481,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       case 'react': return a.remoteReact(chatId, w.id, who, w.emoji, w.on);
+      case 'vote': return a.remoteVote(chatId, w.id, who, w.opts);
       case 'edit': return a.remoteEdit(chatId, w.id, who, w.text);
       case 'delete': return a.remoteDelete(chatId, w.id, who);
       case 'timer': return a.remoteTimer(chatId, w.ttlMs, who, `@${from}`);
@@ -537,6 +545,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
         return a.addMessage(chatId, m, false);
       }
       case 'react': return a.remoteReact(chatId, x.id, 'me', x.emoji, x.on);
+      case 'vote': return a.remoteVote(chatId, x.id, 'me', x.opts);
       case 'edit': return a.editMessage(chatId, x.id, x.text);
       case 'delete': return a.deleteMessage(chatId, x.id);
       case 'timer': return a.setTimer(chatId, x.ttlMs);
@@ -736,9 +745,9 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [call, getSignal]);
 
   const value = useMemo<Messenger>(() => ({
-    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, reportScreenshot, savePrefs, setDuo,
+    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, reportScreenshot, savePrefs, setDuo,
     setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice,
-  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
+  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -758,6 +767,7 @@ function wireBodyOf(m: Message): WireBody | null {
     case 'voice': return { kind: 'voice', blob: m.blob, key: m.key, ms: m.ms, ...(m.maxViews === 1 ? { views: 1 as const } : {}) };
     case 'image': return { kind: 'image', blob: m.blob, key: m.key, w: m.w, h: m.h, ...(m.maxViews ? { views: m.maxViews as ViewLimit } : {}) };
     case 'gif': return { kind: 'gif', blob: m.blob, key: m.key, w: m.w, h: m.h, mime: m.mime };
+    case 'poll': return { kind: 'poll', question: m.question, options: m.options.map(({ id, label }) => ({ id, label })), ...(m.multi ? { multi: true as const } : {}) };
     default: return null;
   }
 }
@@ -770,6 +780,7 @@ function connectionUsername(s: { contacts: Record<string, { id: string; username
 
 /** The wire's `views` is stored as `maxViews` (the received count lives next to it). */
 function messageBodyOf(b: WireBody) {
+  if (b.kind === 'poll') return { ...b, options: b.options.map((o) => ({ ...o, votes: [] as string[] })) };
   if ((b.kind === 'voice' || b.kind === 'image') && b.views) {
     const { views, ...rest } = b;
     return { ...rest, maxViews: views };

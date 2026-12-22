@@ -10,6 +10,7 @@ import { cleanAlias, type Prefs } from '@/features/messaging/prefs';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_AVATAR, type AvatarConfig } from '@/features/avatar/config';
 import { freshGhostPrefs, type GhostPrefs } from '@/features/ghost/policy';
+import { applyReaction, applyVote, reactionOf, toggleChoice } from '@/features/messaging/reactions';
 import { DEFAULT_TTL_MS, pruneExpired, ttlLabel } from '@/features/messaging/expiry';
 import type { Chat, Message, MessageStatus, Sender } from '@/features/messaging/types';
 import { sampleChats, sampleContacts, sampleInvites, sampleMessages, sampleNotes, sampleRequests } from '@/data/sample';
@@ -78,20 +79,15 @@ function makeActions(set: Set) {
       mapMessages(chatId, (m) => (m.id === id && m.kind === 'text' && m.from === 'me' ? { ...m, text, editedAt: Date.now() } : m)),
     deleteMessage: (chatId: string, id: string) =>
       set((s) => ({ ...s, messages: { ...s.messages, [chatId]: (s.messages[chatId] ?? []).filter((m) => m.id !== id) } })),
+    /** Demo chats: same rule as real ones (one reaction each; the same one again removes it). */
     toggleReaction: (chatId: string, id: string, emoji: string) =>
-      mapMessages(chatId, (m) => {
-        if (m.id !== id) return m;
-        const r = { ...(m.reactions ?? {}) };
-        const who = r[emoji] ?? [];
-        r[emoji] = who.includes('me') ? who.filter((x) => x !== 'me') : [...who, 'me' as Sender];
-        if (r[emoji]!.length === 0) delete r[emoji];
-        return { ...m, reactions: r };
-      }),
+      mapMessages(chatId, (m) => (m.id !== id ? m : { ...m, reactions: applyReaction(m.reactions, 'me', emoji, reactionOf(m.reactions, 'me') !== emoji) })),
+    /** Demo chats: tap an option. */
     vote: (chatId: string, id: string, optionId: string) =>
-      mapMessages(chatId, (m) =>
-        m.id === id && m.kind === 'poll'
-          ? { ...m, options: m.options.map((o) => ({ ...o, votes: o.id === optionId ? (o.votes.includes('me') ? o.votes.filter((v) => v !== 'me') : [...o.votes, 'me']) : o.votes.filter((v) => v !== 'me') })) }
-          : m),
+      mapMessages(chatId, (m) => (m.id === id && m.kind === 'poll' ? applyVote(m, 'me', toggleChoice(m, 'me', optionId)) : m)),
+    /** A whole vote, from them, from me, or from my other device. */
+    remoteVote: (chatId: string, id: string, who: Sender, opts: string[]) =>
+      mapMessages(chatId, (m) => (m.id === id && m.kind === 'poll' ? applyVote(m, who, opts) : m)),
     markRead: (chatId: string) => patchChat(chatId, { unread: 0 }),
     setTimer: (chatId: string, ttlMs: number) =>
       set((s) => {
@@ -223,11 +219,9 @@ function makeActions(set: Set) {
     remoteReact: (chatId: string, id: string, who: Sender, emoji: string, on: boolean) =>
       mapMessages(chatId, (m) => {
         if (m.id !== id) return m;
-        const r = { ...(m.reactions ?? {}) };
-        const list = (r[emoji] ?? []).filter((x) => x !== who);
-        if (on) list.push(who);
-        if (list.length) r[emoji] = list; else delete r[emoji];
-        return { ...m, reactions: r };
+        // "Off" only removes the reaction it names (a late "off" mustn't undo a newer one).
+        if (!on && reactionOf(m.reactions, who) !== emoji) return m;
+        return { ...m, reactions: applyReaction(m.reactions, who, emoji, on) };
       }),
     /** A peer may only edit or delete their own messages. */
     remoteEdit: (chatId: string, id: string, who: Sender, text: string) =>
