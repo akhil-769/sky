@@ -187,6 +187,12 @@ fn key_packages_are_checked_and_bad_input_never_panics() {
     let pk = ok(alice.call("key_packages", &json!({ "count": 2, "last_resort": true })));
     let pkgs = pk["packages"].as_array().unwrap();
     assert_eq!(pkgs.len(), 3);
+    for p in pkgs {
+        assert!(
+            inspect_key_package(&unb64(p.as_str().unwrap())).is_some(),
+            "every package, last resort too, validates"
+        );
+    }
     let (who, sig) = inspect_key_package(&unb64(pkgs[0].as_str().unwrap())).unwrap();
     assert_eq!(who, id("alice", 1));
     assert_eq!(sig.len(), 32);

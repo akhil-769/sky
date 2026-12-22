@@ -5,6 +5,8 @@ edition = "2024"
 license = "AGPL-3.0-only"
 
 [dependencies]
+# The MLS core, to check key packages and route handshakes (ADR-023).
+sky-mls = { path = "../native/sky-mls" }
 argon2 = "0.5"
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.23.1"

@@ -1,5 +1,6 @@
 mod devices;
 pub mod gifs;
+mod groups;
 pub mod identity;
 pub mod messaging;
 mod profile;
@@ -27,6 +28,13 @@ pub fn router() -> Router<Shared> {
             Router::new()
                 .route("/v1/links/{id}/approve", post(devices::approve_link))
                 .layer(RequestBodyLimitLayer::new(128 * 1024)),
+        )
+        .merge(
+            Router::new()
+                .route("/v1/mls/key-packages", put(groups::put_key_packages))
+                .route("/v1/groups/{id}/commit", post(groups::commit))
+                .route("/v1/groups/{id}/messages", post(groups::post_message))
+                .layer(RequestBodyLimitLayer::new(groups::MAX_BIG_BODY)),
         )
         .merge(
             Router::new()
@@ -130,6 +138,46 @@ fn small() -> Router<Shared> {
             get(vibes::get_settings).put(vibes::put_settings),
         )
         .route("/v1/vibes/grants/{username}", put(vibes::put_grant))
+        // groups (MLS delivery and membership)
+        .route("/v1/mls/key-packages/count", get(groups::key_package_count))
+        .route("/v1/groups", get(groups::list).post(groups::create))
+        .route(
+            "/v1/groups/settings",
+            get(groups::get_settings).put(groups::put_settings),
+        )
+        .route("/v1/groups/inbox", get(groups::inbox))
+        .route("/v1/groups/ack", post(groups::ack))
+        .route("/v1/groups/{id}", get(groups::get).patch(groups::patch))
+        .route(
+            "/v1/groups/{id}/key-packages",
+            post(groups::claim_key_packages),
+        )
+        .route("/v1/groups/{id}/invites", post(groups::invite))
+        .route(
+            "/v1/groups/{id}/invites/{username}",
+            delete(groups::revoke_invite),
+        )
+        .route("/v1/groups/{id}/links", post(groups::create_link))
+        .route("/v1/groups/{id}/links/{link}", delete(groups::revoke_link))
+        .route(
+            "/v1/groups/{id}/requests/{username}/approve",
+            post(groups::approve_request),
+        )
+        .route(
+            "/v1/groups/{id}/requests/{username}",
+            delete(groups::deny_request),
+        )
+        .route(
+            "/v1/groups/{id}/members/{username}",
+            put(groups::set_role).delete(groups::remove_member),
+        )
+        .route("/v1/groups/{id}/leave", post(groups::leave))
+        .route("/v1/groups/{id}/block", post(groups::block_group))
+        .route("/v1/group-invites/{id}/accept", post(groups::accept_invite))
+        .route("/v1/group-invites/{id}", delete(groups::decline_invite))
+        .route("/v1/group-links/resolve", post(groups::resolve_link))
+        .route("/v1/group-links/join", post(groups::join_link))
+        .route("/v1/reports", post(groups::report))
 }
 
 /// Account row with only the fields a profile response can contain.

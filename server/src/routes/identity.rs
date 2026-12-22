@@ -526,6 +526,17 @@ pub async fn recover(
     .bind(account)
     .execute(&mut *tx)
     .await?;
+    // The lost devices leave every group's delivery at once.
+    sqlx::query(
+        "DELETE FROM group_deliveries WHERE device_id IN (SELECT id FROM devices WHERE account_id = $1)",
+    )
+    .bind(account)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM mls_key_packages WHERE account_id = $1")
+        .bind(account)
+        .execute(&mut *tx)
+        .await?;
     // A QR token or pairing code shown by the lost device must stop working too.
     sqlx::query("DELETE FROM qr_tokens WHERE account_id = $1")
         .bind(account)

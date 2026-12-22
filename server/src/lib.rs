@@ -233,6 +233,20 @@ pub async fn sweep(db: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM device_links WHERE expires_at <= now()")
         .execute(&mut *tx)
         .await?;
+    // Group messages expire with the group's timer (or after 7 days); unused invites,
+    // links and key packages of revoked devices go too. Reports are kept 90 days.
+    sqlx::query("DELETE FROM group_messages WHERE expires_at <= now()")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM group_invites WHERE expires_at <= now()")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM group_links WHERE expires_at <= now()")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM reports WHERE created_at < now() - interval '90 days'")
+        .execute(&mut *tx)
+        .await?;
     // Security events are shown for 90 days, then forgotten.
     sqlx::query("DELETE FROM security_events WHERE created_at < now() - interval '90 days'")
         .execute(&mut *tx)

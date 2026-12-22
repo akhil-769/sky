@@ -91,6 +91,16 @@ pub async fn revoke_device(
     .bind(reason)
     .execute(&mut **tx)
     .await?;
+    // Group access ends now: nothing more is queued for it (delivery skips revoked
+    // devices) and what was queued goes. Its key packages can't be claimed any more.
+    sqlx::query("DELETE FROM group_deliveries WHERE device_id = $1")
+        .bind(device)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("DELETE FROM mls_key_packages WHERE device_id = $1")
+        .bind(device)
+        .execute(&mut **tx)
+        .await?;
     let sessions: Vec<Uuid> =
         sqlx::query_scalar("SELECT id FROM sessions WHERE device_id = $1 AND revoked_at IS NULL")
             .bind(device)

@@ -235,7 +235,10 @@ impl Core {
         let mut out = Vec::with_capacity(count + 1);
         let last = a["last_resort"].as_bool().unwrap_or(false);
         for i in 0..count + usize::from(last) {
-            let mut b = KeyPackage::builder();
+            // Every package declares the LastResort extension, which a last-resort
+            // package carries (RFC 9420 needs it listed in the leaf's capabilities).
+            let mut b =
+                KeyPackage::builder().leaf_node_capabilities(Capabilities::new(None, None, Some(&[ExtensionType::LastResort]), None, None));
             if i == count {
                 b = b.mark_as_last_resort();
             }

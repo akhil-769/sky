@@ -53,6 +53,14 @@ async fn server_push(
     gifs: Option<sky_server::routes::gifs::Gifs>,
     push: sky_server::push::Push,
 ) -> Srv {
+    // Server errors show in failing tests' output (RUST_LOG=error by default).
+    let _ = tracing_subscriber::fmt()
+        .with_test_writer()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "error".into()),
+        )
+        .try_init();
     let owner = PgPoolOptions::new()
         .max_connections(1)
         .connect(&owner_url())
@@ -3589,4 +3597,1083 @@ async fn apns_vibe_alert_is_generic_and_signed_and_tokens_follow_devices() {
             .await
             .is_empty()
     );
+}
+
+// ---------------------------------------------------------------- groups (MLS)
+
+/// A person's device running the real MLS core, as the app does.
+struct Mls {
+    u: User,
+    core: sky_mls::Core,
+}
+
+impl Mls {
+    fn op(&mut self, op: &str, args: Value) -> Value {
+        let v = self.core.call(op, &args);
+        assert!(v.get("error").is_none(), "{op}: {v}");
+        v
+    }
+    fn try_op(&mut self, op: &str, args: Value) -> Value {
+        self.core.call(op, &args)
+    }
+    fn identity(&self) -> String {
+        format!("sky:{}:{}", self.u.name, self.u.device)
+    }
+}
+
+async fn mls_user(srv: &Srv, u: User) -> Mls {
+    let mut m = Mls {
+        core: sky_mls::Core::new(),
+        u,
+    };
+    let id = m.identity();
+    m.op("init", json!({ "identity": id }));
+    let p = m.op("key_packages", json!({ "count": 3, "last_resort": true }));
+    let pk = p["packages"].as_array().unwrap();
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/mls/key-packages",
+            Some(&m.u.access),
+            Some(json!({ "packages": pk[..3], "last_resort": pk[3] })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    m
+}
+
+async fn connect(srv: &Srv, a: &User, b: &User) {
+    srv.post(
+        "/v1/requests",
+        Some(&a.access),
+        json!({ "username": b.name }),
+    )
+    .await;
+    let inc = srv.get("/v1/requests", &b.access).await.1;
+    let id = inc["incoming"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["username"] == a.name.as_str() || r["from"] == a.name.as_str())
+        .or_else(|| inc["incoming"].as_array().unwrap().last())
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (s, v) = srv
+        .post(
+            &format!("/v1/requests/{id}/accept"),
+            Some(&b.access),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+}
+
+fn gid_b64(g: &str) -> String {
+    b64(uuid::Uuid::parse_str(g).unwrap().as_bytes())
+}
+
+async fn make_group(srv: &Srv, admin: &mut Mls, body: Value) -> String {
+    let g = uuid::Uuid::new_v4().to_string();
+    admin.op("create", json!({ "group_id": gid_b64(&g) }));
+    let mut b = body;
+    b["id"] = json!(g);
+    let (s, v) = srv.post("/v1/groups", Some(&admin.u.access), b).await;
+    assert_eq!(s, 200, "{v}");
+    g
+}
+
+async fn accept_invite(srv: &Srv, u: &User, g: &str) {
+    let list = srv.get("/v1/groups", &u.access).await.1;
+    let inv = list["invites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["group"] == g)
+        .unwrap_or_else(|| panic!("no invite for {} in {list}", u.name));
+    let (s, v) = srv
+        .post(
+            &format!("/v1/group-invites/{}/accept", inv["id"].as_str().unwrap()),
+            Some(&u.access),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+}
+
+/// What an admin's app does after roster changes: add entitled devices not yet in the
+/// MLS tree, with key packages from the server. Returns the HTTP status of the commit.
+async fn add_pending(srv: &Srv, m: &mut Mls, g: &str) -> StatusCode {
+    let roster = srv.get(&format!("/v1/groups/{g}"), &m.u.access).await.1;
+    let want: Vec<String> = roster["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|mem| mem["devices"].as_array().unwrap().clone())
+        .filter(|d| d["in_group"] == false)
+        .map(|d| d["id"].as_str().unwrap().to_owned())
+        .collect();
+    if want.is_empty() {
+        return StatusCode::NO_CONTENT;
+    }
+    let (s, claimed) = srv
+        .post(
+            &format!("/v1/groups/{g}/key-packages"),
+            Some(&m.u.access),
+            json!({ "devices": want }),
+        )
+        .await;
+    assert_eq!(s, 200, "{claimed}");
+    let pk = claimed["packages"].as_array().unwrap();
+    let packages: Vec<&Value> = pk.iter().map(|p| &p["package"]).collect();
+    let adds: Vec<&Value> = pk.iter().map(|p| &p["device"]).collect();
+    let epoch = roster["epoch"].as_i64().unwrap();
+    let r = m.op(
+        "add",
+        json!({ "group_id": gid_b64(g), "key_packages": packages }),
+    );
+    let (s, v) = srv
+        .post(
+            &format!("/v1/groups/{g}/commit"),
+            Some(&m.u.access),
+            json!({ "epoch": epoch, "commit": r["commit"], "welcome": r["welcome"], "adds": adds }),
+        )
+        .await;
+    if s == 200 {
+        m.op("confirm", json!({ "group_id": gid_b64(g) }));
+    } else {
+        m.op("discard", json!({ "group_id": gid_b64(g) }));
+        let _ = v;
+    }
+    s
+}
+
+/// What any member's app does: commit the removal of leaves that are no longer
+/// entitled (left, removed, revoked devices).
+async fn remove_stale(srv: &Srv, m: &mut Mls, g: &str) -> StatusCode {
+    let roster = srv.get(&format!("/v1/groups/{g}"), &m.u.access).await.1;
+    let stale = roster["stale"].as_array().unwrap();
+    if stale.is_empty() {
+        return StatusCode::NO_CONTENT;
+    }
+    let ids: Vec<String> = stale
+        .iter()
+        .map(|d| {
+            format!(
+                "sky:{}:{}",
+                d["username"].as_str().unwrap(),
+                d["device"].as_str().unwrap()
+            )
+        })
+        .collect();
+    let devices: Vec<&Value> = stale.iter().map(|d| &d["device"]).collect();
+    let r = m.op(
+        "remove",
+        json!({ "group_id": gid_b64(g), "identities": ids }),
+    );
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/commit"),
+            Some(&m.u.access),
+            json!({ "epoch": roster["epoch"], "commit": r["commit"], "removes": devices }),
+        )
+        .await;
+    if s == 200 {
+        m.op("confirm", json!({ "group_id": gid_b64(g) }));
+    } else {
+        m.op("discard", json!({ "group_id": gid_b64(g) }));
+    }
+    s
+}
+
+/// Fetch, process in order, ack. Returns the decrypted texts and the processed results.
+async fn gsync(srv: &Srv, m: &mut Mls) -> (Vec<String>, Vec<Value>) {
+    let (s, v) = srv.get("/v1/groups/inbox", &m.u.access).await;
+    assert_eq!(s, 200, "{v}");
+    let mut texts = Vec::new();
+    let mut all = Vec::new();
+    let mut ids = Vec::new();
+    for msg in v["messages"].as_array().unwrap() {
+        ids.push(msg["id"].clone());
+        let r = if msg["kind"] == "welcome" {
+            m.try_op("join", json!({ "welcome": msg["body"] }))
+        } else {
+            m.try_op("process", json!({ "message": msg["body"] }))
+        };
+        if r["kind"] == "app" {
+            texts.push(String::from_utf8(unb64(r["plaintext"].as_str().unwrap())).unwrap());
+        }
+        all.push(r);
+    }
+    if !ids.is_empty() {
+        let (s, _) = srv
+            .post("/v1/groups/ack", Some(&m.u.access), json!({ "ids": ids }))
+            .await;
+        assert_eq!(s, 200);
+    }
+    (texts, all)
+}
+
+async fn gsend(srv: &Srv, m: &mut Mls, g: &str, text: &str) -> (StatusCode, Value, String) {
+    let r = m.op(
+        "encrypt",
+        json!({ "group_id": gid_b64(g), "plaintext": b64(text.as_bytes()) }),
+    );
+    let body = r["message"].as_str().unwrap().to_owned();
+    let (s, v) = srv
+        .post(
+            &format!("/v1/groups/{g}/messages"),
+            Some(&m.u.access),
+            json!({ "body": body }),
+        )
+        .await;
+    (s, v, body)
+}
+
+#[tokio::test]
+async fn groups_run_real_mls_and_removed_members_lose_access_immediately() {
+    let srv = server().await;
+    let (a, b) = pair_bare(&srv).await;
+    let c = register(&srv, "mc").await;
+    let d = register(&srv, "md").await; // a stranger to everyone
+    connect(&srv, &a, &c).await;
+    let mut alice = mls_user(&srv, a).await;
+    let mut bob = mls_user(&srv, b).await;
+    let mut carol = mls_user(&srv, c).await;
+    let dave = mls_user(&srv, d).await;
+
+    let g = make_group(&srv, &mut alice, json!({})).await;
+    // The group timer defaults to 24 hours.
+    let roster = srv.get(&format!("/v1/groups/{g}"), &alice.u.access).await.1;
+    assert_eq!(
+        (roster["timer_s"].as_i64(), roster["role"].as_str()),
+        (Some(86400), Some("admin"))
+    );
+
+    // Invites reach connections; the stranger (setting off by default) gets nothing,
+    // and the answer is the same.
+    let (s, v) = srv
+        .post(
+            &format!("/v1/groups/{g}/invites"),
+            Some(&alice.u.access),
+            json!({ "usernames": [bob.u.name, carol.u.name, dave.u.name, "nobody_here"] }),
+        )
+        .await;
+    assert_eq!((s.as_u16(), &v), (200, &json!({ "ok": true })));
+    assert!(
+        srv.get("/v1/groups", &dave.u.access).await.1["invites"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    accept_invite(&srv, &bob.u, &g).await;
+    accept_invite(&srv, &carol.u, &g).await;
+
+    // Not yet in the MLS tree: posting is refused until the admin adds their devices.
+    let early = bob.try_op(
+        "encrypt",
+        json!({ "group_id": gid_b64(&g), "plaintext": b64(b"x") }),
+    );
+    assert_eq!(early["error"], "unknown_group");
+    assert_eq!(add_pending(&srv, &mut alice, &g).await, 200);
+    let (_, joined) = gsync(&srv, &mut bob).await;
+    assert_eq!(
+        joined[0]["members"].as_array().unwrap().len(),
+        3,
+        "{joined:?}"
+    );
+    gsync(&srv, &mut carol).await;
+
+    let (s, v, _) = gsend(&srv, &mut alice, &g, "hello group").await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(gsync(&srv, &mut bob).await.0, vec!["hello group"]);
+    assert_eq!(gsync(&srv, &mut carol).await.0, vec!["hello group"]);
+    let (s, _, _) = gsend(&srv, &mut carol, &g, "hi from carol").await;
+    assert_eq!(s, 200);
+    assert_eq!(gsync(&srv, &mut alice).await.0, vec!["hi from carol"]);
+    assert_eq!(gsync(&srv, &mut bob).await.0, vec!["hi from carol"]);
+
+    // Outsiders learn nothing and can do nothing.
+    for (m, p) in [
+        ("GET", format!("/v1/groups/{g}")),
+        ("POST", format!("/v1/groups/{g}/leave")),
+    ] {
+        assert_eq!(
+            srv.call(m, &p, Some(&dave.u.access), Some(json!({})))
+                .await
+                .0,
+            404
+        );
+    }
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/messages"),
+            Some(&dave.u.access),
+            json!({ "body": b64(b"junk") }),
+        )
+        .await;
+    assert_eq!(s, 400);
+    // Members who aren't admins can't invite or remove.
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/invites"),
+            Some(&carol.u.access),
+            json!({ "usernames": [dave.u.name] }),
+        )
+        .await;
+    assert_eq!(s, 403);
+    let (s, _) = srv
+        .call(
+            "DELETE",
+            &format!("/v1/groups/{g}/members/{}", bob.u.name),
+            Some(&carol.u.access),
+            None,
+        )
+        .await;
+    assert_eq!(s, 403);
+    // A member can't commit someone's removal while they are still entitled.
+    let roster = srv.get(&format!("/v1/groups/{g}"), &carol.u.access).await.1;
+    let r = carol.op(
+        "remove",
+        json!({ "group_id": gid_b64(&g), "identities": [alice.identity()] }),
+    );
+    let (s, v) = srv
+        .post(
+            &format!("/v1/groups/{g}/commit"),
+            Some(&carol.u.access),
+            json!({ "epoch": roster["epoch"], "commit": r["commit"], "removes": [alice.u.device] }),
+        )
+        .await;
+    assert_eq!(
+        (s.as_u16(), v["error"].as_str()),
+        (403, Some("bad_removes"))
+    );
+    carol.op("discard", json!({ "group_id": gid_b64(&g) }));
+
+    // Alice removes Bob. From this moment nothing reaches him, even before the commit.
+    let (s, _) = srv
+        .call(
+            "DELETE",
+            &format!("/v1/groups/{g}/members/{}", bob.u.name),
+            Some(&alice.u.access),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(
+        srv.get(&format!("/v1/groups/{g}"), &bob.u.access).await.0,
+        404
+    );
+    let (s, _, _) = gsend(&srv, &mut carol, &g, "between removal and commit").await;
+    assert_eq!(s, 200);
+    assert!(gsync(&srv, &mut bob).await.1.is_empty());
+    let (s, _, _) = gsend(&srv, &mut bob, &g, "can I still post?").await;
+    assert_eq!(s, 404);
+
+    // Then the MLS removal: the group's keys move on without him.
+    assert_eq!(remove_stale(&srv, &mut alice, &g).await, 200);
+    let (texts, res) = gsync(&srv, &mut carol).await;
+    assert_eq!(texts, Vec::<String>::new());
+    let commit = res.iter().find(|r| r["kind"] == "commit").unwrap();
+    assert_eq!(commit["removed"], json!([bob.identity()]));
+    let (s, _, secret) = gsend(&srv, &mut alice, &g, "bob can't read this").await;
+    assert_eq!(s, 200);
+    assert_eq!(gsync(&srv, &mut carol).await.0, vec!["bob can't read this"]);
+    assert!(gsync(&srv, &mut bob).await.1.is_empty());
+    // Even with the ciphertext in hand (say, from a network tap), Bob's keys don't open it.
+    let attempt = bob.try_op("process", json!({ "message": secret }));
+    assert!(attempt.get("error").is_some(), "{attempt}");
+
+    // Commits are ordered: two at the same epoch, the second is refused.
+    let epoch = srv.get(&format!("/v1/groups/{g}"), &alice.u.access).await.1["epoch"].clone();
+    let ua = alice.op("update", json!({ "group_id": gid_b64(&g) }));
+    let uc = carol.op("update", json!({ "group_id": gid_b64(&g) }));
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/commit"),
+            Some(&alice.u.access),
+            json!({ "epoch": epoch, "commit": ua["commit"] }),
+        )
+        .await;
+    assert_eq!(s, 200);
+    alice.op("confirm", json!({ "group_id": gid_b64(&g) }));
+    let (s, v) = srv
+        .post(
+            &format!("/v1/groups/{g}/commit"),
+            Some(&carol.u.access),
+            json!({ "epoch": epoch, "commit": uc["commit"] }),
+        )
+        .await;
+    assert_eq!(
+        (s.as_u16(), v["error"].as_str()),
+        (409, Some("stale_epoch"))
+    );
+    carol.op("discard", json!({ "group_id": gid_b64(&g) }));
+    // A message from the old epoch is refused too, until Carol catches up.
+    let stale = carol.op(
+        "encrypt",
+        json!({ "group_id": gid_b64(&g), "plaintext": b64(b"old epoch") }),
+    );
+    let (s, v) = srv
+        .post(
+            &format!("/v1/groups/{g}/messages"),
+            Some(&carol.u.access),
+            json!({ "body": stale["message"] }),
+        )
+        .await;
+    assert_eq!(
+        (s.as_u16(), v["error"].as_str()),
+        (409, Some("stale_epoch"))
+    );
+    gsync(&srv, &mut carol).await;
+    let (s, _, _) = gsend(&srv, &mut carol, &g, "caught up").await;
+    assert_eq!(s, 200);
+    // Alice hadn't synced since Carol's message from before Bob's removal; it still
+    // opens two epochs later (the core keeps two past epochs), then "caught up".
+    assert_eq!(
+        gsync(&srv, &mut alice).await.0,
+        vec!["between removal and commit", "caught up"]
+    );
+
+    // A handshake for another group, or a garbage one, is refused.
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/commit"),
+            Some(&alice.u.access),
+            json!({ "epoch": 0, "commit": b64(b"garbage") }),
+        )
+        .await;
+    assert_eq!(s, 400);
+
+    // Leaving: Carol goes; the last members' apps remove her leaf. When the last
+    // person leaves, the group is gone.
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/leave"),
+            Some(&carol.u.access),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(remove_stale(&srv, &mut alice, &g).await, 200);
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/leave"),
+            Some(&alice.u.access),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM groups WHERE id = $1")
+        .bind(uuid::Uuid::parse_str(&g).unwrap())
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn mls_key_packages_are_bound_to_their_device_and_handed_out_once() {
+    let srv = server().await;
+    let (a, b) = pair_bare(&srv).await;
+    let mut alice = mls_user(&srv, a).await;
+    let mut bob = mls_user(&srv, b).await;
+
+    let count = srv
+        .get("/v1/mls/key-packages/count", &alice.u.access)
+        .await
+        .1;
+    assert_eq!(count, json!({ "one_time": 3, "last_resort": true }));
+
+    // Bob's packages can't be uploaded as Alice's device.
+    let bp = bob.op("key_packages", json!({ "count": 1 }));
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/mls/key-packages",
+            Some(&alice.u.access),
+            Some(json!({ "packages": bp["packages"] })),
+        )
+        .await;
+    assert_eq!(
+        (s.as_u16(), v["error"].as_str()),
+        (400, Some("wrong_identity"))
+    );
+    // A tampered package fails its signature.
+    let mut raw = unb64(
+        alice.op("key_packages", json!({ "count": 1 }))["packages"][0]
+            .as_str()
+            .unwrap(),
+    );
+    let n = raw.len() - 3;
+    raw[n] ^= 0x40;
+    let (s, _) = srv
+        .call(
+            "PUT",
+            "/v1/mls/key-packages",
+            Some(&alice.u.access),
+            Some(json!({ "packages": [b64(&raw)] })),
+        )
+        .await;
+    assert_eq!(s, 400);
+    // A new MLS signature key for the same device is refused (pinned at first upload).
+    let mut fresh = sky_mls::Core::new();
+    fresh.call("init", &json!({ "identity": alice.identity() }));
+    let other = fresh.call("key_packages", &json!({ "count": 1 }));
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/mls/key-packages",
+            Some(&alice.u.access),
+            Some(json!({ "packages": other["packages"] })),
+        )
+        .await;
+    assert_eq!(
+        (s.as_u16(), v["error"].as_str()),
+        (409, Some("signature_key_changed"))
+    );
+
+    // Claims use one-time packages first, each once, then the last-resort one.
+    let g = make_group(&srv, &mut alice, json!({})).await;
+    srv.post(
+        &format!("/v1/groups/{g}/invites"),
+        Some(&alice.u.access),
+        json!({ "usernames": [bob.u.name] }),
+    )
+    .await;
+    accept_invite(&srv, &bob.u, &g).await;
+    let mut seen = std::collections::HashSet::new();
+    for i in 0..5 {
+        let (s, v) = srv
+            .post(
+                &format!("/v1/groups/{g}/key-packages"),
+                Some(&alice.u.access),
+                json!({ "devices": [bob.u.device] }),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        let p = v["packages"][0]["package"].as_str().unwrap().to_owned();
+        // Three distinct one-time packages, then the same last-resort one each time.
+        assert_eq!(seen.insert(p), i <= 3, "claim {i}");
+    }
+    assert_eq!(seen.len(), 4);
+    // Members who aren't admins can only claim for their own devices.
+    let (s, v) = srv
+        .post(
+            &format!("/v1/groups/{g}/key-packages"),
+            Some(&bob.u.access),
+            json!({ "devices": [alice.u.device] }),
+        )
+        .await;
+    assert_eq!(
+        (s.as_u16(), v["packages"].as_array().map(Vec::len)),
+        (200, Some(0))
+    );
+    // A non-admin can't commit adding someone else's device.
+    let (s, v) = srv
+        .post(
+            &format!("/v1/groups/{g}/key-packages"),
+            Some(&alice.u.access),
+            json!({ "devices": [bob.u.device] }),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let r = alice.op(
+        "add",
+        json!({ "group_id": gid_b64(&g), "key_packages": [v["packages"][0]["package"]] }),
+    );
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/commit"),
+            Some(&alice.u.access),
+            json!({ "epoch": 0, "commit": r["commit"], "adds": [bob.u.device] }),
+        )
+        .await;
+    assert_eq!(s, 400, "adds without a welcome are refused");
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/commit"),
+            Some(&alice.u.access),
+            json!({ "epoch": 0, "commit": r["commit"], "welcome": r["welcome"], "adds": [bob.u.device, bob.u.device] }),
+        )
+        .await;
+    assert_eq!(s, 403, "duplicate adds are refused");
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/commit"),
+            Some(&alice.u.access),
+            json!({ "epoch": 0, "commit": r["commit"], "welcome": r["welcome"], "adds": [bob.u.device] }),
+        )
+        .await;
+    assert_eq!(s, 200);
+    alice.op("confirm", json!({ "group_id": gid_b64(&g) }));
+    gsync(&srv, &mut bob).await;
+    let (s, _, _) = gsend(&srv, &mut bob, &g, "in").await;
+    assert_eq!(s, 200);
+}
+
+#[tokio::test]
+async fn revoked_devices_lose_group_access_and_new_devices_join() {
+    let srv = server().await;
+    let (a, b) = pair_bare(&srv).await;
+    let a2 = link_device(&srv, &a, "Tablet").await;
+    let mut alice = mls_user(&srv, a).await;
+    let mut tablet = mls_user(&srv, a2).await;
+    let mut bob = mls_user(&srv, b).await;
+
+    let g = make_group(&srv, &mut alice, json!({})).await;
+    srv.post(
+        &format!("/v1/groups/{g}/invites"),
+        Some(&alice.u.access),
+        json!({ "usernames": [bob.u.name] }),
+    )
+    .await;
+    accept_invite(&srv, &bob.u, &g).await;
+    // One commit adds Bob's device and Alice's own second device.
+    assert_eq!(add_pending(&srv, &mut alice, &g).await, 200);
+    gsync(&srv, &mut tablet).await;
+    gsync(&srv, &mut bob).await;
+    let (s, _, _) = gsend(&srv, &mut bob, &g, "to both of alice's devices").await;
+    assert_eq!(s, 200);
+    assert_eq!(
+        gsync(&srv, &mut alice).await.0,
+        vec!["to both of alice's devices"]
+    );
+    assert_eq!(
+        gsync(&srv, &mut tablet).await.0,
+        vec!["to both of alice's devices"]
+    );
+
+    // Queued for the tablet, then the tablet is revoked: the queue for it is dropped
+    // and nothing new is queued, before any MLS commit.
+    let (s, _, _) = gsend(&srv, &mut bob, &g, "queued").await;
+    assert_eq!(s, 200);
+    let (cid, nonce) = srv.challenge("revoke").await;
+    let sig = b64(&alice
+        .u
+        .key
+        .sign(&msg(&["revoke", &nonce, &tablet.u.device]))
+        .to_bytes());
+    let (s, v) = srv
+        .call(
+            "DELETE",
+            &format!("/v1/devices/{}", tablet.u.device),
+            Some(&alice.u.access),
+            Some(json!({ "challenge_id": cid, "signature": sig })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM group_deliveries WHERE device_id = $1")
+            .bind(uuid::Uuid::parse_str(&tablet.u.device).unwrap())
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(queued, 0);
+    let roster = srv.get(&format!("/v1/groups/{g}"), &bob.u.access).await.1;
+    assert_eq!(roster["stale"][0]["device"], tablet.u.device.as_str());
+    // Bob's app removes the revoked leaf.
+    assert_eq!(remove_stale(&srv, &mut bob, &g).await, 200);
+    let (_, res) = gsync(&srv, &mut alice).await;
+    assert!(
+        res.iter()
+            .any(|r| r["removed"] == json!([tablet.identity()])),
+        "{res:?}"
+    );
+    let (_, _, secret) = gsend(&srv, &mut alice, &g, "after revoke").await;
+    assert!(
+        tablet
+            .try_op("process", json!({ "message": secret }))
+            .get("error")
+            .is_some()
+    );
+    assert_eq!(gsync(&srv, &mut bob).await.0, vec!["after revoke"]);
+}
+
+#[tokio::test]
+async fn group_links_expire_can_be_revoked_need_approval_and_respect_blocks() {
+    let srv = server().await;
+    let a = register(&srv, "la").await;
+    let mut alice = mls_user(&srv, a).await;
+    let g = make_group(&srv, &mut alice, json!({ "timer_s": null })).await;
+    assert!(srv.get(&format!("/v1/groups/{g}"), &alice.u.access).await.1["timer_s"].is_null());
+
+    let preview = b64(b"encrypted-preview-the-server-cannot-read");
+    let (s, link) = srv
+        .post(
+            &format!("/v1/groups/{g}/links"),
+            Some(&alice.u.access),
+            json!({ "ttl_s": 3600, "max_uses": 2, "preview": preview }),
+        )
+        .await;
+    assert_eq!(s, 200, "{link}");
+    let token = link["token"].as_str().unwrap().to_owned();
+
+    let eve = register(&srv, "le").await;
+    let (s, v) = srv
+        .post(
+            "/v1/group-links/resolve",
+            Some(&eve.access),
+            json!({ "token": token }),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        (
+            v["preview"].as_str(),
+            v["from"].as_str(),
+            v["approval"].as_bool()
+        ),
+        (
+            Some(preview.as_str()),
+            Some(alice.u.name.as_str()),
+            Some(false)
+        )
+    );
+    let (s, v) = srv
+        .post(
+            "/v1/group-links/join",
+            Some(&eve.access),
+            json!({ "token": token }),
+        )
+        .await;
+    assert_eq!((s.as_u16(), v["status"].as_str()), (200, Some("joined")));
+
+    // With approval on, the next person waits for an admin.
+    let (s, _) = srv
+        .call(
+            "PATCH",
+            &format!("/v1/groups/{g}"),
+            Some(&alice.u.access),
+            Some(json!({ "approval": true })),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let frank = register(&srv, "lf").await;
+    let (s, v) = srv
+        .post(
+            "/v1/group-links/join",
+            Some(&frank.access),
+            json!({ "token": token }),
+        )
+        .await;
+    assert_eq!((s.as_u16(), v["status"].as_str()), (200, Some("requested")));
+    assert_eq!(
+        srv.get(&format!("/v1/groups/{g}"), &frank.access).await.0,
+        404
+    );
+    assert_eq!(
+        srv.get("/v1/groups", &frank.access).await.1["requests"],
+        json!([g])
+    );
+    let roster = srv.get(&format!("/v1/groups/{g}"), &alice.u.access).await.1;
+    assert_eq!(roster["requests"][0]["username"], frank.name.as_str());
+    // Only admins approve.
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/requests/{}/approve", frank.name),
+            Some(&eve.access),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 403);
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/requests/{}/approve", frank.name),
+            Some(&alice.u.access),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(
+        srv.get(&format!("/v1/groups/{g}"), &frank.access).await.0,
+        200
+    );
+
+    // Used up (max 2 uses), revoked, or expired: all the same 404.
+    let george = register(&srv, "lg").await;
+    let (s, _) = srv
+        .post(
+            "/v1/group-links/join",
+            Some(&george.access),
+            json!({ "token": token }),
+        )
+        .await;
+    assert_eq!(s, 404);
+    let (_, l2) = srv
+        .post(
+            &format!("/v1/groups/{g}/links"),
+            Some(&alice.u.access),
+            json!({ "ttl_s": 3600 }),
+        )
+        .await;
+    let (s, _) = srv
+        .call(
+            "DELETE",
+            &format!("/v1/groups/{g}/links/{}", l2["id"].as_str().unwrap()),
+            Some(&alice.u.access),
+            None,
+        )
+        .await;
+    assert_eq!(s, 200);
+    let (s, _) = srv
+        .post(
+            "/v1/group-links/resolve",
+            Some(&george.access),
+            json!({ "token": l2["token"] }),
+        )
+        .await;
+    assert_eq!(s, 404);
+    let (_, l3) = srv
+        .post(
+            &format!("/v1/groups/{g}/links"),
+            Some(&alice.u.access),
+            json!({ "ttl_s": 60 }),
+        )
+        .await;
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    sqlx::query("UPDATE group_links SET expires_at = now() - interval '1 second' WHERE id = $1")
+        .bind(uuid::Uuid::parse_str(l3["id"].as_str().unwrap()).unwrap())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (s, _) = srv
+        .post(
+            "/v1/group-links/join",
+            Some(&george.access),
+            json!({ "token": l3["token"] }),
+        )
+        .await;
+    assert_eq!(s, 404);
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/links"),
+            Some(&eve.access),
+            json!({ "ttl_s": 3600 }),
+        )
+        .await;
+    assert_eq!(s, 403, "members who aren't admins can't make links");
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/links"),
+            Some(&alice.u.access),
+            json!({ "ttl_s": 999_999_999 }),
+        )
+        .await;
+    assert_eq!(s, 400);
+
+    // Someone blocked by the link's creator can't use it.
+    let (_, l4) = srv
+        .post(
+            &format!("/v1/groups/{g}/links"),
+            Some(&alice.u.access),
+            json!({ "ttl_s": 3600 }),
+        )
+        .await;
+    srv.post(
+        "/v1/blocks",
+        Some(&alice.u.access),
+        json!({ "username": george.name }),
+    )
+    .await;
+    let (s, _) = srv
+        .post(
+            "/v1/group-links/resolve",
+            Some(&george.access),
+            json!({ "token": l4["token"] }),
+        )
+        .await;
+    assert_eq!(s, 404);
+
+    // Block group: Eve leaves and can't come back by link or invite.
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/block"),
+            Some(&eve.access),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let (s, _) = srv
+        .post(
+            "/v1/group-links/join",
+            Some(&eve.access),
+            json!({ "token": l4["token"] }),
+        )
+        .await;
+    assert_eq!(s, 404);
+    srv.call(
+        "PUT",
+        "/v1/groups/settings",
+        Some(&eve.access),
+        Some(json!({ "from_strangers": true })),
+    )
+    .await;
+    srv.post(
+        &format!("/v1/groups/{g}/invites"),
+        Some(&alice.u.access),
+        json!({ "usernames": [eve.name] }),
+    )
+    .await;
+    assert!(
+        srv.get("/v1/groups", &eve.access).await.1["invites"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Invites from strangers follow the invitee's setting.
+    let harry = register(&srv, "lh").await;
+    assert_eq!(
+        srv.get("/v1/groups/settings", &harry.access).await.1,
+        json!({ "from_strangers": false })
+    );
+    srv.post(
+        &format!("/v1/groups/{g}/invites"),
+        Some(&alice.u.access),
+        json!({ "usernames": [harry.name] }),
+    )
+    .await;
+    assert!(
+        srv.get("/v1/groups", &harry.access).await.1["invites"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    srv.call(
+        "PUT",
+        "/v1/groups/settings",
+        Some(&harry.access),
+        Some(json!({ "from_strangers": true })),
+    )
+    .await;
+    srv.post(
+        &format!("/v1/groups/{g}/invites"),
+        Some(&alice.u.access),
+        json!({ "usernames": [harry.name] }),
+    )
+    .await;
+    let inv = srv.get("/v1/groups", &harry.access).await.1["invites"][0].clone();
+    assert_eq!(
+        (inv["group"].as_str(), inv["from"].as_str()),
+        (Some(g.as_str()), Some(alice.u.name.as_str()))
+    );
+    // Turning the setting off drops pending stranger invites.
+    srv.call(
+        "PUT",
+        "/v1/groups/settings",
+        Some(&harry.access),
+        Some(json!({ "from_strangers": false })),
+    )
+    .await;
+    assert!(
+        srv.get("/v1/groups", &harry.access).await.1["invites"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Roles: the last admin can't step down; when they leave, the longest-standing
+    // member becomes admin.
+    let (s, v) = srv
+        .call(
+            "PUT",
+            &format!("/v1/groups/{g}/members/{}", alice.u.name),
+            Some(&alice.u.access),
+            Some(json!({ "role": "member" })),
+        )
+        .await;
+    assert_eq!((s.as_u16(), v["error"].as_str()), (409, Some("last_admin")));
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/leave"),
+            Some(&alice.u.access),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(
+        srv.get(&format!("/v1/groups/{g}"), &frank.access).await.1["role"],
+        "admin"
+    );
+
+    // Reports: only for groups you know, with a valid reason; evidence is optional.
+    let (s, _) = srv
+        .post("/v1/reports", Some(&frank.access), json!({ "kind": "group", "target": g, "reason": "spam", "evidence": "a message I chose to include" }))
+        .await;
+    assert_eq!(s, 200);
+    let (s, _) = srv
+        .post(
+            "/v1/reports",
+            Some(&george.access),
+            json!({ "kind": "group", "target": g, "reason": "spam" }),
+        )
+        .await;
+    assert_eq!(s, 404);
+    let (s, _) = srv
+        .post(
+            "/v1/reports",
+            Some(&frank.access),
+            json!({ "kind": "group", "target": g, "reason": "because" }),
+        )
+        .await;
+    assert_eq!(s, 400);
+    let (s, _) = srv
+        .post(
+            "/v1/reports",
+            Some(&frank.access),
+            json!({ "kind": "account", "target": george.name, "reason": "harassment" }),
+        )
+        .await;
+    assert_eq!(s, 200);
+    // Nobody can read report contents through the app role, not even elevated (the
+    // sweep may read only created_at).
+    for q in [
+        "SELECT evidence FROM reports LIMIT 1",
+        "SELECT reporter::text FROM reports LIMIT 1",
+        "SELECT target_id::text FROM reports LIMIT 1",
+        "SELECT reason FROM reports LIMIT 1",
+    ] {
+        let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+        let read = sqlx::query_scalar::<_, Option<String>>(q)
+            .fetch_optional(&mut *tx)
+            .await;
+        assert!(read.is_err(), "the app role must not run: {q}");
+    }
+}
+
+#[tokio::test]
+async fn group_creation_is_rate_limited() {
+    let srv = server().await;
+    let a = register(&srv, "rl").await;
+    let mut hit = None;
+    for i in 0..11 {
+        let (s, _) = srv
+            .post(
+                "/v1/groups",
+                Some(&a.access),
+                json!({ "id": uuid::Uuid::new_v4() }),
+            )
+            .await;
+        if s == 429 {
+            hit = Some(i);
+            break;
+        }
+        assert_eq!(s, 200);
+    }
+    assert_eq!(hit, Some(10));
+    let (s, _) = srv
+        .post(
+            "/v1/groups",
+            Some(&a.access),
+            json!({ "id": uuid::Uuid::new_v4(), "timer_s": 1 }),
+        )
+        .await;
+    assert!(s == 400 || s == 429);
 }
