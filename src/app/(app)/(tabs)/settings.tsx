@@ -127,7 +127,7 @@ export default function Settings() {
       <Row label="Delete account" detail="Erase everything on SKY’s server" onPress={() => sheet.sheet({ title: 'Delete your account?', render: (close) => <LeaveSheet kind="delete" close={close} /> })} />
 
       <View style={{ marginTop: 30, gap: 4 }}>
-        <T v="label" muted>SKY · v0.8.0 · Phase 8</T>
+        <T v="label" muted>SKY · v0.9.0 · Phase 9</T>
         <T v="small" muted>Real chats with your connections are end-to-end encrypted with the Signal protocol. Demo chats are marked “Prototype”. See docs/PHASES.md.</T>
       </View>
     </Screen>

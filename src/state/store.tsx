@@ -21,6 +21,8 @@ import { mergeSnapshot, type Snapshot } from './persist';
 
 /** Real (server-backed) peers use their username in both ids, e.g. `u_mira.k`. */
 export const peerId = (username: string) => `u_${username}`;
+/** Chat id of a real (MLS) group. */
+export const groupChatId = (gid: string) => `g_${gid}`;
 const sameRef = (a: StickerRef, b: StickerRef) => a.kind === b.kind && (a.kind === 'sticker' ? a.id === (b as typeof a).id : a.expression === (b as typeof a).expression);
 const STATUS_RANK: Record<MessageStatus, number> = { failed: 0, sending: 1, sent: 2, delivered: 3, read: 4 };
 
@@ -54,7 +56,8 @@ export function initialState(): State {
 
 type Set = React.Dispatch<React.SetStateAction<State>>;
 
-function makeActions(set: Set) {
+/** Exported for tests (driven with a plain state holder). */
+export function makeActions(set: Set) {
   const patchChat = (chatId: string, patch: Partial<Chat>) =>
     set((s) => (s.chats[chatId] ? { ...s, chats: { ...s.chats, [chatId]: { ...s.chats[chatId]!, ...patch } } } : s));
   const mapMessages = (chatId: string, fn: (m: Message) => Message) =>
@@ -203,6 +206,35 @@ function makeActions(set: Set) {
         const chat: Chat = { id, kind: 'direct', peer: username, members: [id], ttlMs: DEFAULT_TTL_MS, personality: 'nightbloom', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 0 };
         return { ...s, chats: { ...s.chats, [id]: chat }, messages: { ...s.messages, [id]: s.messages[id] ?? [] } };
       }),
+    /**
+     * A real (MLS) group from the server's roster, or a placeholder right after a
+     * welcome (`r` null). `members`/`admins`: usernames other than mine.
+     */
+    upsertGroup: (gid: string, r: { role: 'admin' | 'member'; approval: boolean; timerS: number | null; members: string[]; admins: string[]; meAdmin: boolean; pending: boolean } | null) =>
+      set((s) => {
+        const id = groupChatId(gid);
+        if (s.lock.lockedIds[id] && !s.chats[id]) return s; // sealed away: left alone
+        const prev = s.chats[id];
+        const base: Chat = prev ?? { id, kind: 'group', name: 'New group', members: [], ttlMs: DEFAULT_TTL_MS, personality: 'midnight', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 0, group: { id: gid, role: 'member', approval: false, timerS: 86_400, pending: true } };
+        const chat: Chat = !r ? { ...base, group: { ...base.group!, pending: false, left: false } } : {
+          ...base,
+          members: r.members.map(peerId),
+          admins: [...(r.meAdmin ? ['me'] : []), ...r.admins.map(peerId)] as Chat['admins'],
+          ttlMs: (r.timerS ?? 7 * 86_400) * 1000,
+          group: { id: gid, role: r.role, approval: r.approval, timerS: r.timerS, pending: r.pending, left: false },
+        };
+        return { ...s, chats: { ...s.chats, [id]: chat }, messages: { ...s.messages, [id]: s.messages[id] ?? [] } };
+      }),
+    groupMeta: (gid: string, name: string, description: string | undefined) => patchChat(groupChatId(gid), { name, description }),
+    /** Removed or left: no more sending; what's there stays until it expires. */
+    groupGone: (gid: string, text: string) =>
+      set((s) => {
+        const id = groupChatId(gid);
+        const chat = s.chats[id];
+        if (!chat?.group || chat.group.left) return s;
+        const ev: Message = { id: localId('e'), chatId: id, from: 'me', sentAt: Date.now(), ttlMs: DEFAULT_TTL_MS, kind: 'event', event: 'joined', text };
+        return { ...s, chats: { ...s.chats, [id]: { ...chat, group: { ...chat.group, left: true } } }, messages: { ...s.messages, [id]: [...(s.messages[id] ?? []), ev] } };
+      }),
     addMessage: (chatId: string, m: Message, countUnread: boolean) =>
       set((s) => {
         const chat = s.chats[chatId];
@@ -242,7 +274,7 @@ function makeActions(set: Set) {
     setViewsLeft: (chatId: string, id: string, viewsLeft: number) =>
       // Used up: the key is forgotten too (the server has already deleted the file).
       mapMessages(chatId, (m) => ((m.kind === 'image' || m.kind === 'voice' || m.kind === 'file') && m.id === id && m.from !== 'me' ? { ...m, viewsLeft, ...(viewsLeft === 0 ? { key: '' } : {}) } : m)),
-    addEvent: (chatId: string, event: 'keyChange' | 'screenshot', text: string) =>
+    addEvent: (chatId: string, event: 'keyChange' | 'screenshot' | 'joined', text: string) =>
       set((s) => {
         if (!s.chats[chatId]) return s;
         const ev: Message = { id: localId('e'), chatId, from: 'me', sentAt: Date.now(), ttlMs: DEFAULT_TTL_MS, kind: 'event', event, text };
@@ -359,7 +391,7 @@ export function decoyView(s: State): State {
   const messages: State['messages'] = {};
   for (const c of Object.values(s.chats)) {
     const sp = s.lock.lockedIds[c.id];
-    if (sp === 'real' || (!sp && c.peer)) continue;
+    if (sp === 'real' || (!sp && (c.peer || c.group))) continue;
     chats[c.id] = c;
     messages[c.id] = s.messages[c.id] ?? [];
   }
@@ -435,7 +467,8 @@ export function useContactName() {
   const { contacts } = useAppState();
   return (id: string) => {
     const c = contacts[id];
-    if (!c) return 'Unknown';
+    // Group members I'm not connected with: their username, nothing more.
+    if (!c) return id.startsWith('u_') ? `@${id.slice(2)}` : 'Unknown';
     return c.alias ?? c.displayName;
   };
 }

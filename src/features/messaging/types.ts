@@ -65,4 +65,18 @@ export type Chat = {
   muted: boolean;
   admins?: ContactId[] | ['me'];
   unread: number;
+  /** Real (MLS, end-to-end) groups only. Unset = local prototype group. */
+  group?: GroupInfo;
+};
+
+export type GroupInfo = {
+  id: string;
+  role: 'admin' | 'member';
+  approval: boolean;
+  /** Disappearing timer in seconds (null = off). The server also drops queued messages then. */
+  timerS: number | null;
+  /** Waiting for an admin's phone to add this device to the group's encryption. */
+  pending?: boolean;
+  /** Removed, or I left: the chat stays readable until its messages expire, but is closed. */
+  left?: boolean;
 };

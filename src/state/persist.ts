@@ -27,7 +27,7 @@ export type Snapshot = {
   lockedIds?: Record<string, 'real' | 'decoy'>;
 };
 
-const isReal = (c: Chat) => !!c.peer;
+const isReal = (c: Chat) => !!c.peer || !!c.group;
 const realContact = (c: Contact) => c.id.startsWith('u_');
 
 export function takeSnapshot(s: State, now: number): Snapshot {
@@ -109,7 +109,7 @@ export function mergeSnapshot(s: State, snap: Snapshot, now: number): State {
   for (const c of snap.chats) if (isReal(c)) chats[c.id] = { ...c, ...(s.chats[c.id] ?? {}) };
   const messages = { ...s.messages };
   for (const [chatId, saved] of Object.entries(snap.messages)) {
-    if (!chats[chatId]?.peer || !Array.isArray(saved)) continue;
+    if (!(chats[chatId] && isReal(chats[chatId])) || !Array.isArray(saved)) continue;
     const live = messages[chatId] ?? [];
     const ids = new Set(live.map((m) => m.id));
     const merged = [...saved.filter((m) => !ids.has(m.id)), ...live].sort((a, b) => a.sentAt - b.sentAt);

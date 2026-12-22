@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Platform, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Screen, TopBar } from '@/ui/components/Screen';
@@ -10,6 +10,7 @@ import { ContactAvatar } from '@/ui/components/People';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { radius } from '@/ui/theme/tokens';
 import { parseQrLink, useSkyApi } from '@/features/identity/api';
+import { parseJoinLink } from '@/features/groups/links';
 import type { Profile } from '@/features/identity/types';
 import { DEFAULT_AVATAR, sanitizeAvatar } from '@/features/avatar/config';
 import { describeError } from '@/net/api';
@@ -34,6 +35,12 @@ export default function Scan() {
 
   const handle = async (raw: string) => {
     if (busy.current) return;
+    const join = parseJoinLink(raw);
+    if (join) {
+      // A group invite: show it (never joins by itself).
+      router.push({ pathname: '/join/[t]', params: { t: `${join.token}.${join.key}` } });
+      return;
+    }
     const token = parseQrLink(raw);
     if (!token) {
       // A device-link code here is how QR phishing works ("scan to add me").

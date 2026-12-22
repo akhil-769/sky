@@ -77,6 +77,12 @@ export function describeError(e: unknown): string {
     case 'not_found': return 'Not found.';
     case 'own_code': return 'That’s your own code.';
     case 'self': return 'That’s you.';
+    case 'group_full': return 'That group is full.';
+    case 'too_many_groups': return 'You’re in as many groups as SKY allows. Leave one first.';
+    case 'admin_only': return 'Only the group’s admins can do that.';
+    case 'last_admin': return 'Make someone else an admin first.';
+    case 'too_many_links': return 'This group has as many invite links as it can. Revoke one first.';
+    case 'groups_unavailable': return 'Groups need the SKY app.';
     default: return 'Something went wrong.';
   }
 }

@@ -62,7 +62,12 @@ export type Wire =
   /** "I took a screenshot" of the chat or of a photo (where the phone can tell). */
   | { v: 1; t: 'shot'; what: 'chat' | 'media' }
   /** Alias Mode / chat style for one person, to my own devices only (inside `sync`). */
-  | ({ v: 1; t: 'prefs' } & Prefs);
+  | ({ v: 1; t: 'prefs' } & Prefs)
+  /** Groups only (inside MLS): the group's name and description, from an admin. */
+  | { v: 1; t: 'gmeta'; name: string; desc?: string };
+
+export const GROUP_NAME_MAX = 40;
+export const GROUP_DESC_MAX = 300;
 
 export function encodeWire(w: Wire): Uint8Array {
   return strToU8(JSON.stringify(w));
@@ -176,6 +181,11 @@ function parse(v: unknown, outer: boolean): Wire | null {
     }
     case 'shot':
       return o.what === 'chat' || o.what === 'media' ? { v: 1, t: 'shot', what: o.what } : null;
+    case 'gmeta': {
+      if (!outer || !isStr(o.name, GROUP_NAME_MAX) || !o.name.trim()) return null;
+      if (o.desc !== undefined && (typeof o.desc !== 'string' || o.desc.length > GROUP_DESC_MAX)) return null;
+      return { v: 1, t: 'gmeta', name: o.name, ...(o.desc ? { desc: o.desc as string } : {}) };
+    }
     default:
       return null;
   }

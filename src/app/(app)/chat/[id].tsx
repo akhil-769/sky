@@ -70,7 +70,11 @@ export default function ChatScreen() {
   useFocusEffect(useCallback(() => { focused.current = true; return () => { focused.current = false; }; }, []));
   const msgr = useMessenger();
   const lock = useLock();
-  const real = !!chat?.peer;
+  // Real chats: 1:1 over Signal (`peer`), or a group over MLS (`group`, features/groups).
+  const realGroup = !!chat?.group;
+  const real = !!chat?.peer || realGroup;
+  // A real group this device can't post to (not added yet, or left).
+  const closed = !!chat?.group && (!!chat.group.pending || !!chat.group.left);
   // Locked chats: no screenshots, recordings or recents thumbnail (Android).
   useScreenProtection(`chat:${id}`, !!state.lock.lockedIds[id]);
   useScreenshotDetection(() => { if (real && focused.current) msgr.reportScreenshot(id, 'chat'); });
@@ -237,8 +241,9 @@ export default function ChatScreen() {
     title: title,
     render: (close) => (
       <ScrollView style={{ maxHeight: 520 }}>
+        {realGroup ? <Row label="Group info" detail="Members, invites, links, settings" onPress={() => { close(); router.push(`/group/${id}`); }} /> : null}
         <Row label="Chat personality" detail={`${p.name} · ${CHAT_FONTS[font].label} · fonts, symbols, effects`} onPress={() => { close(); router.push(`/personality/${id}`); }} />
-        <Row label="Disappearing timer" detail={`${ttlLabel(chat.ttlMs)} from when each message is sent`} onPress={() => { close(); setTimeout(openTimer, 350); }} />
+        <Row label="Disappearing timer" detail={`${ttlLabel(chat.ttlMs)} from when each message is sent${realGroup ? ' · set by admins' : ''}`} onPress={() => { close(); if (realGroup) router.push(`/group/${id}`); else setTimeout(openTimer, 350); }} />
         {!isGroup && contact ? <Row label="Private alias" detail={contact.alias ? `You call them “${contact.alias}”` : 'Rename them just for you'} onPress={() => { close(); setTimeout(openAlias, 350); }} /> : null}
         {!isGroup ? <Row label="Send a VIBE" detail={real ? 'A real buzz on their phone, if you both allow it' : 'Demo chat: nothing is sent'} onPress={() => { close(); router.push(`/vibe/${id}`); }} /> : null}
         <Row label={chat.locked ? 'Move back to inbox' : 'Lock chat'} detail={chat.locked ? 'Unlocked and shown in your inbox again' : 'Sealed with your PIN and hidden from your inbox'} onPress={async () => {
@@ -249,12 +254,12 @@ export default function ChatScreen() {
           else router.replace('/chats');
         }} />
         <Row label={chat.muted ? 'Unmute' : 'Mute'} onPress={() => { if (real) msgr.savePrefs(id, { muted: !chat.muted }); else a.patchChat(id, { muted: !chat.muted }); close(); }} detail={chat.muted ? 'Muted: no alerts from this chat' : 'Alerts on'} right={<Tag kind={chat.muted ? 'prototype' : 'live'} text={chat.muted ? 'Muted' : 'Alerts on'} />} />
-        {real && chat.peer
+        {realGroup ? null : real && chat.peer
           ? <Row label="Verify safety number" detail="Compare 60 digits or scan each other’s code" onPress={() => { close(); router.push(`/safety/${encodeURIComponent(chat.peer!)}`); }} />
           : <Row label="Verify safety number" detail="Compare keys in person" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Safety numbers', phase: 4, body: 'Available in real chats: compare a 60-digit number or scan each other’s code to confirm no one is in the middle.' }), 350); }} />}
-        {isGroup ? <Row label="Invite link & QR" detail="Expiring, revocable invites" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Group invites', phase: 9, body: 'Invite links and QR invites with expiry, revocation and optional admin approval. Group encryption uses MLS (RFC 9420): people who are removed can’t read anything new.' }), 350); }} /> : null}
-        <Row label={isGroup ? 'Leave group' : 'Delete chat'} danger onPress={() => { a.leaveChat(id); close(); router.replace('/chats'); }} />
-        <Row label="Report" danger detail="You choose which messages to include" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Reporting', phase: 3, body: 'Reports include only the specific messages you pick, decrypted on your phone and sent to SKY’s safety team. Nothing else in the chat is shared.' }), 350); }} />
+        {isGroup ? <Row label="Invite link & QR" detail="Expiring, revocable invites" onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } setTimeout(() => sheet.show({ title: 'Group invites', phase: 9, body: 'Invite links and QR invites with expiry, revocation and optional admin approval. Group encryption uses MLS (RFC 9420): people who are removed can’t read anything new.' }), 350); }} /> : null}
+        <Row label={isGroup ? 'Leave group' : 'Delete chat'} danger onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } a.leaveChat(id); router.replace('/chats'); }} />
+        <Row label="Report" danger detail="You choose which messages to include" onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } setTimeout(() => sheet.show({ title: 'Reporting', phase: 3, body: 'Reports include only the specific messages you pick, decrypted on your phone and sent to SKY’s safety team. Nothing else in the chat is shared.' }), 350); }} />
       </ScrollView>
     ),
   });
@@ -410,9 +415,11 @@ export default function ChatScreen() {
           ListFooterComponent={
             <View style={{ alignItems: 'center', paddingHorizontal: 30, paddingVertical: 20, gap: 8 }}>
               <View style={{ borderWidth: 1, borderStyle: 'dashed', borderColor: p.meta, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4 }}>
-                <T v="label" color={p.meta}>{!real ? 'Prototype' : msgr.e2ee === 'unavailable' ? 'Needs the SKY app' : 'Signal protocol · end-to-end'}</T>
+                <T v="label" color={p.meta}>{!real ? 'Prototype' : realGroup ? 'MLS · end-to-end' : msgr.e2ee === 'unavailable' ? 'Needs the SKY app' : 'Signal protocol · end-to-end'}</T>
               </View>
-              <T v="small" color={p.meta} align="center">{!real
+              <T v="small" color={p.meta} align="center">{realGroup
+                ? 'Messages are encrypted on each member’s phone with MLS (RFC 9420, OpenMLS) before they leave it. SKY’s server can’t read them, or the group’s name. People who leave or are removed can’t read anything sent after; new members can’t read what came before. No read receipts or typing in groups.'
+                : !real
                 ? 'This is a demo chat. Messages here live only in this phone’s memory and aren’t sent anywhere. Real chats start from People.'
                 : msgr.e2ee === 'unavailable'
                   ? 'This preview can’t send or read real messages: end-to-end encryption runs only in the installed SKY app.'
@@ -447,7 +454,8 @@ export default function ChatScreen() {
 
           {tray === 'attach' ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 4 }}>
-              {([['photo', 'Photo', 'image'], ['camera', 'SKY Camera', 'camera'], ['voice', 'Voice', 'mic'], ['file', 'File', 'file']] as const).map(([k, label, icon]) => (
+              {realGroup ? <T v="small" color={p.meta} style={{ alignSelf: 'center' }}>Photos, voice and files aren’t in groups yet.</T> : null}
+              {(realGroup ? [] : [['photo', 'Photo', 'image'], ['camera', 'SKY Camera', 'camera'], ['voice', 'Voice', 'mic'], ['file', 'File', 'file']] as const).map(([k, label, icon]) => (
                 <Press key={k} onPress={() => attach(k)} accessibilityLabel={label} style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
                   <Icon name={icon} size={17} color={p.onTheirs} /><T v="mono" color={p.onTheirs}>{label}</T>
                 </Press>
@@ -455,7 +463,7 @@ export default function ChatScreen() {
               <Press onPress={() => { setTray('none'); openPoll(); }} accessibilityLabel="Poll" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
                 <Icon name="check" size={17} color={p.onTheirs} /><T v="mono" color={p.onTheirs}>Poll</T>
               </Press>
-              {real ? (
+              {real && !realGroup ? (
                 <Press onPress={() => setTray('gifs')} accessibilityLabel="GIF" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
                   <T v="mono" color={p.onTheirs}>GIF</T>
                 </Press>
@@ -487,7 +495,11 @@ export default function ChatScreen() {
               <T v="mono" color={listenOnce ? '#0B0D17' : p.onTheirs}>{listenOnce ? 'Listen once · on' : 'Listen once · off'}</T>
             </Press>
           ) : null}
-          {recording ? (
+          {closed ? (
+            <T v="small" color={p.meta} align="center" style={{ paddingVertical: 10 }}>
+              {chat.group!.left ? 'You’re not in this group any more.' : 'Waiting for an admin’s phone to add you to the group’s encryption. You can send once it does.'}
+            </T>
+          ) : recording ? (
             <VoiceRecorder ink={p.onTheirs} meta={p.meta} bg={p.theirs} accent={p.accent}
               onCancel={() => setRecording(false)}
               onDenied={() => { setRecording(false); sheet.show({ title: 'Microphone is off', phase: 3, body: 'SKY needs the microphone only to record voice notes. You can allow it in your phone’s settings; everything else works without it.' }); }}

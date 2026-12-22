@@ -13,7 +13,11 @@ export type RelayFrame =
   | { type: 'typing'; from: string; on: boolean }
   | { type: 'revoked' }
   | { type: 'vibe'; id: string; from: string; pattern: string; at: number }
-  | { type: 'security'; id: string; kind: 'device_linked' | 'device_revoked' | 'recovered'; device_name: string | null; at: number };
+  | { type: 'security'; id: string; kind: 'device_linked' | 'device_revoked' | 'recovered'; device_name: string | null; at: number }
+  // Groups (Phase 9): an MLS message for this device, or "re-read this roster / your invites".
+  | { type: 'group'; id: string; group: string; kind: 'app' | 'commit' | 'welcome'; epoch: number; body: string; sent_at: number; expires_at: number }
+  | { type: 'group_event'; group: string }
+  | { type: 'group_invite' };
 
 export type RelayStatus = 'offline' | 'connecting' | 'online';
 

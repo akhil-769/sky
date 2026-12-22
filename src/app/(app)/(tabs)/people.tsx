@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { peerId, useActions, useAppState, useContactName } from '@/state/store';
+import { groupChatId, peerId, useActions, useAppState, useContactName } from '@/state/store';
 import { validateUsername } from '@/features/identity/username';
 import { DEFAULT_AVATAR, sanitizeAvatar } from '@/features/avatar/config';
 import { useSkyApi } from '@/features/identity/api';
@@ -20,12 +20,15 @@ import { radius, space } from '@/ui/theme/tokens';
 import { formatDuration } from '@/lib/time';
 import { useNow } from '@/ui/hooks';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
+import { useGroups } from '@/features/groups/GroupProvider';
 import { ContactPictureControls } from '@/features/media/ContactPicture';
 
 export default function People() {
   const { t } = useTheme();
   const state = useAppState();
   const a = useActions();
+  const groups = useGroups();
+  const [groupError, setGroupError] = useState<string | null>(null);
   const nameOf = useContactName();
   const sheet = useSheet();
   const now = useNow(30_000);
@@ -154,9 +157,23 @@ export default function People() {
         </Press>
       ))}
 
-      {state.groupInvites.length ? (
+      {state.groupInvites.length || groups.invites.length || groups.requested.length ? (
         <>
           <SectionLabel n={outgoing.length ? '03' : '02'}>Group invites</SectionLabel>
+          {groups.invites.map((g) => (
+            <View key={g.id} style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
+              <View>
+                <T v="h3">Group invite from {nameOf(peerId(g.from))}</T>
+                <T v="small" muted>@{g.from} · expires in {formatDuration(g.expires_at - now)} · end-to-end encrypted (MLS)</T>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Button label="Join" size="s" onPress={() => { groups.acceptInvite(g.id).then(() => router.push(`/chat/${groupChatId(g.group)}`)).catch((e) => setGroupError(describeError(e))); }} />
+                <Button label="Decline" size="s" variant="ghost" onPress={() => { groups.declineInvite(g.id).catch((e) => setGroupError(describeError(e))); }} />
+              </View>
+            </View>
+          ))}
+          {groups.requested.length ? <T v="small" muted style={{ marginTop: 8 }}>Waiting for an admin to approve you in {groups.requested.length} {groups.requested.length === 1 ? 'group' : 'groups'}.</T> : null}
+          {groupError ? <T v="small" color={t.danger} style={{ marginTop: 8 }}>{groupError}</T> : null}
           {state.groupInvites.map((g) => (
             <View key={g.id} style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
               <View>

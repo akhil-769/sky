@@ -29,6 +29,7 @@ import { VibeProvider } from '@/features/vibe/VibeProvider';
 import { ThemeProvider, useTheme } from '@/ui/theme/ThemeProvider';
 import { SheetProvider } from '@/ui/components/PhaseSheet';
 import { MessengerProvider } from '@/features/messaging/MessengerProvider';
+import { GroupProvider } from '@/features/groups/GroupProvider';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -49,6 +50,7 @@ export default function RootLayout() {
             <Persistence />
             <LockProvider>
             <MessengerProvider>
+            <GroupProvider>
             <VibeProvider>
               <ThemeProvider>
                 <SheetProvider>
@@ -56,6 +58,7 @@ export default function RootLayout() {
                 </SheetProvider>
               </ThemeProvider>
             </VibeProvider>
+            </GroupProvider>
             </MessengerProvider>
             </LockProvider>
           </StoreProvider>

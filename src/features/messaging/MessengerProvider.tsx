@@ -58,6 +58,7 @@ import { isVibePattern } from '@/features/push/pushPayload';
 import type { Stashed } from '@/features/lock/sealedSpace';
 import type { PreparedPhoto } from '@/features/media/photo';
 import { SealedSender, pinnedTrustRoot } from './sealedSender';
+import { emitGroupFrame, sendToGroup, setViewingChat } from '@/features/groups/groupBus';
 import { SentLog, remainingTtl } from './sentLog';
 import { signalSend, type Sealing } from './signalSend';
 import type { Message } from './types';
@@ -288,6 +289,12 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   const deliver = useCallback(async (chatId: string, wire: Wire, kind: 'message' | 'receipt', trackId?: string) => {
     const chat = stateRef.current.chats[chatId];
+    // Real groups go through MLS (features/groups). No receipts there: Ghost Mode by default.
+    if (chat?.group) {
+      if (kind === 'receipt' || chat.group.left || chat.group.pending) { if (trackId) a.setStatus(chatId, [trackId], 'failed'); return; }
+      if (!sendToGroup(chatId, wire, trackId) && trackId) a.setStatus(chatId, [trackId], 'failed');
+      return;
+    }
     // Settings (duo consent) can go to a connection whose chat was never opened.
     const to = chat?.peer ?? connectionUsername(stateRef.current, chatId);
     if (!to || (!chat && wire.t !== 'duo')) return;
@@ -479,7 +486,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     deliver(chatId, { v: 1, t: 'read', ids: ids.slice(-200) }, 'receipt');
   }, [deliver]);
 
-  const setViewing = useCallback((chatId: string | null) => { viewing.current = chatId; }, []);
+  const setViewing = useCallback((chatId: string | null) => { viewing.current = chatId; setViewingChat(chatId); }, []);
 
   // ---- incoming -----------------------------------------------------------------
   const flushAcks = useCallback(() => {
@@ -683,6 +690,11 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
         // Let the session notice (it will wipe and return to onboarding).
         call('GET', '/v1/me').catch(() => {});
         break;
+      case 'group':
+      case 'group_event':
+      case 'group_invite':
+        emitGroupFrame(f);
+        break;
     }
   }, [a, call, onEnvelope]);
 
@@ -707,7 +719,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     }
     const r = new Relay(() => sessionRef.current.token(), onFrame, (st) => {
       setStatus(st);
-      if (st === 'online') drain().catch(() => {});
+      if (st === 'online') { drain().catch(() => {}); emitGroupFrame({ type: 'online' }); }
     });
     relay.current = r;
     const boot = () => {
@@ -808,7 +820,7 @@ export function useMessenger(): Messenger {
   return m;
 }
 
-function wireBodyOf(m: Message): WireBody | null {
+export function wireBodyOf(m: Message): WireBody | null {
   switch (m.kind) {
     case 'text': return { kind: 'text', text: m.text };
     case 'sticker': return { kind: 'sticker', stickerId: m.stickerId };
@@ -830,7 +842,7 @@ function connectionUsername(s: { contacts: Record<string, { id: string; username
 }
 
 /** The wire's `views` is stored as `maxViews` (the received count lives next to it). */
-function messageBodyOf(b: WireBody) {
+export function messageBodyOf(b: WireBody) {
   if (b.kind === 'poll') return { ...b, options: b.options.map((o) => ({ ...o, votes: [] as string[] })) };
   if ((b.kind === 'voice' || b.kind === 'image' || b.kind === 'file') && b.views) {
     const { views, ...rest } = b;
