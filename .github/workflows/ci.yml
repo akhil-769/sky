@@ -85,14 +85,24 @@ jobs:
           apk=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
           unzip -l "$apk" | grep -q 'lib/arm64-v8a/libsignal_jni.so'
           ! unzip -l "$apk" | grep -q 'libsignal_jni_testing.so'
-      # The merged manifest (app + every library): no storage, media, contacts or location
-      # access; camera and microphone only, each asked on first tap.
+      # The merged manifests (app + every library): no storage, media, contacts or location
+      # access, or overlays; camera and microphone only, each asked on first tap.
+      # Release is checked strictly. The debug APK also carries React Native's dev-menu
+      # overlay and dev-server permissions (SYSTEM_ALERT_WINDOW, ACCESS_LOCAL_NETWORK),
+      # which come from its debug-only manifest and are not in release builds.
       - name: No broad permissions in the built app
         run: |
+          deny='READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_|ACCESS_MEDIA_LOCATION|READ_CONTACTS|ACCESS_(FINE|COARSE|BACKGROUND)_LOCATION|READ_PHONE|READ_SMS|GET_ACCOUNTS'
           apk=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
-          aapt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt
-          "$aapt" dump permissions "$apk" | tee perms.txt
-          ! grep -E "READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_|ACCESS_MEDIA_LOCATION|READ_CONTACTS|ACCESS_(FINE|COARSE|BACKGROUND)_LOCATION|SYSTEM_ALERT_WINDOW" perms.txt
+          aapt=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt
+          "$aapt" dump permissions "$apk" | tee perms-debug.txt
+          ! grep -E "$deny" perms-debug.txt
+          (cd android && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:processReleaseMainManifest --no-daemon -q)
+          release=$(find android/app/build/intermediates -path '*release*' -name AndroidManifest.xml | grep -i merged | head -1)
+          echo "release manifest: $release"
+          grep -o 'uses-permission[^>]*android:name="[^"]*"' "$release" | tee perms-release.txt
+          test -s perms-release.txt
+          ! grep -E "$deny|SYSTEM_ALERT_WINDOW|ACCESS_LOCAL_NETWORK" perms-release.txt
 
   server:
     name: Server · fmt, clippy, tests (real Postgres)

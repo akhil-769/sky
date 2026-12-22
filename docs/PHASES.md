@@ -53,7 +53,15 @@ Work goes one phase at a time, with a review stop at the end of each.
   - In-memory photo cache: data URIs, size cap, clearing.
 - **Prebuild (Android and iOS):** the Android manifest blocks every storage and media
   permission. Info.plist has camera and microphone strings only. CI now dumps the built
-  APK's merged permissions and fails on any storage, media, contacts or location entry.
+  APK's merged permissions and fails on any storage, media, contacts or location entry;
+  the merged release manifest is checked too, and must also have no overlay
+  (`SYSTEM_ALERT_WINDOW`) or local-network permission.
+  - The first CI run of this check found `SYSTEM_ALERT_WINDOW` and `ACCESS_LOCAL_NETWORK`
+    in the debug APK. They come from React Native's debug-only manifest (dev menu and dev
+    server) and are absent from release builds.
+  - The build also has no-prompt permissions from libraries: network state, wake lock,
+    biometric (keystore) and `DETECT_SCREEN_CAPTURE`. These are listed on the
+    Permissions screen.
 
 ### Not done / not verified
 - **On a phone:** the picker, re-encoding, FLAG_SECURE and screenshot detection haven't
