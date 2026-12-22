@@ -11,6 +11,11 @@ publish = false
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
+# Key transparency verification (ADR-024): checking AKD proofs from the server.
+sky-kt = { path = "../sky-kt" }
+# AKD hashes with BLAKE3; the portable Rust implementation keeps the phone build free of
+# C/assembly (verifying a proof hashes little, so SIMD buys nothing here).
+blake3 = { version = "1", features = ["pure"] }
 openmls = "=0.9.2"
 openmls_rust_crypto = "0.6"
 openmls_basic_credential = "0.6"
@@ -37,3 +42,10 @@ codegen-units = 1
 opt-level = "s"
 panic = "unwind"
 strip = true
+
+[dev-dependencies]
+akd = { version = "=0.13.1", default-features = false, features = ["whatsapp_v1", "public_auditing"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+async-trait = "0.1"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"

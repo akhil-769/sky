@@ -75,6 +75,43 @@ fn arg_str<'a>(args: &'a Value, k: &str) -> R<&'a str> {
     args[k].as_str().ok_or(Error("bad_args"))
 }
 
+/// Checks a key transparency answer from the server against the pinned keys:
+/// `{signing_key, vrf_key, head: {epoch, root, signature}, username, proof}`.
+/// Lookup returns `{version, epoch, entry}`; history returns `{versions: [...]}`, newest
+/// first. `entry` is `{kind: "identity", key}` or `{kind: "deleted"}`.
+fn kt_verify(a: &Value, history: bool) -> R<Value> {
+    let fixed32 = |v: Vec<u8>| -> R<[u8; 32]> { v.try_into().map_err(|_| Error("bad_args")) };
+    let keys = sky_kt::Keys {
+        signing: fixed32(arg_bytes(a, "signing_key")?)?,
+        vrf: fixed32(arg_bytes(a, "vrf_key")?)?,
+    };
+    let h = &a["head"];
+    let head = sky_kt::Head {
+        epoch: h["epoch"].as_u64().ok_or(Error("bad_args"))?,
+        root: fixed32(arg_bytes(h, "root")?)?,
+        signature: arg_bytes(h, "signature")?.try_into().map_err(|_| Error("bad_args"))?,
+    };
+    let username = arg_str(a, "username")?;
+    let proof = arg_bytes(a, "proof")?;
+    let version = |v: &sky_kt::Version| {
+        let entry = match &v.entry {
+            sky_kt::Entry::Identity(k) => json!({ "kind": "identity", "key": b64(k) }),
+            sky_kt::Entry::Deleted => json!({ "kind": "deleted" }),
+        };
+        json!({ "version": v.version, "epoch": v.epoch, "entry": entry })
+    };
+    let code = |e: sky_kt::Error| Error(e.code());
+    if history {
+        let vs = sky_kt::verify_history(&keys, &head, username, &proof).map_err(code)?;
+        Ok(json!({ "epoch": head.epoch, "versions": vs.iter().map(version).collect::<Vec<_>>() }))
+    } else {
+        let v = sky_kt::verify_lookup(&keys, &head, username, &proof).map_err(code)?;
+        let mut out = version(&v);
+        out["head_epoch"] = json!(head.epoch);
+        Ok(out)
+    }
+}
+
 fn ser(m: &MlsMessageOut) -> R<String> {
     m.tls_serialize_detached().map(|b| b64(&b)).map_err(|_| Error("encode"))
 }
@@ -155,6 +192,9 @@ impl Core {
             "join" => self.join(a),
             "members" => self.members(a),
             "forget" => self.forget(a),
+            // Key transparency (ADR-024): no MLS state involved.
+            "kt_lookup" => kt_verify(a, false),
+            "kt_history" => kt_verify(a, true),
             _ => Err(Error("unknown_op")),
         }
     }
