@@ -171,6 +171,13 @@ pub async fn sweep(db: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM blobs WHERE expires_at <= now()")
         .execute(&mut *tx)
         .await?;
+    // Used-up view-limited blobs whose last ticket was never redeemed.
+    sqlx::query(
+        "DELETE FROM blobs WHERE max_views IS NOT NULL AND views >= max_views
+            AND opened_at < now() - interval '2 minutes'",
+    )
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM device_links WHERE expires_at <= now()")
         .execute(&mut *tx)
         .await?;

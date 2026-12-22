@@ -11,7 +11,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -347,6 +347,23 @@ pub async fn ack(
 pub struct BlobQuery {
     to: String,
     ttl: i64,
+    /// View limit (1, 2, 3 or 5). None: unlimited until expiry.
+    views: Option<i16>,
+}
+
+/// How long an opened blob's ticket works.
+pub const TICKET_SECS: i64 = 60;
+
+fn ticket_mac(st: &crate::AppState, blob: Uuid, account: Uuid, exp_ms: i64) -> [u8; 32] {
+    crate::crypto::hmac(
+        &st.secret,
+        &[
+            b"SKY-v1|blob-ticket|",
+            blob.as_bytes(),
+            account.as_bytes(),
+            &exp_ms.to_be_bytes(),
+        ],
+    )
 }
 
 pub async fn put_blob(
@@ -362,38 +379,132 @@ pub async fn put_blob(
     if !(TTL_MIN..=TTL_MAX).contains(&q.ttl) {
         return Err(ApiError::BadRequest("bad_ttl"));
     }
+    if q.views.is_some_and(|v| ![1, 2, 3, 5].contains(&v)) {
+        return Err(ApiError::BadRequest("bad_views"));
+    }
     let mut tx = db::begin_as(&st.db, me.account).await?;
     // My own devices too (history transfer to a newly linked phone).
     let (peer, _) = peer_or_self(&mut tx, me.account, &q.to).await?;
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO blobs (id, owner, recipient, data, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))")
+    sqlx::query("INSERT INTO blobs (id, owner, recipient, data, expires_at, max_views) VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6)")
         .bind(id)
         .bind(me.account)
         .bind(peer)
         .bind(&body[..])
         .bind(q.ttl as f64)
+        .bind(q.views)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
     Ok(Json(json!({ "id": id })))
 }
 
+/// Open a blob: the recipient uses up one view (refused once none are left); the
+/// sender may open only unlimited blobs, and that isn't counted. Returns a ticket
+/// for `GET /v1/blobs/{id}`, valid for a minute.
+pub async fn open_blob(
+    State(st): State<Shared>,
+    me: Authed,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    st.limiter
+        .hit(&format!("blobopen:{}", me.account), 300, HOUR)?;
+    let mut tx = db::begin_as(&st.db, me.account).await?;
+    // RLS returns the row only to its owner or recipient.
+    let row: Option<(Uuid, Option<i16>)> = sqlx::query_as(
+        "SELECT recipient, max_views FROM blobs WHERE id = $1 AND expires_at > now()",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (recipient, max) = row.ok_or(ApiError::NotFound)?;
+    let left = if recipient == me.account {
+        // One atomic step: two opens at once can't both get the last view.
+        let counted: Option<(i16, Option<i16>)> = sqlx::query_as(
+            "UPDATE blobs SET views = views + 1, opened_at = now()
+              WHERE id = $1 AND expires_at > now() AND (max_views IS NULL OR views < max_views)
+              RETURNING views, max_views",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (views, max) = counted.ok_or(ApiError::Conflict("no_views_left"))?;
+        max.map(|m| m - views)
+    } else if max.is_some() {
+        return Err(ApiError::Forbidden("view_limited"));
+    } else {
+        None
+    };
+    tx.commit().await?;
+    let exp = ms(OffsetDateTime::now_utc()) + TICKET_SECS * 1000;
+    Ok(Json(json!({
+        "ticket": b64(&ticket_mac(&st, id, me.account, exp)),
+        "ticket_expires": exp,
+        "views_left": left,
+    })))
+}
+
+/// The sender takes a blob back (deleting the message deletes its media). Only the
+/// owner can; anyone else gets the same 404 as for a blob that doesn't exist.
+pub async fn delete_blob(
+    State(st): State<Shared>,
+    me: Authed,
+    Path(id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    let mut tx = db::begin_as(&st.db, me.account).await?;
+    let gone = sqlx::query("DELETE FROM blobs WHERE id = $1 AND owner = $2")
+        .bind(id)
+        .bind(me.account)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    tx.commit().await?;
+    if gone == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct TicketQuery {
+    t: String,
+    e: i64,
+}
+
+/// The encrypted bytes, only with a live ticket from `open_blob` for this account.
+/// When that open used the last view, the blob is deleted as it's served.
 pub async fn get_blob(
     State(st): State<Shared>,
     me: Authed,
     Path(id): Path<Uuid>,
+    Query(q): Query<TicketQuery>,
 ) -> ApiResult<Response> {
     st.limiter
         .hit(&format!("blobget:{}", me.account), 300, HOUR)?;
+    let mac = unb64(&q.t).ok_or(ApiError::Forbidden("bad_ticket"))?;
+    if q.e < ms(OffsetDateTime::now_utc())
+        || q.e > ms(OffsetDateTime::now_utc()) + TICKET_SECS * 1000
+        || !crate::crypto::ct_eq(&mac, &ticket_mac(&st, id, me.account, q.e))
+    {
+        return Err(ApiError::Forbidden("bad_ticket"));
+    }
     let mut tx = db::begin_as(&st.db, me.account).await?;
-    // RLS returns the row only to its owner or recipient.
-    let data: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT data FROM blobs WHERE id = $1 AND expires_at > now()")
+    type Row = (Vec<u8>, Uuid, Option<i16>, i16);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT data, recipient, max_views, views FROM blobs WHERE id = $1 AND expires_at > now()",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (data, recipient, max, views) = row.ok_or(ApiError::NotFound)?;
+    if recipient == me.account && max.is_some_and(|m| views >= m) {
+        db::elevate(&mut tx).await?; // only the owner may delete; the last view does too
+        sqlx::query("DELETE FROM blobs WHERE id = $1")
             .bind(id)
-            .fetch_optional(&mut *tx)
+            .execute(&mut *tx)
             .await?;
+    }
     tx.commit().await?;
-    let data = data.ok_or(ApiError::NotFound)?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream"),

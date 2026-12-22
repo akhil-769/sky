@@ -106,7 +106,11 @@ fn small() -> Router<Shared> {
         .route("/v1/keys/count", get(signal::count))
         .route("/v1/keys/{username}", get(signal::bundles))
         .route("/v1/messages/ack", post(messaging::ack))
-        .route("/v1/blobs/{id}", get(messaging::get_blob))
+        .route(
+            "/v1/blobs/{id}",
+            get(messaging::get_blob).delete(messaging::delete_blob),
+        )
+        .route("/v1/blobs/{id}/open", post(messaging::open_blob))
         .route("/v1/ghost/{username}", put(messaging::put_ghost))
         .route("/v1/active", get(messaging::active))
         .route("/v1/ws", get(ws::upgrade))

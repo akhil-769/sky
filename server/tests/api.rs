@@ -1616,15 +1616,11 @@ async fn encrypted_blobs_reach_only_the_two_parties() {
         .unwrap()
         .to_owned();
     for (who, code) in [(&b, 200), (&a, 200), (&c, 404)] {
-        let r = srv
-            .http
-            .get(format!("{}/v1/blobs/{id}", srv.base))
-            .bearer_auth(&who.access)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), code);
+        let (s, _) = open_blob(&srv, who, &id).await;
+        assert_eq!(s, code);
         if code == 200 {
+            let r = fetch_blob(&srv, who, &id).await;
+            assert_eq!(r.status(), 200);
             assert_eq!(r.headers()["cache-control"], "no-store");
             assert_eq!(&r.bytes().await.unwrap()[..], b"opaque-voice");
         }
@@ -2458,4 +2454,197 @@ async fn sealed_sends_need_the_recipients_access_key_and_carry_no_sender() {
         sealed(&srv, Some(&[9u8; 16]), &b.name, json!([1])).await.0,
         200
     );
+}
+
+async fn open_blob(srv: &Srv, who: &User, id: &str) -> (StatusCode, Value) {
+    srv.post(
+        &format!("/v1/blobs/{id}/open"),
+        Some(&who.access),
+        json!({}),
+    )
+    .await
+}
+
+/// Open (uses a view) and fetch with the ticket.
+async fn fetch_blob(srv: &Srv, who: &User, id: &str) -> reqwest::Response {
+    let (s, v) = open_blob(srv, who, id).await;
+    assert_eq!(s, 200, "{v}");
+    fetch_with(
+        srv,
+        who,
+        id,
+        v["ticket"].as_str().unwrap(),
+        v["ticket_expires"].as_i64().unwrap(),
+    )
+    .await
+}
+
+async fn fetch_with(srv: &Srv, who: &User, id: &str, t: &str, e: i64) -> reqwest::Response {
+    srv.http
+        .get(format!(
+            "{}/v1/blobs/{id}?t={}&e={e}",
+            srv.base,
+            urlencode(t)
+        ))
+        .bearer_auth(&who.access)
+        .send()
+        .await
+        .unwrap()
+}
+
+fn urlencode(s: &str) -> String {
+    s.replace('+', "%2B")
+        .replace('/', "%2F")
+        .replace('=', "%3D")
+}
+
+async fn put_blob(srv: &Srv, from: &User, to: &str, views: Option<i16>) -> String {
+    let q = views.map(|v| format!("&views={v}")).unwrap_or_default();
+    let r = srv
+        .http
+        .post(format!("{}/v1/blobs?to={to}&ttl=3600{q}", srv.base))
+        .bearer_auth(&from.access)
+        .body(b"sealed-photo".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    r.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn view_limits_are_counted_by_the_server_and_the_last_view_deletes() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+
+    // View once: the sender can't open it; the recipient gets exactly one look.
+    let id = put_blob(&srv, &a, &b.name, Some(1)).await;
+    assert_eq!(open_blob(&srv, &a, &id).await.0, 403);
+    let (s, v) = open_blob(&srv, &b, &id).await;
+    assert_eq!((s.as_u16(), v["views_left"].as_i64()), (200, Some(0)));
+    let (t, e) = (
+        v["ticket"].as_str().unwrap().to_owned(),
+        v["ticket_expires"].as_i64().unwrap(),
+    );
+    // No view left to open again, even before the bytes are fetched.
+    let (s, v) = open_blob(&srv, &b, &id).await;
+    assert_eq!(
+        (s.as_u16(), v["error"].as_str()),
+        (409, Some("no_views_left"))
+    );
+    // The ticket only works for its blob, its account and its time.
+    assert_eq!(fetch_with(&srv, &a, &id, &t, e).await.status(), 403);
+    assert_eq!(fetch_with(&srv, &b, &id, &t, e + 1).await.status(), 403);
+    let r = srv
+        .http
+        .get(format!("{}/v1/blobs/{id}", srv.base))
+        .bearer_auth(&b.access)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400, "no ticket, no bytes");
+    let r = fetch_with(&srv, &b, &id, &t, e).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(&r.bytes().await.unwrap()[..], b"sealed-photo");
+    // Served once, then gone from the server.
+    assert_eq!(fetch_with(&srv, &b, &id, &t, e).await.status(), 404);
+    assert_eq!(open_blob(&srv, &b, &id).await.0, 404);
+
+    // Twice: two opens, then nothing.
+    let id = put_blob(&srv, &a, &b.name, Some(2)).await;
+    assert_eq!(fetch_blob(&srv, &b, &id).await.status(), 200);
+    assert_eq!(fetch_blob(&srv, &b, &id).await.status(), 200);
+    assert_eq!(open_blob(&srv, &b, &id).await.0, 404);
+
+    // Unlimited: both sides, as often as they like, until expiry.
+    let id = put_blob(&srv, &a, &b.name, None).await;
+    for who in [&a, &b, &b, &a] {
+        assert_eq!(fetch_blob(&srv, who, &id).await.status(), 200);
+    }
+
+    // Only 1, 2, 3, 5 or unlimited.
+    let r = srv
+        .http
+        .post(format!(
+            "{}/v1/blobs?to={}&ttl=60&views=4",
+            srv.base, b.name
+        ))
+        .bearer_auth(&a.access)
+        .body(b"x".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+
+    // A forged or expired ticket is refused.
+    let id = put_blob(&srv, &a, &b.name, None).await;
+    let past = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64)
+        - 1000;
+    assert_eq!(
+        fetch_with(&srv, &b, &id, &b64(&[0u8; 32]), past + 30_000)
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(
+        fetch_with(&srv, &b, &id, &b64(&[0u8; 32]), past)
+            .await
+            .status(),
+        403
+    );
+}
+
+#[tokio::test]
+async fn used_up_blobs_whose_ticket_was_never_redeemed_are_swept() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let id = put_blob(&srv, &a, &b.name, Some(1)).await;
+    assert_eq!(open_blob(&srv, &b, &id).await.0, 200); // view used, bytes never fetched
+    let mut owner = <sqlx::PgConnection as sqlx::Connection>::connect(&owner_url())
+        .await
+        .unwrap();
+    sqlx::query("SELECT set_config('sky.system', 'on', false)")
+        .execute(&mut owner)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE blobs SET opened_at = now() - interval '3 minutes' WHERE id = $1::uuid")
+        .bind(&id)
+        .execute(&mut owner)
+        .await
+        .unwrap();
+    sky_server::sweep(&srv.db).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM blobs WHERE id = $1::uuid")
+        .bind(&id)
+        .fetch_one(&mut owner)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn the_sender_can_take_media_back_and_nobody_else_can() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let id = put_blob(&srv, &a, &b.name, None).await;
+    let del = |who: &User| {
+        srv.http
+            .delete(format!("{}/v1/blobs/{id}", srv.base))
+            .bearer_auth(&who.access)
+            .send()
+    };
+    assert_eq!(
+        del(&b).await.unwrap().status(),
+        404,
+        "the recipient can't delete"
+    );
+    assert_eq!(fetch_blob(&srv, &b, &id).await.status(), 200);
+    assert_eq!(del(&a).await.unwrap().status(), 204);
+    assert_eq!(open_blob(&srv, &b, &id).await.0, 404, "revoked");
+    assert_eq!(del(&a).await.unwrap().status(), 404);
 }
