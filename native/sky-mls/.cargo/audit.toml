@@ -1,0 +1,23 @@
+# cargo audit configuration for the MLS core. Every ignore states why SKY's build is not
+# affected, and is reviewed when OpenMLS or its RustCrypto provider is upgraded
+# (docs/security/DEPENDENCIES.md).
+[advisories]
+ignore = [
+  # proc-macro-error2 is unmaintained (not a vulnerability): a compile-time proc-macro
+  # reached through hpke-rs -> libcrux-sha3 -> hax-lib-macros. No code from it ships.
+  "RUSTSEC-2026-0173",
+  # curve25519-dalek 4.1.3 AVX-512 backend bug. For 4.0.0-4.1.3 that backend exists only
+  # in nightly builds; SKY builds on stable (CI, Android, server), which use the
+  # serial/AVX2 backends the advisory says are fine. Remove when OpenMLS's provider moves
+  # to curve25519-dalek >= 5.1.
+  "RUSTSEC-2026-0620",
+  # crypto-bigint 0.5 timing issues. Reached only through p256/p384 (NIST-curve
+  # ciphersuites). SKY pins MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519, and the core
+  # refuses key packages and groups of any other suite, so no secret goes through it.
+  "RUSTSEC-2026-0387",
+  # libcrux-kem 0.0.9 panics on malformed hybrid (post-quantum draft) keys. It is in the
+  # lockfile but not compiled for any target (`cargo tree -i libcrux-kem --target all`
+  # prints nothing): the draft PQ ciphersuite feature is off.
+  "RUSTSEC-2026-0330",
+  "RUSTSEC-2026-0331",
+]
