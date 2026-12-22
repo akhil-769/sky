@@ -1,0 +1,87 @@
+# SKY's own SAST rules: the spec's bans (§25) as checks. Run in CI by the Security job:
+#   semgrep scan --metrics=off --error --config tools/semgrep/sky.yml
+# Rule tests (fixtures sky.ts / sky.rs): semgrep --test tools/semgrep/
+rules:
+  # ------------------------------------------------------------------ app
+  - id: sky-no-async-storage
+    languages: [typescript]
+    severity: ERROR
+    message: AsyncStorage is unencrypted. Use src/storage/secure.ts or the encrypted store (§25).
+    paths: { include: [src/, modules/] }
+    pattern-either:
+      - pattern: import $X from '@react-native-async-storage/async-storage'
+      - pattern: import { $X } from '@react-native-async-storage/async-storage'
+      - pattern: require('@react-native-async-storage/async-storage')
+
+  - id: sky-no-console
+    languages: [typescript]
+    severity: ERROR
+    message: No logging in the app; logs can leak content or keys (§25).
+    paths: { include: [src/, modules/] }
+    pattern-either:
+      - pattern: console.log(...)
+      - pattern: console.info(...)
+      - pattern: console.debug(...)
+      - pattern: console.warn(...)
+      - pattern: console.error(...)
+
+  - id: sky-no-math-random-for-secrets
+    languages: [typescript]
+    severity: ERROR
+    message: Math.random is not a CSPRNG. Use src/lib/random.ts (only retry jitter may use it).
+    paths: { include: [src/, modules/], exclude: [src/net/relay.ts] }
+    pattern: Math.random()
+
+  - id: sky-no-dynamic-code
+    languages: [typescript]
+    severity: ERROR
+    message: No eval, Function constructors or raw HTML.
+    paths: { include: [src/, modules/] }
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: <$E dangerouslySetInnerHTML={...} />
+
+  - id: sky-no-cleartext-urls
+    languages: [typescript]
+    severity: ERROR
+    message: Cleartext http:// endpoint. Only the local development default may use it.
+    paths: { include: [src/], exclude: [src/net/api.ts, src/net/relay.ts] }
+    options: { constant_propagation: false }
+    patterns:
+      - pattern: '"$URL"'
+      - metavariable-regex:
+          metavariable: $URL
+          regex: ^http://
+      - pattern-not-regex: http://(127\.0\.0\.1|localhost)[:/"]
+
+  # ------------------------------------------------------------------ server / cores
+  - id: sky-no-dynamic-sql
+    languages: [rust]
+    severity: ERROR
+    message: SQL must be a static string with bound parameters (§25).
+    pattern-either:
+      - pattern: sqlx::query(&format!(...))
+      - pattern: sqlx::query(format!(...))
+      - pattern: sqlx::query_as(&format!(...))
+      - pattern: sqlx::query_scalar(&format!(...))
+      - pattern: sqlx::raw_sql(...)
+
+  - id: sky-no-secret-fields-in-logs
+    languages: [generic]
+    severity: ERROR
+    message: Don't log tokens, keys, secrets, PINs or message bodies (§25).
+    paths: { include: ['server/src/', 'native/'] }
+    pattern-regex: (trace|debug|info|warn|error)!\([^;]*\b(token|secret|password|pin|plaintext|private_key|body|ciphertext)\s*(=|%|\?)
+
+  - id: sky-no-unwrap-on-request-input
+    languages: [rust]
+    severity: WARNING
+    message: Request handlers must not panic on input; return an ApiError.
+    paths: { include: ['server/src/routes/'] }
+    patterns:
+      - pattern-inside: |
+          pub async fn $H(..., Json($REQ): Json<$T>, ...) -> $R { ... }
+      - pattern-either:
+          - pattern: $REQ.$F.unwrap()
+          - pattern: $REQ.$F.expect(...)

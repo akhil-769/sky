@@ -1,0 +1,3 @@
+# Rule fixtures contain violations on purpose (checked by semgrep --test).
+tools/semgrep/
+node_modules/

@@ -44,6 +44,7 @@ panic = "unwind"
 strip = true
 
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 akd = { version = "=0.13.1", default-features = false, features = ["whatsapp_v1", "public_auditing"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 async-trait = "0.1"

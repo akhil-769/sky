@@ -448,6 +448,41 @@ pub async fn sweep(db: &PgPool) -> Result<(), sqlx::Error> {
 #[cfg(test)]
 mod range_tests {
     use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn versions_parse_or_refuse(s in ".{0,24}") {
+            if let Some((a, b, c)) = parse_version(&s) {
+                // Whatever parses, prints back to the same version.
+                prop_assert_eq!(parse_version(&format!("{a}.{b}.{c}")), Some((a, b, c)));
+            }
+        }
+
+        #[test]
+        fn versions_order_like_numbers(a in any::<(u16, u16, u16)>(), b in any::<(u16, u16, u16)>()) {
+            let p = |v: (u16, u16, u16)| parse_version(&format!("{}.{}.{}", v.0, v.1, v.2)).unwrap();
+            prop_assert_eq!(p(a) < p(b), a < b);
+        }
+
+        #[test]
+        fn usernames_validate_or_refuse(s in ".{0,40}") {
+            if let Ok(n) = crate::username::validate(&s) {
+                prop_assert!(n.len() >= 3 && n.len() <= 20, "{}", n);
+                prop_assert!(n.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'.' || c == b'_'));
+                prop_assert_eq!(crate::username::validate(&n), Ok(n.clone()));
+            }
+        }
+
+        #[test]
+        fn every_address_has_one_stable_range(ip in any::<std::net::IpAddr>(), port in any::<u16>()) {
+            let r = client_range(&ConnectInfo(SocketAddr::new(ip, port)));
+            prop_assert_eq!(&r, &client_range(&ConnectInfo(SocketAddr::new(ip, port.wrapping_add(1)))));
+            prop_assert!(r.ends_with("/24") || r.ends_with("/48"), "{}", r);
+        }
+    }
 
     #[test]
     fn ranges_group_neighbours_and_unwrap_mapped_v4() {
