@@ -612,3 +612,151 @@ end to end with real MLS on the server and in the core.
   - media is dropped in groups for now.
 
 **Not yet verified:** groups on physical phones; the iOS module.
+
+## ADR-024 — Key transparency with Meta's AKD (WhatsApp configuration)
+**Decision (Phase 10):** every account's Signal identity key is published in an
+append-only, verifiable log, using **AKD** (`akd` / `akd_core` =0.13.1), the auditable key
+directory that WhatsApp and Messenger use. The server runs the directory on Postgres;
+the app verifies every proof in Rust (`native/sky-kt`, called through `sky-mls`). SKY
+writes no cryptography of its own: the directory, VRF, Merkle proofs and audit proofs are
+AKD's, and heads are signed with Ed25519 (`ed25519-dalek`).
+
+**Options considered:**
+
+| Option | Verdict |
+|---|---|
+| AKD (Meta, Rust) | **Chosen.** Audited by NCC Group (2023); used in production by WhatsApp; proofs verify in a small `akd_core`; public auditing built in |
+| CONIKS | Research prototype, unmaintained |
+| Keybase-style Merkle tree | Not a reusable library |
+| Google's Key Transparency / Trillian | Archived (KT), or a general log without lookups by VRF |
+| Safety numbers only | Kept, but people rarely compare them; doesn't catch a quietly swapped key |
+
+**Configuration: `WhatsAppV1Configuration`** (feature `whatsapp_v1`), the audited
+production setup. The "experimental" configuration reuses one commitment nonce across
+versions of a label, which we avoid.
+
+**Entries.** Label: the username (usernames never change). Value: `"SKY-KT1" 0x00` and
+the 33-byte identity key, or a tombstone `"SKY-KT1" 0x01` when the account is deleted, so
+a deleted name never looks fresh. Linked devices share one identity key (ADR-018), so one
+entry covers all of them. The first identity upload queues the entry; account deletion
+and the expiry sweeper queue tombstones. When it starts, the server queues every stored
+identity missing from the log (backfill).
+
+**Epochs and heads.** A publisher task (every `SKY_KT_INTERVAL_S`, default 10 s, under a
+Postgres advisory lock) publishes what is queued as one epoch and signs a head:
+Ed25519 over `"SKY-KT-v1|head|" ‖ epoch (big-endian u64) ‖ root`. Unchanged values are
+skipped. The app pins the head-signing key and the VRF public key at build time
+(`EXPO_PUBLIC_SKY_KT_SIGNING_KEY`, `EXPO_PUBLIC_SKY_KT_VRF_KEY`).
+
+**Append-only in the database too.** The runtime role can only INSERT into `kt_values`,
+`kt_heads` and `kt_meta` (no UPDATE or DELETE), and all KT tables are system-only under
+RLS. `kt_meta` stores the key fingerprints; the server refuses to open a directory with
+other keys (tested).
+
+**What the app checks:**
+- **Contacts:** a lookup proof for every contact's key, against a signed head no older
+  than the one already seen. The key in use must equal the logged key. A mismatch, a
+  logged change, or a tombstone is shown in the chat and on the safety screen.
+- **Itself:** a history proof for its own name. A key it didn't make, or its key missing
+  for more than an hour, is an alert.
+- **The server:** a head older than one seen before is a rollback alert; two different
+  roots for one epoch are a split-view alert, and both signed heads are kept as evidence.
+  A proof that fails verification is an alert, never a silent pass.
+
+**Anyone can audit.** `GET /v1/kt/heads` and `/v1/kt/audit` are public, and
+`sky-server kt-audit <url>` checks that every head is signed, epochs are contiguous and
+each step only appended (AKD's audit proofs).
+
+**Things found while building it:**
+- **Read-during-publish race:** AKD keeps only the latest and previous node states, so a
+  proof generated while two publishes complete can mix states. The server verifies each
+  proof before serving it and retries up to 5 times, then answers 503 `kt_busy`.
+- **Proof malleability:** a few protobuf bytes are slack (direction flags, empty-node
+  label lengths, unknown fields), so a proof isn't a unique byte string. The tests flip
+  every bit and assert that no flip changes the verified answer, and that more than 90%
+  are refused.
+
+**Keys.** Production keys come from `sky-server kt-keys` (`setup-host.sh` writes them).
+Development and test keys are fixed and public (derived from constant strings), so local
+servers and tests share one directory. They must never be used in production; the deploy
+guide says how to start over if they were.
+
+**Limits (honest):**
+- **No gossip yet.** A server that shows one person a different log is caught only if
+  that person's app has already seen a conflicting head for the same epoch, or an
+  auditor compares notes. Head gossip between clients, or a witness, is the next step.
+- **First contact** trusts whatever is logged at that moment. KT makes later swaps
+  visible; it can't prove the first key belongs to the person (safety numbers do that).
+- **Group rosters and MLS device keys aren't in the log.** The ghost-member risk
+  (§5i) is unchanged by this ADR.
+- **Lookups reveal who looks up whom** to the server (connections only, rate limited).
+- **Pending window:** a new key is "pending" until the next epoch (about 10 s).
+
+**Testing:** core (all lookups and histories verify; a lying server, split views and a
+full bit-flip scan are refused; property tests on garbage proofs and foreign heads); the
+server (lookups for connections only; changes and tombstones stay in the log; anyone can
+audit growth; the log can't be rewritten or reopened with other keys; backfill;
+`kt-audit` against a live server); the app (each contact state and alert, with a fake
+verifier and server).
+
+## ADR-025 — One active server instance; Phase 10 hardening
+**Decision (Phase 10):** SKY runs **one active server instance** per database, enforced
+by a Postgres advisory lock held for the process's lifetime. A second instance waits as
+a standby and takes over when the first stops. If the lock's connection drops, the
+process exits (code 75) rather than risk two active instances.
+
+**Why not several active instances now?** The relay hub, presence ("active now"), typing
+and in-memory rate limits live in the process. Sharing them would need a bus (Postgres
+`NOTIFY` caps payloads near 8 KB, below SKY's 64 KiB frames) and shared presence state,
+which ADR-006 rules out storing. One instance comfortably serves staging; when it no
+longer does, the move is to shard by account behind a router, still with nothing about
+presence written down.
+
+**Limits that must survive restarts are in the database:** recovery PIN backoff, auto-
+delete deadlines, VIBE cooldowns and history, view counts. The in-memory limits (per IP,
+per network range, per account, per device) reset on restart. That's acceptable for
+flood control.
+
+**Other hardening in this phase:**
+
+| Control | Where |
+|---|---|
+| Limits per network range (IPv4 /24, IPv6 /48; v4-mapped addresses unwrapped) on registration (120/h), recovery (40/h) and challenges (600/min), on top of per-IP limits | `client_range`, `routes/identity.rs` |
+| Minimum app version: `X-Sky-App` on every request; below `SKY_MIN_APP_VERSION` → 426 `upgrade_required` and an "Update SKY" screen | `version_gate`, `UpgradeGate.tsx` |
+| Operator sign-out: `sky-server revoke-sessions <username>\|--everyone` | `revoke_sessions` |
+| Strict response headers (no-store, nosniff, no-referrer, DENY, CSP `default-src 'none'`, CORP) | `security_headers` |
+| `/.well-known/security.txt` (RFC 9116) when `SKY_SECURITY_CONTACT` is set; `SECURITY.md`; incident response plan | `security_txt`, `docs/security/INCIDENT_RESPONSE.md` |
+| Content-free `audit` log events (event kind and counts only); journald keeps 14 days | `tracing` target `audit`, `setup-host.sh` |
+| Group reads under member RLS instead of system elevation | migration 0013 |
+| Property tests for every untrusted-input parser; SAST with SKY's own semgrep rules plus community rulesets | `__tests__/parsers.property.test.ts`, `*/tests/properties.rs`, `tools/semgrep/` |
+
+**Group elevation, measured.** Elevation points in `routes/groups.rs`: 26 before, 24
+after. List, roster, inbox, acknowledgement and the leaf check now run as the caller,
+under new RLS policies:
+- members read their groups, rosters and tree state;
+- admins also read requests, invites and links;
+- a device reads and acknowledges only its own deliveries.
+
+Other members' devices come through `sky_group_devices()`, which returns a few columns
+to members only, so the devices table (which holds push tokens) stays closed.
+
+The remaining 24 points are handlers that write other people's rows (commits, fan-out,
+roster changes, invites, links), or that must read rows the caller can't see by design:
+- a link's group, before joining;
+- the invitee's blocks, connections and settings;
+- other devices' key packages.
+
+Each still checks membership or the admin role first. (Commit 260bd4f's message said
+"every remaining one is a write"; that overstated it, and this is the accurate account.)
+
+**SAST triage (first CI run of the community rulesets, 12 findings):**
+- 4 × `unsafe-usage`: the sky-mls C ABI and the tests that call it. `unsafe` is required
+  at an FFI boundary. Each block has a SAFETY note, and the ABI is property-tested; they
+  are marked `nosemgrep` with the reason.
+- 8 × `args`: the rule warns against trusting `argv[0]`. The server reads only operator
+  subcommands from `argv[1..]`, so this is a false positive, excluded by name in CI.
+
+**Testing:** standby takeover; range limits; the version gate (old, garbage, newer,
+missing); headers; security.txt; operator sign-out; group RLS (outsiders see nothing,
+members don't see admin lists, no write without elevation, the setting is restored);
+semgrep rule fixtures.

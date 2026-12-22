@@ -3,10 +3,12 @@
 A privacy-first messenger for Gen Z: expressive like a sticker app, private like Signal,
 with a look of its own. **You start invisible.**
 
-> **Status: Phase 9: groups.** 1:1 chats use the Signal protocol (libsignal: PQXDH,
-> Double Ratchet, sealed sender, safety numbers) on up to five devices. Group chats use
-> MLS (RFC 9420) through the audited OpenMLS library, and removed members can't read
-> anything new. Also built: ephemeral media, locked chats and Vault, decoy PIN, Tor
+> **Status: Phase 10: key transparency and hardening.** 1:1 chats use the Signal protocol
+> (libsignal: PQXDH, Double Ratchet, sealed sender, safety numbers) on up to five
+> devices, and every identity key is in a public, verifiable log (Meta's AKD), so the
+> app notices if the server swaps someone's key. Group chats use MLS (RFC 9420) through
+> the audited OpenMLS library, and removed members can't read anything new. SKY is not
+> yet independently audited (see [`SECURITY.md`](SECURITY.md)). Also built: ephemeral media, locked chats and Vault, decoy PIN, Tor
 > routing, encrypted push and Remote VIBEs. The Android build is built and tested in CI;
 > the iOS build hasn't been tested, and nothing has run on physical phones yet. Demo chats
 > are labelled as such. See [`docs/PHASES.md`](docs/PHASES.md).

@@ -677,6 +677,7 @@ pub unsafe extern "C" fn sky_mls_call(op: *const std::os::raw::c_char, args: *co
         return std::ptr::null_mut();
     }
     // SAFETY: the caller promises valid C strings.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- C ABI boundary, reviewed; see the SAFETY note
     let (op, args) = unsafe { (CStr::from_ptr(op).to_string_lossy(), CStr::from_ptr(args).to_string_lossy()) };
     CString::new(ffi::call_global(&op, &args))
         .map(CString::into_raw)
@@ -689,6 +690,7 @@ pub unsafe extern "C" fn sky_mls_call(op: *const std::os::raw::c_char, args: *co
 pub unsafe extern "C" fn sky_mls_free(s: *mut std::os::raw::c_char) {
     if !s.is_null() {
         // SAFETY: allocated by CString::into_raw in sky_mls_call.
+        // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- C ABI boundary, reviewed; see the SAFETY note
         drop(unsafe { std::ffi::CString::from_raw(s) });
     }
 }

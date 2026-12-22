@@ -103,6 +103,7 @@ async fn the_core_verifies_lookups_and_histories_and_refuses_lies() {
     let op = std::ffi::CString::new("kt_lookup").unwrap();
     let raw = std::ffi::CString::new(a.to_string()).unwrap();
     // SAFETY: valid C strings in; the result is freed with sky_mls_free.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- C ABI boundary, reviewed; see the SAFETY note
     let out = unsafe {
         let p = sky_mls::sky_mls_call(op.as_ptr(), raw.as_ptr());
         let s = std::ffi::CStr::from_ptr(p).to_str().unwrap().to_owned();

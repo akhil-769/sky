@@ -31,7 +31,7 @@ Severity:
 | Stolen tokens / suspicious sessions | `sky-server revoke-sessions <username>` or `--everyone`. Access tokens die at once, sockets within a minute; devices sign in again with their device keys. |
 | A vulnerable app version | Set `SKY_MIN_APP_VERSION` in `/etc/sky/sky.env`, restart. Older apps show "Update SKY"; nothing is deleted. |
 | Server compromise suspected | Take the VM off the network (firewall), snapshot the disk for analysis, then rebuild from a clean image (`deploy/README.md`). Never keep serving from a suspect host. |
-| `SKY_SERVER_SECRET` exposed | Rotate it (pairing codes become invalid, nothing else). |
+| `SKY_SERVER_SECRET` exposed | Rotate it and restart. It keys pairing-code hashes, signed GIF media links and 60-second media view tickets; after rotation, live pairing codes, GIF links and open tickets stop working (people make new ones). Nothing else depends on it. |
 | Sealed-sender server key exposed | Issue a new server certificate with the offline trust root (`sky-server sealed-keys` on an offline machine), deploy it. If the **trust root** is exposed, ship an app update with a new pinned root. |
 | Key transparency signing key exposed | The log itself stays valid (it is append-only and auditable), but heads could be forged. Ship an app update pinning a new key; start a new directory; tell auditors. |
 | Database dump exposed | Assume metadata is public. Content and private keys aren't in it. Registration Lock PINs are Argon2id-protected but low entropy: tell users to change their PIN. |

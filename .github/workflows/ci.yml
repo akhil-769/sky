@@ -250,8 +250,11 @@ jobs:
           # SKY's own rules (§25 bans), proven by fixtures, then the scan itself.
           semgrep --test --metrics=off --disable-version-check tools/semgrep/
           semgrep scan --metrics=off --error --disable-version-check --config tools/semgrep/sky.yml
-          # Community rules for the languages we ship.
+          # Community rules for the languages we ship. Excluded, with reasons (ADR-025):
+          #  rust.lang.security.args.args: warns against trusting argv[0]; the server reads
+          #  only operator subcommands (argv[1..]) and never the executable path.
           semgrep scan --metrics=off --error --disable-version-check \
+            --exclude-rule rust.lang.security.args.args \
             --config p/rust --config p/typescript --config p/react --config p/secrets --config p/github-actions
       - name: Deploy scripts (shellcheck)
         run: shellcheck deploy/*.sh server/scripts/*.sh

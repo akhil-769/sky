@@ -204,25 +204,37 @@ check for receipts and typing, and the Close Circle check for "active".
 |---|---|
 | The server reads group messages or the group's name | MLS (OpenMLS, ADR-023); the name and description travel inside the group. Link previews are sealed with a key that is only in the link. |
 | A removed member or a revoked device keeps reading | Queued messages deleted and delivery stopped in the same transaction; the next commit changes the keys. Any member online commits a pending removal. |
-| The server, or a malicious member, adds a hidden reader ("ghost member") | Delivery is limited to roster accounts. Clients check every commit's adds against the roster and warn in the chat. The server can still lie about the roster itself; key transparency (Phase 10) is the planned fix. |
+| The server, or a malicious member, adds a hidden reader ("ghost member") | Delivery is limited to roster accounts. Clients check every commit's adds against the roster and warn in the chat. The server can still lie about the roster itself: key transparency (Phase 10) logs 1:1 identity keys, not rosters, so this stays a tracked gap. |
 | Someone else's device joins with a stolen key package or welcome | Key packages are bound to the uploading device and its pinned signature key; the core checks identities and suites; a welcome only opens for its intended key package (tested). |
 | Spam groups and invite floods | Invites from strangers off by default; blocks; group blocks; 10 groups an hour, 30 a day; link expiry, use limits and revocation; optional admin approval. |
 | Abuse in a group goes unreported | Report group, with only the messages the reporter picks; leave and block in one step. |
 | Desync after a crash between posting a commit and saving state | The commit is saved before it is posted and confirmed after. A crash in between can still leave this device behind; it recovers by leaving and rejoining (tracked gap). |
 
-**Database elevation (`sky.system`)** is used widely in the groups routes (27 call
-sites in `routes/groups.rs`). Group data crosses accounts by nature: queuing deliveries to
-other members' devices, claiming another device's key package, resolving a link before
-joining, checking invites against blocks. Each handler first opens its transaction as
-the caller and checks membership or the admin role explicitly (`require_member`,
-`require_admin`), and only then elevates. So for groups, row-level security is mostly
-not the second layer it is elsewhere: correctness rests on those checks and on the
-integration tests. Narrower policies or security-definer functions are a Phase 10
-hardening item.
+**Database elevation (`sky.system`)** in the groups routes: since Phase 10, reads run as
+the caller under member RLS (migration 0013, ADR-025). Elevation remains in 24 places that
+write other people's rows, or that read rows the caller can't see by design (a link's group
+before joining, the invitee's blocks, other devices' key packages), each after an explicit
+membership or admin check.
 
 **What the server sees in groups:** who is in which group and their roles; device counts;
 who posts to which group and when (group senders are not sealed); message sizes, padded
 to 256 bytes; and commit timing. It never sees content, names, descriptions or keys.
+
+## 5j. Phase 10 controls (key transparency, backend hardening)
+
+| Threat | Control |
+|---|---|
+| The server swaps someone's identity key (to read new 1:1 messages) | Key transparency with AKD (ADR-024): the app verifies a lookup proof for every contact against a signed head; a key that differs from the log, a logged change or a tombstone is shown. |
+| The server swaps *my* key for others | Self-monitoring: the app checks its own history; a key it didn't make, or its key missing for over an hour, is an alert. |
+| The server rewrites or forks the log | Heads are signed; append-only grants in the database; rollback and split-view alerts in the app (evidence kept); public audit endpoints and `sky-server kt-audit`. |
+| A buggy or hostile server sends malformed proofs | Proofs verified in Rust (AKD); property tests on garbage proofs; size cap 1 MiB; failures are alerts, never a pass. |
+| Address rotation to escape limits | Limits per network range (/24, /48) on top of per-IP limits. |
+| Two server instances split sockets and multiply limits | One active instance, enforced with an advisory lock; standby takeover (ADR-025). |
+| A critical client bug in the wild | Minimum app version (426 and an update screen). |
+| Stolen sessions during an incident | `sky-server revoke-sessions`; incident response plan. |
+| Responses cached, sniffed or framed | Strict headers on every response. |
+| Parser crashes as remote denial of service | Property tests on every untrusted-input parser (app, server, cores). |
+| Banned patterns creeping back (AsyncStorage, logging, dynamic SQL, weak randomness) | SKY's own semgrep rules in CI, with fixtures proving each rule fires. |
 
 ## 6. Known gaps (tracked)
 - **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
@@ -232,8 +244,8 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
   IP addresses, and the sender of receipts and typing (kept identified for Ghost Mode).
   First messages before access keys are exchanged go identified.
 - ~~Messages are memory-only~~: kept in SQLCipher since Phase 4 part 1.
-- **One relay process:** the socket hub and limits are in memory. Several instances
-  would need a shared bus (Phase 10).
+- **One active server instance** (ADR-025): a standby takes over, but there is no
+  horizontal scaling yet. In-memory rate limits reset on restart.
 - ~~One device per account~~: up to 5 linked devices (ADR-018). Linking and history
   transfer are tested end to end in Node, but not yet on two physical phones.
 - **Sealed-sender keys:** the trust root's private key must stay offline. Whoever holds
@@ -243,8 +255,13 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 - **Group senders aren't sealed:** the server knows who posts to which group and when.
 - **Group crash desync:** a crash between posting a commit and saving state can leave a
   device behind; it has to leave and rejoin.
-- **Ghost members:** clients warn, but the roster itself is the server's word until key
-  transparency (Phase 10).
+- **Ghost members:** clients warn, but the roster itself is the server's word. Key
+  transparency (Phase 10) covers 1:1 identity keys, not group rosters or MLS device keys.
+- **Key transparency has no gossip yet** (ADR-024): a server showing one person a forked
+  log is caught only if that app already saw a conflicting head, or an auditor compares.
+  First contact trusts what is logged then. Lookups show the server who looks up whom.
+- **Property tests, not coverage-guided fuzzing:** parsers get randomised inputs with
+  shrinking (fast-check, proptest). cargo-fuzz or OSS-Fuzz runs are a later step.
 - **Screenshot alerts are best effort:** not on Android before 14 (it would need storage
   access), and a modified client can skip them. FLAG_SECURE covers the photo viewer,
   locked chats, the Vault and the lock screen.
@@ -280,8 +297,9 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
   try all 10⁶ PINs offline (Argon2id on both sides makes this slow, not impossible).
   They would also need the recovery key to use the PIN. A hardware-backed secure
   value store (as in Signal's SVR) is the long-term fix. ADR-009.
-- **Rate limits are per process and in memory.** With several instances they multiply,
-  and a restart resets them. They move to a shared store in Phase 10.
+- **In-memory rate limits reset on restart.** Limits that must survive (recovery PIN
+  backoff, VIBE cooldowns, auto-delete) are in the database; one active instance means
+  limits can't multiply (ADR-025).
 - ~~Client IP behind a proxy~~: fixed. `SKY_TRUSTED_PROXIES` takes the client address
   from Caddy's `X-Forwarded-For` only; anyone else's is ignored (tested, ADR-016).
 - **Transport:** TLS 1.3 only at the edge (Caddy, ADR-016). The dev server still speaks

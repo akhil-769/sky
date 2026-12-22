@@ -272,6 +272,7 @@ fn the_c_abi_round_trips() {
     let op = CString::new("identity").unwrap();
     let args = CString::new("{}").unwrap();
     // SAFETY: valid C strings; the result is freed once.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage -- C ABI boundary, reviewed; see the SAFETY note
     unsafe {
         let out = sky_mls::sky_mls_call(op.as_ptr(), args.as_ptr());
         assert!(!out.is_null());

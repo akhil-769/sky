@@ -12,9 +12,40 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | Done, reviewed (+ reactions and polls) |
 | 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | Done |
 | 8 | Remote Vibe: FCM/APNs push, channels, consent & cooldown on the server | Done |
-| 9 | Groups: MLS (OpenMLS), invites, links & QR, roles, approval, group safety | **Done: awaiting review** |
-| 10 | Key transparency, backend hardening | |
+| 9 | Groups: MLS (OpenMLS), invites, links & QR, roles, approval, group safety | Done |
+| 10 | Key transparency (AKD), backend hardening, incident response | **Done: awaiting review** |
 | 11 | Testing & release: MASTG/MobSF, pen test, independent crypto audit, bug bounty | |
+
+## Phase 10 (Key transparency and backend hardening)
+
+| Deliverable | Where |
+|---|---|
+| Key directory: AKD (WhatsApp configuration) on Postgres, signed heads, append-only grants, backfill, publisher | `server/src/kt.rs`, migration 0012 (ADR-024) |
+| Proof verification in Rust, used by the app through the native core | `native/sky-kt`, `native/sky-mls` (`kt_lookup`, `kt_history`) |
+| App: contact checks (verified / changed / deleted / pending), self-monitoring, rollback and split-view alerts with evidence, public key log screen | `features/kt/transparency.ts`, `(app)/key-log.tsx`, safety screen |
+| Public auditing: heads and audit proofs for anyone; `sky-server kt-audit` | `routes/kt.rs`, `kt.rs` |
+| One active instance with standby takeover; limits per network range | `main.rs`, `lib.rs`, `routes/identity.rs` (ADR-025) |
+| Minimum app version (426 + update screen), operator sign-out, strict headers, security.txt | `lib.rs`, `UpgradeGate.tsx` |
+| Content-free audit log events; 14-day journald retention | `tracing` target `audit`, `deploy/setup-host.sh` |
+| Group reads under member RLS (elevation narrowed and measured) | migration 0013 |
+| Property tests for every untrusted-input parser; SAST (semgrep) in CI | `__tests__/parsers.property.test.ts`, `*/tests/properties.rs`, `tools/semgrep/` |
+| Disclosure policy and incident response plan | `SECURITY.md`, `docs/security/INCIDENT_RESPONSE.md` |
+| Decision records and threat model | ADR-024, ADR-025, threat model §5j |
+
+### Not done / not verified (Phase 10)
+- **No gossip or witnesses for the key log yet:** a forked view is caught only if an app
+  already saw a conflicting head, or an auditor compares notes.
+- **Group rosters and MLS device keys aren't in the log;** the ghost-member gap remains.
+- **Not on phones yet:** the app's KT checks are tested with a fake verifier and in the
+  core; the Android build includes the verifier (CI), but nothing has run on a phone.
+- **Production KT keys** must be generated on the server (`setup-host.sh` does it) and
+  pinned into the app build; the default build pins the public development keys.
+- **No horizontal scaling:** one active instance with a standby (ADR-025).
+- **Property tests, not coverage-guided fuzzing;** cargo-fuzz or OSS-Fuzz is a later step.
+- **Remaining group elevation:** 24 points, each behind an explicit membership or admin
+  check (ADR-025).
+- **Whitepaper:** ADR-017 to ADR-025 and the threat model hold the material; a single
+  readable whitepaper is left for Phase 11, alongside the independent audit.
 
 ## Phase 9 (Groups on MLS)
 

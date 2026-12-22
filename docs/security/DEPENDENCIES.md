@@ -47,6 +47,12 @@ The dalek crates are the de-facto Rust Ed25519 implementation.
 | Client (Android; iOS untested) and server | `openmls` =0.9.2, `openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage`, `openmls_traits` 0.6, `tls_codec` 0.5 | MLS group encryption (RFC 9420), in SKY's crate `native/sky-mls`. The server uses it only to read key packages and handshake headers. ADR-023 |
 | Client (Android) | `jni` 0.21 | The JNI entry point of `sky-mls` (no crypto) |
 | Build (CI) | `cargo-ndk` 4.1.2 (`--locked`) | Cross-compiling `sky-mls` for Android ABIs in the Gradle build |
+| Client (in `sky-mls`) and server | `akd_core` =0.13.1 (features `whatsapp_v1`, `vrf`, `protobuf`), `protobuf` 3 | Key transparency proof verification (VRF, Merkle proofs), in SKY's crate `native/sky-kt`. NCC Group audit (2023). ADR-024 |
+| Server | `akd` =0.13.1 (features `whatsapp_v1`, `public_auditing`), `async-trait` | The key directory itself, on SKY's own Postgres storage adapter; audit proofs. ADR-024 |
+| Client and server | `ed25519-dalek` 2 | Signing (server) and verifying (app) key transparency heads |
+| Client (in `sky-mls`) | `blake3` 1 with the `pure` feature | Pulled in by AKD; the pure-Rust build keeps the Android build free of C/assembly steps |
+| Tests only | `proptest` 1, `fast-check` 4 | Property tests of every untrusted-input parser (no runtime code) |
+| CI only | `semgrep` 1.190.0 | SAST: SKY's own rules (`tools/semgrep/`) and community rulesets |
 
 ## Triage log
 

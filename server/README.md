@@ -27,7 +27,14 @@ Configuration (all in `src/main.rs`): `DATABASE_URL`, `MIGRATE_DATABASE_URL`,
 (web preview only), `SKY_TRUSTED_PROXIES` (exact proxy IPs whose `X-Forwarded-For`
 gives the real client address; everyone else's header is ignored), `SKY_MIGRATE_ONLY=1`
 (run migrations and exit), `SKY_FCM_SERVICE_ACCOUNT` and `SKY_APNS_*` (push, optional:
-see `src/main.rs` and deploy/README.md), `RUST_LOG`. Stops cleanly on SIGTERM.
+see `src/main.rs` and deploy/README.md), `SKY_KT_SIGNING_KEY` and `SKY_KT_VRF_KEY` (key
+transparency; development keys if unset, never in production), `SKY_KT_INTERVAL_S`
+(default 10), `SKY_MIN_APP_VERSION`, `SKY_SECURITY_CONTACT`, `RUST_LOG`. Stops cleanly
+on SIGTERM.
+
+One instance is active per database; a second waits as a standby and takes over
+(ADR-025). Subcommands: `kt-keys`, `kt-public`, `kt-audit <url> [from]`,
+`revoke-sessions <username>|--everyone`, plus the sealed-sender key tools.
 
 Deploying: see [`deploy/README.md`](../deploy/README.md) (ADR-016).
 
@@ -100,7 +107,19 @@ POST   /v1/groups/{id}/commit        {epoch, commit, welcome?, adds, removes}; f
 POST   /v1/groups/{id}/messages      MLS application message for the current epoch
 GET    /v1/groups/inbox ; POST /v1/groups/ack
 POST   /v1/reports                   group or account, with evidence the reporter chose
+
+# Key transparency (Phase 10, AKD; see ADR-024). Answers carry {head, proof, pending}.
+GET    /v1/kt/keys                   public: head-signing and VRF public keys
+GET    /v1/kt/lookup/{username}      yourself or a connection
+GET    /v1/kt/history                your own name's full history
+GET    /v1/kt/heads?after=&limit=    public: signed heads
+GET    /v1/kt/audit?start=&end=      public: append-only proof, span ≤ 64 epochs
+GET    /.well-known/security.txt     when SKY_SECURITY_CONTACT is set
 ```
+
+Every request may carry `X-Sky-App: <version>`; below `SKY_MIN_APP_VERSION` the answer
+is 426 `upgrade_required`. Every response has no-store, nosniff, no-referrer, DENY and a
+`default-src 'none'` CSP.
 
 ### Ghost Mode on the server
 
@@ -111,17 +130,17 @@ POST   /v1/reports                   group or account, with evidence the reporte
 | Active now | the subject put the viewer in Close Circle **and** has a socket open | never: live sockets only, no history |
 | Delivered (to sender) | when the recipient acks | never |
 
-## Limits (per process; see the threat model for the multi-instance caveat)
+## Limits (in memory, one active instance; ADR-025)
 
 | what | limit |
 |---|---|
 | request body | 16 KiB |
-| registration | 30 / hour / IP (shared school/carrier IPs) |
-| availability, challenge | 60 / min / IP |
+| registration | 30 / hour / IP (shared school/carrier IPs), 120 / hour / network range (/24, /48) |
+| availability, challenge | 60 / min / IP; challenges also 600 / min / range |
 | directory | 30 / min / device, 500 / day / account |
 | connection requests | 50 / hour / account |
 | pairing redeem failures | 5 / 10 min / device, 20 / 10 min / IP |
-| recovery | 10 / hour / IP. Per-account backoff 2ⁿ s (max 24 h) counts only wrong PINs with a correct recovery key, so strangers can't lock an owner out |
+| recovery | 10 / hour / IP, 40 / hour / range. Per-account backoff 2ⁿ s (max 24 h) counts only wrong PINs with a correct recovery key, so strangers can't lock an owner out |
 | Registration Lock change | Same per-account PIN backoff as recovery |
 | access token | 15 min; refresh token idle limit 30 days |
 | messages | 120 / min / account; body ≤ 64 KiB; TTL 5 s – 7 days |
@@ -132,3 +151,4 @@ POST   /v1/reports                   group or account, with evidence the reporte
 | group invites, links, joins | 60 invites / hour; 20 links / hour and 20 live per group; 20 joins / hour; 60 link look-ups / hour |
 | group messages | 120 / min / account; ≤ 64 KiB; commits ≤ 128 KiB; expire with the group timer (handshakes after 7 days) |
 | MLS key packages | 30 uploads / hour / device; 60 claims / hour / account |
+| key transparency | lookups 120 / min / account; history 30 / min; heads 60 / min / IP; audit 30 / min / IP |
