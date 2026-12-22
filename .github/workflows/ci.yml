@@ -85,6 +85,14 @@ jobs:
           apk=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
           unzip -l "$apk" | grep -q 'lib/arm64-v8a/libsignal_jni.so'
           ! unzip -l "$apk" | grep -q 'libsignal_jni_testing.so'
+      # The merged manifest (app + every library): no storage, media, contacts or location
+      # access; camera and microphone only, each asked on first tap.
+      - name: No broad permissions in the built app
+        run: |
+          apk=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
+          aapt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt
+          "$aapt" dump permissions "$apk" | tee perms.txt
+          ! grep -E "READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_|ACCESS_MEDIA_LOCATION|READ_CONTACTS|ACCESS_(FINE|COARSE|BACKGROUND)_LOCATION|SYSTEM_ALERT_WINDOW" perms.txt
 
   server:
     name: Server · fmt, clippy, tests (real Postgres)

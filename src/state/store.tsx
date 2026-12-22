@@ -226,7 +226,10 @@ function makeActions(set: Set) {
         const ev: Message = { id: localId('e'), chatId, from: who, sentAt: Date.now(), ttlMs: Math.max(ttlMs, DEFAULT_TTL_MS), kind: 'event', event: 'timer', text: `${name} set the timer to ${ttlLabel(ttlMs)}` };
         return { ...s, chats: { ...s.chats, [chatId]: { ...chat, ttlMs } }, messages: { ...s.messages, [chatId]: [...(s.messages[chatId] ?? []), ev] } };
       }),
-    addEvent: (chatId: string, event: 'keyChange', text: string) =>
+    /** Received view-limited media: how many views the server says are left. */
+    setViewsLeft: (chatId: string, id: string, viewsLeft: number) =>
+      mapMessages(chatId, (m) => ((m.kind === 'image' || m.kind === 'voice') && m.id === id && m.from !== 'me' ? { ...m, viewsLeft } : m)),
+    addEvent: (chatId: string, event: 'keyChange' | 'screenshot', text: string) =>
       set((s) => {
         if (!s.chats[chatId]) return s;
         const ev: Message = { id: localId('e'), chatId, from: 'me', sentAt: Date.now(), ttlMs: DEFAULT_TTL_MS, kind: 'event', event, text };
@@ -264,7 +267,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const actions = useMemo(() => makeActions(setState), []);
 
   // Local expiry enforcement: remove expired messages every second.
-  // (Phase 5 adds the matching server-side purge and encrypted-DB deletion.)
+  // The server enforces the same expiry for what it holds (envelopes and media are
+  // refused past it and swept), and Persistence saves the pruned state to the
+  // encrypted database, so expired messages leave the phone's storage too.
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
   useEffect(() => {
     tick.current = setInterval(() => {

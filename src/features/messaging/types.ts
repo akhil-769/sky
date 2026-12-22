@@ -25,7 +25,10 @@ export type Message =
   | (Base & { kind: 'avatarSticker'; expression: string; caption: string })
   | (Base & { kind: 'poll'; question: string; options: { id: string; label: string; votes: Sender[] }[] })
   | (Base & { kind: 'vibe'; pattern: string; vibeStatus: 'prototype-not-sent' })
-  | (Base & { kind: 'voice'; blob: string; key: string; ms: number })
+  // maxViews: a view limit the server counts. viewsLeft (received only): what the
+  // server last said; 0 = used up, the content is gone from SKY.
+  | (Base & { kind: 'voice'; blob: string; key: string; ms: number; maxViews?: number; viewsLeft?: number })
+  | (Base & { kind: 'image'; blob: string; key: string; w: number; h: number; maxViews?: number; viewsLeft?: number })
   | (Base & { kind: 'event'; event: 'screenshot' | 'timer' | 'joined' | 'keyChange'; text: string });
 
 export type ChatKind = 'direct' | 'group';

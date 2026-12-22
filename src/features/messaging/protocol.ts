@@ -16,7 +16,13 @@ export type WireBody =
   | { kind: 'text'; text: string }
   | { kind: 'sticker'; stickerId: string }
   | { kind: 'avatarSticker'; expression: string; caption: string }
-  | { kind: 'voice'; blob: string; key: string; ms: number };
+  /** `views`: 1 = listen once (counted by the server). */
+  | { kind: 'voice'; blob: string; key: string; ms: number; views?: 1 }
+  /** `views`: how many times it can be opened (counted by the server); none = until it expires. */
+  | { kind: 'image'; blob: string; key: string; w: number; h: number; views?: ViewLimit };
+
+export type ViewLimit = 1 | 2 | 3 | 5;
+export const VIEW_LIMITS: ViewLimit[] = [1, 2, 3, 5];
 
 export type Wire =
   | { v: 1; t: 'msg'; id: string; body: WireBody; replyTo?: string }
@@ -32,7 +38,9 @@ export type Wire =
   /** "I couldn't decrypt these envelopes": the sender resends them once on a fresh session. */
   | { v: 1; t: 'retry'; ids: string[] }
   /** From my own other device: a copy of what it sent to `to`. Accepted only from myself. */
-  | { v: 1; t: 'sync'; to: string; w: Wire };
+  | { v: 1; t: 'sync'; to: string; w: Wire }
+  /** "I took a screenshot" of the chat or of a photo (where the phone can tell). */
+  | { v: 1; t: 'shot'; what: 'chat' | 'media' };
 
 export function encodeWire(w: Wire): Uint8Array {
   return strToU8(JSON.stringify(w));
@@ -51,8 +59,15 @@ function body(b: unknown): WireBody | null {
       return isStr(o.expression, 20) && typeof o.caption === 'string' && o.caption.length <= 40
         ? { kind: 'avatarSticker', expression: o.expression, caption: o.caption } : null;
     case 'voice':
+      if (o.views !== undefined && o.views !== 1) return null;
       return isStr(o.blob, 40) && isStr(o.key, 64) && typeof o.ms === 'number' && o.ms > 0 && o.ms <= 5 * 60_000
-        ? { kind: 'voice', blob: o.blob, key: o.key, ms: Math.round(o.ms) } : null;
+        ? { kind: 'voice', blob: o.blob, key: o.key, ms: Math.round(o.ms), ...(o.views ? { views: 1 as const } : {}) } : null;
+    case 'image': {
+      const dim = (x: unknown) => typeof x === 'number' && Number.isInteger(x) && x > 0 && x <= 8192;
+      if (o.views !== undefined && !VIEW_LIMITS.includes(o.views as ViewLimit)) return null;
+      return isStr(o.blob, 40) && isStr(o.key, 64) && dim(o.w) && dim(o.h)
+        ? { kind: 'image', blob: o.blob, key: o.key, w: o.w as number, h: o.h as number, ...(o.views ? { views: o.views as ViewLimit } : {}) } : null;
+    }
     default: return null;
   }
 }
@@ -98,6 +113,8 @@ function parse(v: unknown, outer: boolean): Wire | null {
       const w = parse(o.w, false);
       return w && ['msg', 'react', 'edit', 'delete', 'timer'].includes(w.t) ? { v: 1, t: 'sync', to: o.to, w } : null;
     }
+    case 'shot':
+      return o.what === 'chat' || o.what === 'media' ? { v: 1, t: 'shot', what: o.what } : null;
     default:
       return null;
   }

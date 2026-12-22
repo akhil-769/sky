@@ -3,11 +3,12 @@
  * /v1/links API. See linking.ts for the protocol.
  */
 import { b64url, fromB64url } from '@/lib/b64';
-import { ApiError, requestBytes } from '@/net/api';
+import { ApiError } from '@/net/api';
 import type { SignalCore } from '@/features/security/signal/core';
 import { SignalStore } from '@/features/security/signal/store';
 import type { SignalManager } from '@/features/security/signal/manager';
 import { openBlob, sealBlob } from '@/features/media/blobCrypto';
+import { fetchBlob, uploadBlob } from '@/features/media/blobAccess';
 import { strFromU8, strToU8 } from '@/features/messaging/utf8';
 import { parseSnapshot, takeSnapshot } from '@/state/persist';
 import type { State } from '@/state/types';
@@ -47,8 +48,8 @@ export async function approveLink(raw: string, d: Approver): Promise<void> {
   const snap = strToU8(JSON.stringify(takeSnapshot(d.state, Date.now())));
   if (snap.length <= MAX_HISTORY) {
     const { sealed, key } = sealBlob(snap);
-    const res = await requestBytes('POST', `/v1/blobs?to=${encodeURIComponent(d.account.username)}&ttl=600`, await d.token(), sealed);
-    history = { blob: (JSON.parse(strFromU8(res)) as { id: string }).id, key: b64url(key) };
+    // At most two opens (one spare for a dropped connection); the server deletes it after.
+    history = { blob: await uploadBlob(await d.token(), d.account.username, 600, sealed, 2), key: b64url(key) };
   }
   const payload: LinkPayload = { v: 1, username: d.account.username, skyId: d.account.skyId, ikp: d.identity.ikp, ik: d.identity.ik, peers, ...(history ? { history } : {}) };
   let sealed = await sealLinkPayload(d.core, q.provisioningKey, payload);
@@ -73,7 +74,7 @@ export async function importLinked(p: LinkPayload, token: string): Promise<void>
   }
   if (!p.history) return;
   try {
-    const sealed = await requestBytes('GET', `/v1/blobs/${encodeURIComponent(p.history.blob)}`, token);
+    const { data: sealed } = await fetchBlob(token, p.history.blob);
     const data = openBlob(sealed, fromB64url(p.history.key));
     const json = data ? strFromU8(data) : null;
     if (json && parseSnapshot(json)) {

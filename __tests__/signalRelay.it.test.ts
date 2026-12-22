@@ -14,6 +14,9 @@ import { createDeviceKey, signProof, verifyProof, type DeviceKey } from '@/featu
 import { b64url, fromB64url } from '@/lib/b64';
 import { signalSend } from '@/features/messaging/signalSend';
 import { ApiError } from '@/net/api';
+import { stripJpegMetadata, hasJpegMetadata } from '@/features/media/jpegClean';
+import { openBlob, sealBlob } from '@/features/media/blobCrypto';
+import { decodeWire, encodeWire, type Wire, type WireBody } from '@/features/messaging/protocol';
 import { encodeLinkQr, newRegistrationId, openLinkPayload, parseLinkQr, sealLinkPayload } from '@/features/identity/linking';
 
 jest.mock('expo-crypto', () => ({ getRandomBytes: (n: number) => new Uint8Array(jest.requireActual('crypto').randomBytes(n)) }));
@@ -201,4 +204,51 @@ it_('sealed sender with a server-issued certificate, then a linked device gets e
   // The phone's reply is copied to the laptop.
   await send(b, mb, b.name, 'sync: replied to a');
   expect(await inbox(laptop, ml)).toEqual([{ from: b.name, text: 'sync: replied to a', sealed: false, relayFrom: b.name }]);
+}, 60_000);
+
+function callBytes(method: string, path: string, token: string, body?: Uint8Array): Promise<{ status: number; bytes: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(API + path, { method, headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/octet-stream', 'content-length': body.length } : {}) } }, (res) => {
+      const parts: Buffer[] = [];
+      res.on('data', (c) => parts.push(c));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, bytes: Buffer.concat(parts) }));
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+it_('a view-once photo: metadata stripped, end-to-end encrypted, one look, then gone', async () => {
+  const a = await register(uniq('ima')); const b = await register(uniq('imb'));
+  await connect(a, b);
+  const ma = await signalClient(a); const mb = await signalClient(b);
+
+  // A camera JPEG with GPS in its EXIF block.
+  const exif = Array.from(new TextEncoder().encode('Exif\0\0GPS 52.37N 4.89E Pixel 9'));
+  const seg = (m: number, p: number[]) => [0xff, m, (p.length + 2) >> 8, (p.length + 2) & 0xff, ...p];
+  const original = new Uint8Array([0xff, 0xd8, ...seg(0xe1, exif), ...seg(0xdb, new Array(65).fill(1)), ...seg(0xda, [1, 1, 0, 0, 63, 0]), 1, 2, 3, 0xff, 0xd9]);
+  const clean = stripJpegMetadata(original)!;
+  expect(hasJpegMetadata(clean)).toBe(false);
+
+  const { sealed, key } = sealBlob(clean);
+  const up = await callBytes('POST', `/v1/blobs?to=${b.name}&ttl=300&views=1`, a.token, sealed);
+  expect(up.status).toBe(200);
+  const blob = JSON.parse(up.bytes.toString()).id as string;
+  expect(up.bytes.includes(Buffer.from('GPS'))).toBe(false);
+  const wire: Wire = { v: 1, t: 'msg', id: 'm'.repeat(22), body: { kind: 'image', blob, key: b64url(key), w: 1, h: 1, views: 1 } };
+  await send(a, ma, b.name, new TextDecoder().decode(encodeWire(wire)));
+
+  const got = decodeWire(new TextEncoder().encode((await receive(b, mb))[0]!));
+  expect(got).toEqual(wire);
+  const body = (got as Extract<Wire, { t: 'msg' }>).body as Extract<WireBody, { kind: 'image' }>;
+  // The sender can't open a view-limited photo; the recipient opens it once.
+  expect((await call('POST', `/v1/blobs/${blob}/open`, a.token, {})).status).toBe(403);
+  const t = await call<{ ticket: string; ticket_expires: number; views_left: number }>('POST', `/v1/blobs/${blob}/open`, b.token, {});
+  expect(t.json.views_left).toBe(0);
+  const res = await callBytes('GET', `/v1/blobs/${blob}?t=${encodeURIComponent(t.json.ticket)}&e=${t.json.ticket_expires}`, b.token);
+  expect(res.status).toBe(200);
+  expect(openBlob(new Uint8Array(res.bytes), fromB64url(body.key))).toEqual(clean);
+  // Gone from the server.
+  expect((await call('POST', `/v1/blobs/${blob}/open`, b.token, {})).status).toBe(404);
 }, 60_000);

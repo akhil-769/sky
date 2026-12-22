@@ -13,6 +13,7 @@ import { ExpiryRing } from '@/ui/components/ExpiryRing';
 import type { Personality } from '@/ui/theme/themes';
 import { VibeWave } from './VibeWave';
 import { VoiceBubble } from './VoiceBubble';
+import { ImageBubble } from './ImageBubble';
 
 export type BubbleCtx = {
   p: Personality;
@@ -33,6 +34,8 @@ export type BubbleCtx = {
   onReplayVibe: (pattern: string) => void;
   /** Real chats: fetch and decrypt a voice note. */
   loadVoice?: (m: Extract<Message, { kind: 'voice' }>) => Promise<{ ext: string; audio: Uint8Array }>;
+  /** Real chats: fetch and decrypt a photo (in memory). */
+  loadImage?: (m: Extract<Message, { kind: 'image' }>) => Promise<Uint8Array>;
   /** Real chats: retry a message that failed to send. */
   onRetry?: (m: Message) => void;
 };
@@ -137,6 +140,11 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
         ? <VoiceBubble m={m} mine={mine} bg={mine ? p.mine : p.theirs} ink={ink} accent={p.accent} load={ctx.loadVoice} />
         : <T v="small" color={p.meta}>Voice note</T>;
       break;
+    case 'image':
+      body = ctx.loadImage
+        ? <ImageBubble m={m} mine={mine} bg={mine ? p.mine : p.theirs} ink={ink} accent={p.accent} load={ctx.loadImage} />
+        : <T v="small" color={p.meta}>Photo</T>;
+      break;
   }
 
   const reactions = Object.entries(m.reactions ?? {});
@@ -146,7 +154,7 @@ export function MessageBubble({ m, ctx, firstInRun }: { m: Message; ctx: BubbleC
     <View style={{ alignItems: align, marginTop: firstInRun ? 12 : 3, paddingHorizontal: 14 }}>
       {ctx.isGroup && !mine && firstInRun ? <T v="label" color={ctx.nameColor(m.from)} style={{ marginBottom: 4, marginLeft: 6, letterSpacing: 0.6 }}>{ctx.nameOf(m.from)}</T> : null}
       <Press onLongPress={() => ctx.onLongPress(m)} delayLongPress={280} scaleTo={0.98} style={{ maxWidth: '82%' }}
-        accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' || m.kind === 'voice' ? 'none' : 'button'}
+        accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' || m.kind === 'voice' || m.kind === 'image' ? 'none' : 'button'}
         accessibilityLabel={`${mine ? 'You' : ctx.nameOf(m.from)}: ${m.kind === 'text' ? m.text : m.kind}. ${formatDuration(remainingMs(m, ctx.now))} left. Long press for options.`}>
         {body}
       </Press>

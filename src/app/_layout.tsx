@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { protectAppSwitcher } from '@/features/media/screen';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
@@ -60,6 +61,8 @@ function RootStack() {
   const { t, reduceMotion } = useTheme();
   // Keep the splash up until the keystore has told us whether this phone has an identity.
   useEffect(() => { if (status !== 'loading') SplashScreen.hideAsync().catch(() => {}); }, [status]);
+  // iOS: the app switcher shows a blurred snapshot, not the open chat.
+  useEffect(() => { protectAppSwitcher(); }, []);
   if (status === 'loading') return null;
   const onboarded = status === 'signedIn';
   return (

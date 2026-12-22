@@ -90,6 +90,11 @@ describe('wire protocol', () => {
     { v: 1, t: 'delete', id: ID },
     { v: 1, t: 'timer', ttlMs: 3_600_000 },
     { v: 1, t: 'read', ids: [ID] },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'voice', blob: '0b2d6f2c-5a7e-4c1b-9a64-2f0c1e9d8a77', key: 'k'.repeat(43), ms: 4200, views: 1 } },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'image', blob: '0b2d6f2c-5a7e-4c1b-9a64-2f0c1e9d8a77', key: 'k'.repeat(43), w: 2048, h: 1536 } },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'image', blob: '0b2d6f2c-5a7e-4c1b-9a64-2f0c1e9d8a77', key: 'k'.repeat(43), w: 600, h: 800, views: 5 } },
+    { v: 1, t: 'shot', what: 'chat' },
+    { v: 1, t: 'shot', what: 'media' },
   ];
   it.each(ok)('round-trips %#', (w) => expect(decodeWire(encodeWire(w))).toEqual(w));
 
@@ -102,6 +107,14 @@ describe('wire protocol', () => {
     { v: 1, t: 'timer', ttlMs: 1 }, { v: 1, t: 'timer', ttlMs: 8 * 86_400_000 },
     { v: 1, t: 'read', ids: [] }, { v: 1, t: 'react', id: ID, emoji: '', on: true },
     { v: 1, t: 'msg', id: ID, body: { kind: 'voice', blob: 'b', key: 'k', ms: 999_999 } },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'voice', blob: 'b', key: 'k', ms: 100, views: 2 } }, // listen once only
+    { v: 1, t: 'msg', id: ID, body: { kind: 'image', blob: 'b', key: 'k', w: 10, h: 10, views: 4 } }, // 1, 2, 3 or 5
+    { v: 1, t: 'msg', id: ID, body: { kind: 'image', blob: 'b', key: 'k', w: 0, h: 10 } },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'image', blob: 'b', key: 'k', w: 10.5, h: 10 } },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'image', blob: 'b', key: 'k', w: 10, h: 99_999 } },
+    { v: 1, t: 'msg', id: ID, body: { kind: 'image', blob: 'b'.repeat(41), key: 'k', w: 10, h: 10 } },
+    { v: 1, t: 'shot', what: 'everything' },
+    { v: 1, t: 'sync', to: 'bob', w: { v: 1, t: 'shot', what: 'chat' } }, // not something devices sync
   ];
   it.each(bad)('rejects hostile input %#', (b) => {
     expect(decodeWire(strToU8(typeof b === 'string' ? b : JSON.stringify(b)))).toBeNull();

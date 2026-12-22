@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, ScrollView, TextInput, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { pickPhoto } from '@/features/media/photo';
+import { useScreenshotDetection } from '@/features/media/screen';
+import { VIEW_LIMITS, type ViewLimit } from '@/features/messaging/protocol';
+import { viewLabel } from '@/features/messaging/preview';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { BounceIn, FadeIn, ZoomIn } from 'react-native-reanimated';
 import { StatusBar } from 'expo-status-bar';
@@ -49,8 +53,14 @@ export default function ChatScreen() {
   const [editing, setEditing] = useState<Message | null>(null);
   const [tray, setTray] = useState<'none' | 'attach' | 'stickers'>('none');
   const [recording, setRecording] = useState(false);
+  const [listenOnce, setListenOnce] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  // Only the screen in front reports screenshots (the photo viewer reports its own).
+  const focused = useRef(false);
+  useFocusEffect(useCallback(() => { focused.current = true; return () => { focused.current = false; }; }, []));
   const msgr = useMessenger();
   const real = !!chat?.peer;
+  useScreenshotDetection(() => { if (real && focused.current) msgr.reportScreenshot(id, 'chat'); });
   const [mountedAt] = useState(() => Date.now());
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
 
@@ -85,6 +95,7 @@ export default function ChatScreen() {
     onKeyChange: real && chat?.peer ? () => router.push(`/safety/${encodeURIComponent(chat.peer!)}`) : undefined,
     onReact: (m, e) => react(m, e),
     loadVoice: real ? msgr.loadVoice : undefined,
+    loadImage: real ? msgr.loadImage : undefined,
     onRetry: real ? msgr.retry : undefined,
     onReplayVibe: (pat) => previewPattern(VIBE_PATTERNS.find((v) => v.id === pat)?.timings ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -178,11 +189,40 @@ export default function ChatScreen() {
     render: (close) => <AliasEditor initial={contact?.alias ?? ''} username={contact?.username ?? ''} onSave={(v) => { a.setAlias(contact!.id, v); close(); }} />,
   });
 
+  const sendPhoto = async (views?: ViewLimit) => {
+    try {
+      const photo = await pickPhoto();
+      if (!photo) return;
+      setPhotoBusy(true);
+      await msgr.sendImage(id, photo, views);
+    } catch (e) {
+      const big = e instanceof Error && e.message === 'photo_too_big';
+      sheet.show({ title: 'Photo not sent', phase: 5, body: big ? 'It’s too large to send, even after shrinking it.' : 'It couldn’t be prepared or uploaded. Check your connection and try again.' });
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const choosePhotoLimit = () => sheet.sheet({
+    title: 'Send a photo',
+    render: (close) => (
+      <View style={{ gap: 10 }}>
+        <T v="small" muted>Opens your phone’s photo picker: SKY gets only the photo you pick, with no permission. Location, camera and time details are removed before it’s encrypted.</T>
+        {VIEW_LIMITS.map((v) => (
+          <Row key={v} label={v === 1 ? 'View once' : `${viewLabel(v)}`} detail={v === 1 ? 'Gone from SKY after one look' : `Can be opened ${v} times`} onPress={() => { close(); setTimeout(() => sendPhoto(v), 350); }} />
+        ))}
+        <Row label="Until it expires" detail="Shown in the chat until the timer runs out" onPress={() => { close(); setTimeout(() => sendPhoto(), 350); }} />
+        <T v="small" muted>SKY counts views on the server. It can’t stop a screenshot on every phone or another camera.</T>
+      </View>
+    ),
+  });
+
   const attach = (kind: 'photo' | 'camera' | 'voice' | 'file') => {
     setTray('none');
     if (kind === 'voice' && real) { setRecording(true); return; }
+    if (kind === 'photo' && real) { choosePhotoLimit(); return; }
     const info = {
-      photo: { title: 'Send a photo', phase: 5, body: 'Opens the system photo picker. No permission needed: you pick one image, SKY never sees your library.', points: ['Location and camera details (EXIF) stripped before sending', 'View once, twice, three or five times, or until it expires', 'Each file gets its own key; access links expire'] },
+      photo: { title: 'Send a photo', phase: 5, body: 'Photos work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['The system photo picker: no permission, SKY sees only the photo you pick', 'Location, camera and time details (EXIF) removed before sending', 'View once, twice, three or five times, or until it expires, counted by the server', 'Each photo gets its own key; opening one needs a ticket that lasts a minute'] },
       camera: { title: 'SKY Camera', phase: 6, body: 'Camera permission is asked only when you tap this, with an explanation first. Say no and everything else still works.', points: ['Drop your SKY Self into the photo as a sticker layer', 'Text, doodles and stickers'] },
       voice: { title: 'Voice notes', phase: 3, body: 'Voice notes work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['Microphone permission is asked the first time you tap Voice, never before', 'Encrypted on your phone; the server stores only scrambled bytes until they expire'] },
       file: { title: 'Files', phase: 7, body: 'PDFs and documents, end-to-end encrypted with expiring or one-time access. No permanent public links.', points: ['Anyone you send a file to can keep a copy they download. SKY can’t take it back.'] },
@@ -291,11 +331,19 @@ export default function ChatScreen() {
             </ScrollView>
           ) : null}
 
+          {photoBusy ? <T v="small" color={p.meta} style={{ marginLeft: 8 }}>Encrypting and sending your photo…</T> : null}
+          {recording ? (
+            <Press onPress={() => setListenOnce((x) => !x)} accessibilityRole="switch" accessibilityState={{ checked: listenOnce }} accessibilityLabel="Listen once"
+              style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, height: 32, borderRadius: 16, backgroundColor: listenOnce ? p.accent : p.theirs }}>
+              <Icon name="timer" size={15} color={listenOnce ? '#0B0D17' : p.onTheirs} />
+              <T v="mono" color={listenOnce ? '#0B0D17' : p.onTheirs}>{listenOnce ? 'Listen once · on' : 'Listen once · off'}</T>
+            </Press>
+          ) : null}
           {recording ? (
             <VoiceRecorder ink={p.onTheirs} meta={p.meta} bg={p.theirs} accent={p.accent}
               onCancel={() => setRecording(false)}
               onDenied={() => { setRecording(false); sheet.show({ title: 'Microphone is off', phase: 3, body: 'SKY needs the microphone only to record voice notes. You can allow it in your phone’s settings; everything else works without it.' }); }}
-              onDone={(audio, ms, ext) => { setRecording(false); msgr.sendVoice(id, audio, ms, ext).catch(() => sheet.show({ title: 'Voice note not sent', phase: 3, body: 'It couldn’t be uploaded. Check your connection and try again.' })); }} />
+              onDone={(audio, ms, ext) => { setRecording(false); msgr.sendVoice(id, audio, ms, ext, listenOnce).catch(() => sheet.show({ title: 'Voice note not sent', phase: 3, body: 'It couldn’t be uploaded. Check your connection and try again.' })); }} />
           ) : (
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
             <IconButton name={tray === 'attach' ? 'close' : 'plus'} label={tray === 'attach' ? 'Close attachments' : 'Attach'} color={p.onTheirs} bg={p.theirs} onPress={() => setTray(tray === 'attach' ? 'none' : 'attach')} />

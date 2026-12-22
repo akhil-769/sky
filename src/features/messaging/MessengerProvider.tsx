@@ -29,7 +29,7 @@ import React, { createContext, useCallback, useContext, useEffect, useLayoutEffe
 import { AppState } from 'react-native';
 import { b64url, fromB64url } from '@/lib/b64';
 import { secureRandomBytes } from '@/lib/random';
-import { ApiError, request, requestBytes } from '@/net/api';
+import { ApiError, request } from '@/net/api';
 import { Relay, type RelayFrame, type RelayStatus } from '@/net/relay';
 import { DEFAULT_AVATAR, sanitizeAvatar } from '@/features/avatar/config';
 import { enabledFor } from '@/features/ghost/policy';
@@ -45,8 +45,10 @@ import { KEYS, getSecure } from '@/storage/secure';
 import { peerId, useActions, useAppState } from '@/state/store';
 import type { State } from '@/state/types';
 import { packVoice, unpackVoice } from '@/features/media/packing';
-import { strFromU8 } from './utf8';
-import { decodeWire, encodeWire, type Wire, type WireBody } from './protocol';
+import { decodeWire, encodeWire, type ViewLimit, type Wire, type WireBody } from './protocol';
+import { fetchBlob, revokeBlob, uploadBlob } from '@/features/media/blobAccess';
+import { forget, forgetAll } from '@/features/media/mediaMemory';
+import type { PreparedPhoto } from '@/features/media/photo';
 import { SealedSender, pinnedTrustRoot } from './sealedSender';
 import { SentLog, remainingTtl } from './sentLog';
 import { signalSend, type Sealing } from './signalSend';
@@ -82,8 +84,12 @@ export type Messenger = {
   sendDelete: (chatId: string, id: string) => void;
   sendReaction: (chatId: string, id: string, emoji: string, on: boolean) => void;
   sendTimer: (chatId: string, ttlMs: number) => void;
-  sendVoice: (chatId: string, audio: Uint8Array, ms: number, ext: string) => Promise<void>;
+  sendVoice: (chatId: string, audio: Uint8Array, ms: number, ext: string, once?: boolean) => Promise<void>;
   loadVoice: (m: Extract<Message, { kind: 'voice' }>) => Promise<{ ext: string; audio: Uint8Array }>;
+  sendImage: (chatId: string, photo: PreparedPhoto, views?: ViewLimit) => Promise<void>;
+  /** Decrypted JPEG bytes, in memory only. Uses up a view when limited. */
+  loadImage: (m: Extract<Message, { kind: 'image' }>) => Promise<Uint8Array>;
+  reportScreenshot: (chatId: string, what: 'chat' | 'media') => void;
   setTyping: (chatId: string, on: boolean) => void;
   /** Mark everything visible in this chat as seen (sends a read receipt if allowed). */
   markSeen: (chatId: string) => void;
@@ -279,7 +285,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   const sendBody = useCallback((chatId: string, body: WireBody, replyTo?: string) => {
     const id = newId();
-    a.send(chatId, { ...body, replyTo, status: 'sending' } as Parameters<typeof a.send>[1], id);
+    a.send(chatId, { ...messageBodyOf(body), replyTo, status: 'sending' } as Parameters<typeof a.send>[1], id);
     deliver(chatId, { v: 1, t: 'msg', id, body, ...(replyTo ? { replyTo } : {}) }, 'message', id);
   }, [a, deliver]);
 
@@ -298,6 +304,12 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [a, deliver]);
 
   const sendDelete = useCallback((chatId: string, id: string) => {
+    const m = stateRef.current.messages[chatId]?.find((x) => x.id === id);
+    // Deleting a photo or voice note takes its encrypted file off the server too.
+    if (m && m.from === 'me' && (m.kind === 'image' || m.kind === 'voice')) {
+      sessionRef.current.token().then((t) => revokeBlob(t, m.blob)).catch(() => {});
+    }
+    forget(id);
     a.deleteMessage(chatId, id);
     deliver(chatId, { v: 1, t: 'delete', id }, 'message');
   }, [a, deliver]);
@@ -312,24 +324,53 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     deliver(chatId, { v: 1, t: 'timer', ttlMs }, 'message');
   }, [a, deliver]);
 
-  const sendVoice = useCallback(async (chatId: string, audio: Uint8Array, ms: number, ext: string) => {
+  const sendVoice = useCallback(async (chatId: string, audio: Uint8Array, ms: number, ext: string, once = false) => {
     const chat = stateRef.current.chats[chatId];
     if (!chat?.peer) return;
     const { sealed, key } = sealBlob(packVoice(ext, audio));
-    const token = await sessionRef.current.token();
-    const res = await requestBytes('POST', `/v1/blobs?to=${encodeURIComponent(chat.peer)}&ttl=${ttlSec(chat.ttlMs)}`, token, sealed);
-    const { id: blob } = JSON.parse(strFromU8(res)) as { id: string };
-    sendBody(chatId, { kind: 'voice', blob, key: b64url(key), ms: Math.round(ms) });
+    const blob = await uploadBlob(await sessionRef.current.token(), chat.peer, ttlSec(chat.ttlMs), sealed, once ? 1 : undefined);
+    sendBody(chatId, { kind: 'voice', blob, key: b64url(key), ms: Math.round(ms), ...(once ? { views: 1 as const } : {}) });
   }, [sendBody]);
 
+  /** Photos: already re-encoded and stripped of metadata (photo.ts); encrypted here with a key of their own. */
+  const sendImage = useCallback(async (chatId: string, photo: PreparedPhoto, views?: ViewLimit) => {
+    const chat = stateRef.current.chats[chatId];
+    if (!chat?.peer) return;
+    const { sealed, key } = sealBlob(photo.bytes);
+    const blob = await uploadBlob(await sessionRef.current.token(), chat.peer, ttlSec(chat.ttlMs), sealed, views);
+    sendBody(chatId, { kind: 'image', blob, key: b64url(key), w: photo.w, h: photo.h, ...(views ? { views } : {}) });
+  }, [sendBody]);
+
+  /** Fetch and decrypt media. Uses up a view when limited; when none are left, the key is forgotten too. */
+  const openMedia = useCallback(async (m: Extract<Message, { kind: 'voice' | 'image' }>): Promise<Uint8Array> => {
+    try {
+      const { data: sealed, viewsLeft } = await fetchBlob(await sessionRef.current.token(), m.blob);
+      if (viewsLeft !== null && m.from !== 'me') a.setViewsLeft(m.chatId, m.id, viewsLeft);
+      const data = openBlob(sealed, fromB64url(m.key));
+      if (!data) throw new Error('media failed to decrypt');
+      return data;
+    } catch (e) {
+      // Already used up (or expired) on the server: mark it, so it isn't offered again.
+      if (e instanceof ApiError && (e.status === 404 || e.status === 409) && m.maxViews && m.from !== 'me') a.setViewsLeft(m.chatId, m.id, 0);
+      throw e;
+    }
+  }, [a]);
+
   const loadVoice = useCallback(async (m: Extract<Message, { kind: 'voice' }>) => {
-    const token = await sessionRef.current.token();
-    const sealed = await requestBytes('GET', `/v1/blobs/${encodeURIComponent(m.blob)}`, token);
-    const data = openBlob(sealed, fromB64url(m.key));
-    const v = data ? unpackVoice(data) : null;
+    const v = unpackVoice(await openMedia(m));
     if (!v) throw new Error('voice note failed to decrypt');
     return v;
-  }, []);
+  }, [openMedia]);
+
+  const loadImage = useCallback((m: Extract<Message, { kind: 'image' }>) => openMedia(m), [openMedia]);
+
+  /** I took a screenshot in this chat: tell them (where my phone can tell), and note it here too. */
+  const reportScreenshot = useCallback((chatId: string, what: 'chat' | 'media') => {
+    const chat = stateRef.current.chats[chatId];
+    if (!chat?.peer) return;
+    a.addEvent(chatId, 'screenshot', what === 'media' ? 'You took a screenshot of a photo' : 'You took a screenshot');
+    deliver(chatId, { v: 1, t: 'shot', what }, 'message');
+  }, [a, deliver]);
 
   const setTyping = useCallback((chatId: string, on: boolean) => {
     const s = stateRef.current;
@@ -374,7 +415,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     switch (w.t) {
       case 'msg': {
         a.ensurePeerChat(from);
-        const m = { ...w.body, id: w.id, chatId, from: who, sentAt, ttlMs: Math.max(1000, expiresAt - sentAt), ...(w.replyTo ? { replyTo: w.replyTo } : {}) } as Message;
+        const m = { ...messageBodyOf(w.body), id: w.id, chatId, from: who, sentAt, ttlMs: Math.max(1000, expiresAt - sentAt), ...(w.replyTo ? { replyTo: w.replyTo } : {}) } as Message;
         a.addMessage(chatId, m, viewing.current !== chatId); // the open chat screen calls markSeen
         return;
       }
@@ -382,6 +423,9 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       case 'edit': return a.remoteEdit(chatId, w.id, who, w.text);
       case 'delete': return a.remoteDelete(chatId, w.id, who);
       case 'timer': return a.remoteTimer(chatId, w.ttlMs, who, `@${from}`);
+      case 'shot':
+        a.ensurePeerChat(from);
+        return a.addEvent(chatId, 'screenshot', w.what === 'media' ? `@${from} took a screenshot of a photo` : `@${from} took a screenshot`);
       case 'read':
         // Shown only if I also share receipts with them (reciprocal, like the server).
         if (enabledFor(stateRef.current.ghost.readReceipts, chatId)) a.setStatus(chatId, w.ids, 'read');
@@ -434,7 +478,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     switch (x.t) {
       case 'msg': {
         a.ensurePeerChat(w.to);
-        const m = { ...x.body, id: x.id, chatId, from: 'me', sentAt, ttlMs: Math.max(1000, expiresAt - sentAt), status: 'sent', ...(x.replyTo ? { replyTo: x.replyTo } : {}) } as Message;
+        const m = { ...messageBodyOf(x.body), id: x.id, chatId, from: 'me', sentAt, ttlMs: Math.max(1000, expiresAt - sentAt), status: 'sent', ...(x.replyTo ? { replyTo: x.replyTo } : {}) } as Message;
         return a.addMessage(chatId, m, false);
       }
       case 'react': return a.remoteReact(chatId, x.id, 'me', x.emoji, x.on);
@@ -530,6 +574,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       signal.current = null;
       sealedRef.current = null;
       sentLog.current.clear();
+      forgetAll(); // decrypted photos held in memory
       noOtherDevices.current = false;
       retryAsked.current.clear();
       dlvQueue.current.clear();
@@ -630,9 +675,9 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [call, getSignal]);
 
   const value = useMemo<Messenger>(() => ({
-    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice,
+    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot,
     setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice,
-  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
+  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendTimer, sendVoice, loadVoice, sendImage, loadImage, reportScreenshot, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -648,7 +693,17 @@ function wireBodyOf(m: Message): WireBody | null {
     case 'text': return { kind: 'text', text: m.text };
     case 'sticker': return { kind: 'sticker', stickerId: m.stickerId };
     case 'avatarSticker': return { kind: 'avatarSticker', expression: m.expression, caption: m.caption };
-    case 'voice': return { kind: 'voice', blob: m.blob, key: m.key, ms: m.ms };
+    case 'voice': return { kind: 'voice', blob: m.blob, key: m.key, ms: m.ms, ...(m.maxViews === 1 ? { views: 1 as const } : {}) };
+    case 'image': return { kind: 'image', blob: m.blob, key: m.key, w: m.w, h: m.h, ...(m.maxViews ? { views: m.maxViews as ViewLimit } : {}) };
     default: return null;
   }
+}
+
+/** The wire's `views` is stored as `maxViews` (the received count lives next to it). */
+function messageBodyOf(b: WireBody) {
+  if ((b.kind === 'voice' || b.kind === 'image') && b.views) {
+    const { views, ...rest } = b;
+    return { ...rest, maxViews: views };
+  }
+  return b;
 }

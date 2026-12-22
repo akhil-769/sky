@@ -23,6 +23,25 @@ export function VoiceBubble({ m, mine, bg, ink, accent, load }: {
   const pbRef = useRef<Playback | null>(null);
   useEffect(() => () => pbRef.current?.dispose(), []);
 
+  const once = m.maxViews === 1;
+  // Listen once: the sender can't play it back (the server refuses), and once the
+  // recipient has used it, it stays playable only while this bubble is on screen.
+  if (once && (mine || (m.viewsLeft === 0 && !pb))) {
+    const gone = !mine;
+    return (
+      <View style={{ backgroundColor: bg, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10, width: 230, opacity: gone ? 0.6 : 1 }}
+        accessible accessibilityLabel={gone ? 'Listen-once voice note, already played' : 'Listen-once voice note you sent'}>
+        <View style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 2, borderStyle: gone ? 'dashed' : 'solid', borderColor: ink + '66', alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="mic" size={17} color={ink} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <T v="mono" color={ink}>{gone ? 'Played · gone from SKY' : `Listen once · ${formatClock(m.ms)}`}</T>
+          <T v="small" color={ink + 'AA'}>{gone ? 'It could be heard one time' : 'They can play it once; you can’t'}</T>
+        </View>
+      </View>
+    );
+  }
+
   const start = async () => {
     if (pb) {
       if (pb.player.playing) pb.player.pause(); else { if (pb.player.currentTime >= pb.player.duration - 0.05) pb.player.seekTo(0); pb.player.play(); }
@@ -50,7 +69,7 @@ export function VoiceBubble({ m, mine, bg, ink, accent, load }: {
       <View style={{ flex: 1, gap: 4 }}>
         {pb ? <Progress player={pb.player} ink={ink} /> : <View style={{ height: 4, borderRadius: 2, backgroundColor: ink + '33' }} />}
         <T v="mono" color={ink} style={{ fontSize: 11 }}>
-          {state === 'loading' ? 'Decrypting…' : state === 'error' ? 'Expired or unavailable' : formatClock(m.ms)}
+          {state === 'loading' ? 'Decrypting…' : state === 'error' ? 'Expired or unavailable' : `${formatClock(m.ms)}${once && !pb ? ' · listen once' : ''}`}
         </T>
       </View>
     </View>
