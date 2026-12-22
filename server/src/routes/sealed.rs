@@ -91,6 +91,14 @@ pub struct SealedReq {
     body: String,
     ttl: i64,
     devices: Vec<i32>,
+    /// Wake the recipient's offline devices with a content-free push. Senders mark
+    /// receipts, typing and syncs non-urgent so they never wake anyone. Default true.
+    #[serde(default = "yes")]
+    urgent: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Anonymous: queue a sealed message for `to`. Wrong key, no key and unknown user
@@ -143,6 +151,9 @@ pub async fn send_sealed(
         &targets,
         &envelope_frame(id, None, "message", &body, sent, expires).to_string(),
     );
+    if req.urgent {
+        crate::push::wake(&st, recipient, &targets);
+    }
     Ok(Json(
         json!({ "accepted": true, "id": id, "sent_at": ms(sent), "expires_at": ms(expires) }),
     ))

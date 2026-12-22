@@ -45,6 +45,14 @@ async fn server_full(
     proxies: Vec<std::net::IpAddr>,
     gifs: Option<sky_server::routes::gifs::Gifs>,
 ) -> Srv {
+    server_push(proxies, gifs, sky_server::push::Push::none()).await
+}
+
+async fn server_push(
+    proxies: Vec<std::net::IpAddr>,
+    gifs: Option<sky_server::routes::gifs::Gifs>,
+    push: sky_server::push::Push,
+) -> Srv {
     let owner = PgPoolOptions::new()
         .max_connections(1)
         .connect(&owner_url())
@@ -59,11 +67,12 @@ async fn server_full(
         .unwrap();
     let mut secret = [0u8; 32];
     OsRng.fill_bytes(&mut secret);
-    let state = AppState::with_all(
+    let state = AppState::with_push(
         db.clone(),
         secret,
         sky_server::sealed::Issuer::ephemeral(),
         gifs,
+        push,
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -2984,5 +2993,600 @@ async fn auto_delete_after_inactivity_is_opt_in_private_and_enforced() {
         srv.get("/v1/me", &b.access).await.0,
         200,
         "others untouched"
+    );
+}
+
+// ------------------------------------------------------------ push and Remote Vibe
+
+/// One request a mock push provider received.
+#[derive(Clone, Debug)]
+struct PushRec {
+    path: String,
+    headers: std::collections::HashMap<String, String>,
+    body: Value,
+}
+type PushLog = std::sync::Arc<std::sync::Mutex<Vec<PushRec>>>;
+
+fn pem(kind: &str, der: &[u8]) -> String {
+    use base64::Engine;
+    let b = base64::engine::general_purpose::STANDARD.encode(der);
+    let lines: Vec<&str> = b
+        .as_bytes()
+        .chunks(64)
+        .map(|c| std::str::from_utf8(c).unwrap())
+        .collect();
+    format!(
+        "-----BEGIN {kind}-----\n{}\n-----END {kind}-----\n",
+        lines.join("\n")
+    )
+}
+
+/// Throwaway provider keys, made at run time (never in git).
+struct TestKeys {
+    rsa_pem: String,
+    rsa_public_der: Vec<u8>,
+    ec_pem: String,
+    ec_public: Vec<u8>,
+}
+
+fn test_keys() -> TestKeys {
+    use aws_lc_rs::encoding::AsDer;
+    use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+    let rsa = aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).unwrap();
+    let rsa_der = AsDer::<aws_lc_rs::encoding::Pkcs8V1Der>::as_der(&rsa).unwrap();
+    let ec_doc = EcdsaKeyPair::generate_pkcs8(
+        &ECDSA_P256_SHA256_FIXED_SIGNING,
+        &aws_lc_rs::rand::SystemRandom::new(),
+    )
+    .unwrap();
+    let ec = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, ec_doc.as_ref()).unwrap();
+    let kind = ["PRIVATE", "KEY"].join(" ");
+    TestKeys {
+        rsa_pem: pem(&kind, rsa_der.as_ref()),
+        rsa_public_der: rsa.public_key().as_ref().to_vec(),
+        ec_pem: pem(&kind, ec_doc.as_ref()),
+        ec_public: ec.public_key().as_ref().to_vec(),
+    }
+}
+
+/// A fake Google OAuth + FCM + APNs on one port. Tokens named `gone-…` (FCM) or
+/// starting `dead` (APNs) are reported unregistered.
+async fn mock_push() -> (String, PushLog) {
+    use axum::body::Bytes;
+    use axum::http::HeaderMap;
+    use axum::routing::post;
+    let log: PushLog = Default::default();
+    let rec = |log: PushLog| {
+        move |uri: axum::http::Uri, headers: HeaderMap, body: Bytes| {
+            let log = log.clone();
+            async move {
+                let body: Value = serde_json::from_slice(&body)
+                    .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&body).into()));
+                let headers = headers
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_owned()))
+                    .collect();
+                let path = uri.path().to_owned();
+                log.lock().unwrap().push(PushRec {
+                    path: path.clone(),
+                    headers,
+                    body: body.clone(),
+                });
+                let gone = body.to_string().contains("gone-") || path.contains("/3/device/dead");
+                if path == "/token" {
+                    (
+                        StatusCode::OK,
+                        json!({ "access_token": "mock-access", "expires_in": 3600 }).to_string(),
+                    )
+                } else if gone && path.starts_with("/3/") {
+                    (
+                        StatusCode::GONE,
+                        json!({ "reason": "Unregistered" }).to_string(),
+                    )
+                } else if gone {
+                    (StatusCode::NOT_FOUND, json!({ "error": { "status": "NOT_FOUND", "details": [{ "errorCode": "UNREGISTERED" }] } }).to_string())
+                } else {
+                    (StatusCode::OK, "{}".to_owned())
+                }
+            }
+        }
+    };
+    let app = axum::Router::new()
+        .route("/token", post(rec(log.clone())))
+        .route("/v1/projects/{p}/{m}", post(rec(log.clone())))
+        .route("/3/device/{t}", post(rec(log.clone())));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (host, log)
+}
+
+async fn push_server() -> (Srv, PushLog, TestKeys) {
+    let (host, log) = mock_push().await;
+    let keys = test_keys();
+    let sa = json!({
+        "project_id": "sky-test",
+        "client_email": "push@sky-test.iam.example",
+        "private_key": keys.rsa_pem,
+        "token_uri": format!("{host}/token"),
+    });
+    let fcm =
+        sky_server::push::Fcm::from_service_account(&sa.to_string(), Some(host.clone())).unwrap();
+    let apns = sky_server::push::Apns::new(
+        &keys.ec_pem,
+        "KEYID12345".into(),
+        "TEAM123456".into(),
+        "app.sky.test".into(),
+        host,
+    )
+    .unwrap();
+    let srv = server_push(
+        vec![],
+        None,
+        sky_server::push::Push::new(Some(fcm), Some(apns)),
+    )
+    .await;
+    (srv, log, keys)
+}
+
+/// Wait for the mock to have received a request matching `pred` (pushes are sent in the
+/// background), or for `ms` to pass.
+async fn wait_push(log: &PushLog, ms: u64, pred: impl Fn(&PushRec) -> bool) -> Vec<PushRec> {
+    for _ in 0..ms / 50 {
+        let got: Vec<PushRec> = log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| pred(r))
+            .cloned()
+            .collect();
+        if !got.is_empty() {
+            return got;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    vec![]
+}
+
+fn open_push(key: &[u8; 32], sealed: &str) -> Value {
+    use crypto_secretbox::aead::{Aead, KeyInit};
+    let raw = unb64(sealed);
+    let nonce: [u8; 24] = raw[..24].try_into().unwrap();
+    let pt = crypto_secretbox::XSalsa20Poly1305::new(key.into())
+        .decrypt(&crypto_secretbox::Nonce::from(nonce), &raw[24..])
+        .expect("payload opens with the device key");
+    serde_json::from_slice(&pt).unwrap()
+}
+
+async fn register_push(srv: &Srv, u: &User, platform: &str, token: &str, key: &[u8; 32]) -> Value {
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/devices/me/push",
+            Some(&u.access),
+            Some(json!({ "platform": platform, "token": token, "key": b64(key) })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    v
+}
+
+#[tokio::test]
+async fn message_wake_pushes_are_encrypted_content_free_and_coalesced() {
+    let (srv, log, keys) = push_server().await;
+    let (a, b) = pair(&srv).await;
+    let key = [9u8; 32];
+    let token = format!("fcm-{}", b.name);
+    assert_eq!(
+        register_push(&srv, &b, "fcm", &token, &key).await["delivering"],
+        true
+    );
+    for (bad, why) in [
+        (
+            json!({ "platform": "gcm", "token": "abcdefgh", "key": b64(&key) }),
+            "platform",
+        ),
+        (
+            json!({ "platform": "fcm", "token": "short", "key": b64(&key) }),
+            "token",
+        ),
+        (
+            json!({ "platform": "fcm", "token": "has space in it", "key": b64(&key) }),
+            "token",
+        ),
+        (
+            json!({ "platform": "fcm", "token": "abcdefgh", "key": b64(&[1u8; 16]) }),
+            "key",
+        ),
+    ] {
+        assert_eq!(
+            srv.call("PUT", "/v1/devices/me/push", Some(&b.access), Some(bad))
+                .await
+                .0,
+            400,
+            "{why}"
+        );
+    }
+
+    // B has no socket: a message wakes B's phone.
+    assert_eq!(
+        send(&srv, &a, &b.name, "message", b"secret words", 3600)
+            .await
+            .0,
+        200
+    );
+    let mine =
+        |r: &PushRec| r.path.contains("messages:send") && r.body.to_string().contains(&token);
+    let got = wait_push(&log, 3000, mine).await;
+    assert_eq!(got.len(), 1);
+    let m = &got[0].body["message"];
+    assert_eq!(m["android"]["priority"], "HIGH");
+    assert_eq!(got[0].headers["authorization"], "Bearer mock-access");
+    // Outside the box: only the token and ciphertext. Inside: "something is waiting".
+    let outer = got[0].body.to_string();
+    assert!(
+        !outer.contains(&a.name) && !outer.contains("secret"),
+        "{outer}"
+    );
+    assert_eq!(
+        open_push(&key, m["data"]["c"].as_str().unwrap()),
+        json!({ "t": "msg" })
+    );
+
+    // Google's token request was a real RS256 assertion for the messaging scope.
+    let oauth = wait_push(&log, 100, |r| r.path == "/token").await;
+    let form = oauth[0].body.as_str().unwrap().to_owned();
+    let jwt = form.split("assertion=").nth(1).unwrap();
+    let mut val = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::RS256);
+    val.set_audience(&[oauth[0]
+        .headers
+        .get("host")
+        .map(|h| format!("http://{h}/token"))
+        .unwrap()]);
+    let claims = jsonwebtoken::decode::<Value>(
+        jwt,
+        &jsonwebtoken::DecodingKey::from_rsa_der(&keys.rsa_public_der),
+        &val,
+    )
+    .expect("valid RS256 assertion")
+    .claims;
+    assert_eq!(
+        claims["scope"],
+        "https://www.googleapis.com/auth/firebase.messaging"
+    );
+
+    // A burst wakes once; receipts and non-urgent sends never wake.
+    send(&srv, &a, &b.name, "message", b"again", 3600).await;
+    send(&srv, &a, &b.name, "receipt", b"r", 3600).await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert_eq!(
+        log.lock().unwrap().iter().filter(|r| mine(r)).count(),
+        1,
+        "coalesced"
+    );
+
+    // An unregistered token is forgotten.
+    let gone = format!("gone-{}", a.name);
+    register_push(&srv, &a, "fcm", &gone, &key).await;
+    send(&srv, &b, &a.name, "message", b"x", 3600).await;
+    assert!(
+        !wait_push(&log, 3000, |r| r.body.to_string().contains(&gone))
+            .await
+            .is_empty()
+    );
+    let mut cleared = false;
+    for _ in 0..40 {
+        let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+        let t: Option<String> = sqlx::query_scalar(
+            "SELECT d.push_token FROM devices d JOIN accounts x ON x.id = d.account_id WHERE x.username = $1",
+        )
+        .bind(&a.name)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        if t.is_none() {
+            cleared = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(cleared, "gone token deleted");
+
+    // Taking the token off: no more pushes.
+    assert_eq!(
+        srv.call("DELETE", "/v1/devices/me/push", Some(&b.access), None)
+            .await
+            .0,
+        200
+    );
+}
+
+async fn vibe(srv: &Srv, from: &User, to: &str, pattern: &str) -> (StatusCode, Value) {
+    srv.post(
+        "/v1/vibes",
+        Some(&from.access),
+        json!({ "to": to, "pattern": pattern }),
+    )
+    .await
+}
+async fn vibe_grant(srv: &Srv, who: &User, peer: &str, allow: bool) {
+    let (s, v) = srv
+        .call(
+            "PUT",
+            &format!("/v1/vibes/grants/{peer}"),
+            Some(&who.access),
+            Some(json!({ "allow": allow })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+}
+async fn vibe_settings(srv: &Srv, who: &User, body: Value) -> (StatusCode, Value) {
+    srv.call("PUT", "/v1/vibes/settings", Some(&who.access), Some(body))
+        .await
+}
+
+#[tokio::test]
+async fn vibes_need_mutual_consent_and_respect_cooldowns_and_blocks() {
+    let (srv, log, _) = push_server().await;
+    let (a, b) = pair_bare(&srv).await;
+    let c = register(&srv, "vc").await;
+    let key = [5u8; 32];
+    let token = format!("fcm-{}", b.name);
+    register_push(&srv, &b, "fcm", &token, &key).await;
+
+    // Default: friends only, nobody picked. Then one side only. All refusals look alike.
+    let (s, v) = vibe(&srv, &a, &b.name, "single").await;
+    assert_eq!(
+        (s, v["error"].clone()),
+        (StatusCode::FORBIDDEN, json!("vibe_not_allowed"))
+    );
+    vibe_grant(&srv, &b, &a.name, true).await;
+    assert_eq!(
+        vibe(&srv, &a, &b.name, "single").await.0,
+        403,
+        "A hasn't picked B"
+    );
+    let (_, s_a) = srv.get("/v1/vibes/settings", &a.access).await;
+    assert_eq!(s_a["policy"], "friends");
+    assert_eq!(
+        s_a["people"][0],
+        json!({ "username": b.name, "picked": false, "they_allow": true })
+    );
+    vibe_grant(&srv, &a, &b.name, true).await;
+    assert_eq!(vibe(&srv, &a, &b.name, "tickle").await.0, 400);
+    assert_eq!(
+        vibe(&srv, &a, &c.name, "single").await.0,
+        403,
+        "not a connection"
+    );
+
+    // Allowed both ways: sent, pushed encrypted, with a one-time delivery token.
+    let (s, v) = vibe(&srv, &a, &b.name, "heartbeat").await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["status"], "sent");
+    let id = v["id"].as_str().unwrap().to_owned();
+    let got = wait_push(&log, 3000, |r| r.body.to_string().contains(&token)).await;
+    assert_eq!(got.len(), 1);
+    assert!(
+        !got[0].body.to_string().contains(&a.name),
+        "no sender name outside the box"
+    );
+    let inner = open_push(&key, got[0].body["message"]["data"]["c"].as_str().unwrap());
+    assert_eq!(
+        (
+            inner["t"].clone(),
+            inner["from"].clone(),
+            inner["p"].clone(),
+            inner["id"].clone()
+        ),
+        (json!("vibe"), json!(a.name), json!("heartbeat"), json!(id))
+    );
+
+    // "Delivered to device" only after the phone confirms; a wrong token changes nothing.
+    let out_status =
+        || async { srv.get("/v1/vibes", &a.access).await.1["outgoing"][0]["status"].clone() };
+    assert_eq!(out_status().await, "sent");
+    assert_eq!(
+        srv.post("/v1/vibes/ack", None, json!({ "ack": b64(&[0u8; 32]) }))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(out_status().await, "sent");
+    assert_eq!(
+        srv.post("/v1/vibes/ack", None, json!({ "ack": inner["ack"] }))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(out_status().await, "delivered");
+
+    // Cooldown (the recipient's, default 60 s) and a clear retry time.
+    let (s, v) = vibe(&srv, &a, &b.name, "single").await;
+    assert_eq!(s, 429, "{v}");
+    // B's view: incoming from A.
+    let (_, l) = srv.get("/v1/vibes", &b.access).await;
+    assert_eq!(l["incoming"][0]["from"], json!(a.name));
+    assert_eq!(l["outgoing"], json!([]));
+
+    // B can open it up to all connections without picking; A still needs A's own say.
+    vibe_grant(&srv, &b, &a.name, false).await;
+    assert_eq!(
+        vibe_settings(&srv, &b, json!({ "policy": "everyone", "cooldown_s": 10 }))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        vibe_settings(&srv, &b, json!({ "cooldown_s": 7 })).await.0,
+        400
+    );
+    assert_eq!(
+        vibe_settings(&srv, &b, json!({ "policy": "all" })).await.0,
+        400
+    );
+    clear_vibes(&srv, &a).await;
+    assert_eq!(vibe(&srv, &a, &b.name, "double").await.0, 200, "everyone");
+    clear_vibes(&srv, &a).await;
+    assert_eq!(
+        vibe(&srv, &b, &a.name, "double").await.0,
+        200,
+        "A picked B, B allows A"
+    );
+    vibe_grant(&srv, &a, &b.name, false).await;
+    clear_vibes(&srv, &a).await;
+    assert_eq!(
+        vibe(&srv, &b, &a.name, "double").await.0,
+        403,
+        "A took it back"
+    );
+    assert_eq!(
+        vibe(&srv, &a, &b.name, "double").await.0,
+        403,
+        "mutual: A's side counts for A too"
+    );
+    vibe_grant(&srv, &a, &b.name, true).await;
+
+    // Repeat limit per pair per hour (cooldown aside).
+    clear_vibes(&srv, &a).await;
+    {
+        let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+        for _ in 0..20 {
+            sqlx::query(
+                "INSERT INTO vibes (id, sender, recipient, pattern, ack_hash, created_at)
+                 SELECT gen_random_uuid(), s.id, r.id, 'single', sha256(gen_random_uuid()::text::bytea), now() - interval '30 minutes'
+                   FROM accounts s, accounts r WHERE s.username = $1 AND r.username = $2",
+            )
+            .bind(&a.name)
+            .bind(&b.name)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(
+        vibe(&srv, &a, &b.name, "single").await.0,
+        429,
+        "20 an hour per pair"
+    );
+    clear_vibes(&srv, &a).await;
+
+    // The burst guard: 10 attempts a minute per sender, refusals included. Then B sends.
+    let mut tripped = false;
+    for _ in 0..11 {
+        clear_vibes(&srv, &a).await; // so only the burst guard can refuse
+        if vibe(&srv, &a, &b.name, "single").await.0 == 429 {
+            tripped = true;
+            break;
+        }
+    }
+    assert!(tripped, "burst guard");
+    // Nobody: off completely.
+    vibe_settings(&srv, &a, json!({ "policy": "nobody" })).await;
+    assert_eq!(vibe(&srv, &b, &a.name, "single").await.0, 403);
+    vibe_settings(&srv, &a, json!({ "policy": "friends" })).await;
+    assert_eq!(vibe(&srv, &b, &a.name, "single").await.0, 200);
+
+    // A block ends it, and the grants with the connection.
+    clear_vibes(&srv, &a).await;
+    let (s, _) = srv
+        .post("/v1/blocks", Some(&b.access), json!({ "username": a.name }))
+        .await;
+    assert_eq!(s, 200);
+    assert_eq!(vibe(&srv, &b, &a.name, "single").await.0, 403);
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM vibe_grants g JOIN accounts x ON x.id IN (g.owner, g.peer) WHERE x.username = $1",
+    )
+    .bind(&a.name)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(n, 0, "grants gone with the connection");
+}
+
+/// Forget this test's VIBEs (by one of its accounts), leaving other tests' alone.
+async fn clear_vibes(srv: &Srv, who: &User) {
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    sqlx::query(
+        "DELETE FROM vibes v USING accounts x
+          WHERE x.username = $1 AND x.id IN (v.sender, v.recipient)",
+    )
+    .bind(&who.name)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn apns_vibe_alert_is_generic_and_signed_and_tokens_follow_devices() {
+    let (srv, log, keys) = push_server().await;
+    let (a, b) = pair_bare(&srv).await;
+    vibe_settings(&srv, &b, json!({ "policy": "everyone" })).await;
+    vibe_settings(&srv, &a, json!({ "policy": "everyone" })).await;
+    let key = [3u8; 32];
+    let token = "ab12".repeat(16);
+    register_push(&srv, &b, "apns", &token, &key).await;
+    assert_eq!(vibe(&srv, &a, &b.name, "long").await.0, 200);
+    let got = wait_push(&log, 3000, |r| r.path == format!("/3/device/{token}")).await;
+    assert_eq!(got.len(), 1);
+    let r = &got[0];
+    assert_eq!(r.headers["apns-topic"], "app.sky.test");
+    assert_eq!(r.headers["apns-push-type"], "alert");
+    assert_eq!(r.headers["apns-priority"], "10");
+    assert_eq!(
+        r.body["aps"]["alert"],
+        json!({ "title": "SKY", "body": "New VIBE" })
+    );
+    assert_eq!(r.body["aps"]["sound"], "default");
+    assert!(
+        !r.body.to_string().contains(&a.name),
+        "no sender name in the alert"
+    );
+    assert_eq!(
+        open_push(&key, r.body["c"].as_str().unwrap())["from"],
+        json!(a.name)
+    );
+    let jwt = r.headers["authorization"].strip_prefix("Bearer ").unwrap();
+    let head = jsonwebtoken::decode_header(jwt).unwrap();
+    assert_eq!(head.kid.as_deref(), Some("KEYID12345"));
+    let mut val = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::ES256);
+    val.required_spec_claims.clear();
+    val.validate_exp = false;
+    let c = jsonwebtoken::decode::<Value>(
+        jwt,
+        &jsonwebtoken::DecodingKey::from_ec_der(&keys.ec_public),
+        &val,
+    )
+    .expect("valid ES256 provider token")
+    .claims;
+    assert_eq!(c["iss"], "TEAM123456");
+
+    // The same token registered by another account's device moves there.
+    register_push(&srv, &a, "apns", &token, &key).await;
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    let owners: Vec<String> = sqlx::query_scalar(
+        "SELECT x.username FROM devices d JOIN accounts x ON x.id = d.account_id WHERE d.push_token = $1",
+    )
+    .bind(&token)
+    .fetch_all(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(owners, vec![a.name.clone()]);
+
+    // A dead APNs token is forgotten too.
+    let dead = format!("dead{}", "0".repeat(60));
+    register_push(&srv, &b, "apns", &dead, &key).await;
+    clear_vibes(&srv, &a).await;
+    vibe(&srv, &a, &b.name, "single").await;
+    assert!(
+        !wait_push(&log, 3000, |r| r.path.contains(&dead))
+            .await
+            .is_empty()
     );
 }

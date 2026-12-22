@@ -520,7 +520,8 @@ pub async fn recover(
         revoke_session(&mut tx, *s, "recovered").await?;
     }
     sqlx::query(
-        "UPDATE devices SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL",
+        "UPDATE devices SET revoked_at = now(), push_platform = NULL, push_token = NULL, push_key = NULL
+          WHERE account_id = $1 AND revoked_at IS NULL",
     )
     .bind(account)
     .execute(&mut *tx)

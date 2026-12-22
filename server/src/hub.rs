@@ -86,6 +86,13 @@ impl Hub {
         any
     }
 
+    /// Whether this device has a live socket (used only to skip a wake push).
+    pub fn device_online(&self, account: Uuid, device: Uuid) -> bool {
+        self.lock()
+            .get(&account)
+            .is_some_and(|l| l.iter().any(|c| c.device == device))
+    }
+
     pub fn online(&self, account: Uuid) -> bool {
         self.lock().get(&account).is_some_and(|l| !l.is_empty())
     }

@@ -84,7 +84,8 @@ pub async fn revoke_device(
     reason: &str,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     sqlx::query(
-        "UPDATE devices SET revoked_at = coalesce(revoked_at, now()), revoke_reason = coalesce(revoke_reason, $2) WHERE id = $1",
+        "UPDATE devices SET revoked_at = coalesce(revoked_at, now()), revoke_reason = coalesce(revoke_reason, $2),
+                push_platform = NULL, push_token = NULL, push_key = NULL WHERE id = $1",
     )
     .bind(device)
     .bind(reason)

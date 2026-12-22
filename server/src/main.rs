@@ -19,6 +19,13 @@
 //!                          with the sender visible.
 //!   SKY_GIPHY_KEY          optional; GIPHY API key for GIF search (proxied, ADR-020).
 //!                          Without it, GIF search answers 503 gifs_not_configured.
+//!   SKY_FCM_SERVICE_ACCOUNT  optional; path to a Firebase service-account JSON file
+//!                          (Android push). Keep it out of git; readable by the server only.
+//!   SKY_APNS_KEY_FILE, SKY_APNS_KEY_ID, SKY_APNS_TEAM_ID, SKY_APNS_TOPIC
+//!                          optional; Apple push (.p8 key file, its id, team id, app bundle id).
+//!   SKY_APNS_SANDBOX       "1" for development builds (api.sandbox.push.apple.com)
+//!                          Without a provider, nothing is pushed: open apps still get
+//!                          everything over their socket.
 //!   RUST_LOG               tracing filter, default "info"
 //!
 //! `sky-server sealed-keys` prints a new trust root and server certificate and exits.
@@ -108,7 +115,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .filter(|k| !k.is_empty())
         .map(sky_server::routes::gifs::Gifs::giphy);
-    let state = AppState::with_all(db, secret, issuer, gifs);
+    let fcm = match std::env::var("SKY_FCM_SERVICE_ACCOUNT") {
+        Ok(path) if !path.is_empty() => Some(sky_server::push::Fcm::from_service_account(
+            &std::fs::read_to_string(&path)?,
+            None,
+        )?),
+        _ => None,
+    };
+    let apns = match std::env::var("SKY_APNS_KEY_FILE") {
+        Ok(path) if !path.is_empty() => {
+            let var = |k: &str| {
+                std::env::var(k).map_err(|_| format!("{k} is needed with SKY_APNS_KEY_FILE"))
+            };
+            let base = if std::env::var("SKY_APNS_SANDBOX").as_deref() == Ok("1") {
+                "https://api.sandbox.push.apple.com"
+            } else {
+                "https://api.push.apple.com"
+            };
+            Some(sky_server::push::Apns::new(
+                &std::fs::read_to_string(&path)?,
+                var("SKY_APNS_KEY_ID")?,
+                var("SKY_APNS_TEAM_ID")?,
+                var("SKY_APNS_TOPIC")?,
+                base.into(),
+            )?)
+        }
+        _ => None,
+    };
+    tracing::info!(fcm = fcm.is_some(), apns = apns.is_some(), "push providers");
+    let state = AppState::with_push(
+        db,
+        secret,
+        issuer,
+        gifs,
+        sky_server::push::Push::new(fcm, apns),
+    );
     let bind: SocketAddr = std::env::var("SKY_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()?;

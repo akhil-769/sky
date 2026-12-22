@@ -6,6 +6,7 @@ mod profile;
 mod sealed;
 mod signal;
 mod social;
+mod vibes;
 mod ws;
 
 use axum::Router;
@@ -117,6 +118,18 @@ fn small() -> Router<Shared> {
         .route("/v1/gifs", get(gifs::search))
         .route("/v1/gifs/media", get(gifs::media))
         .route("/v1/ws", get(ws::upgrade))
+        // push and Remote Vibe
+        .route(
+            "/v1/devices/me/push",
+            put(vibes::put_push).delete(vibes::delete_push),
+        )
+        .route("/v1/vibes", get(vibes::list).post(vibes::send))
+        .route("/v1/vibes/ack", post(vibes::ack))
+        .route(
+            "/v1/vibes/settings",
+            get(vibes::get_settings).put(vibes::put_settings),
+        )
+        .route("/v1/vibes/grants/{username}", put(vibes::put_grant))
 }
 
 /// Account row with only the fields a profile response can contain.

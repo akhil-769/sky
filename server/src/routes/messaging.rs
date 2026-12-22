@@ -102,6 +102,14 @@ pub struct SendReq {
     /// The recipient's Signal device ids the body was encrypted for. Must match their
     /// live devices, or the send is refused with `device_mismatch` and the list.
     devices: Vec<i32>,
+    /// Wake the recipient's offline devices with a content-free push. Senders mark
+    /// receipts, typing and syncs non-urgent so they never wake anyone. Default true.
+    #[serde(default = "yes")]
+    urgent: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// An account's live Signal devices as (Signal device id, device uuid), leaving out
@@ -238,6 +246,9 @@ pub async fn send(
         &targets,
         &envelope_frame(id, Some(&from), &req.kind, &body, sent, expires).to_string(),
     );
+    if req.urgent && req.kind == "message" && !to_self {
+        crate::push::wake(&st, peer, &targets);
+    }
     Ok(Json(
         json!({ "accepted": true, "id": id, "sent_at": ms(sent), "expires_at": ms(expires) }),
     ))

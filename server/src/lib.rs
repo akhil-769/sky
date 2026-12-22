@@ -11,6 +11,7 @@ pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod hub;
+pub mod push;
 pub mod ratelimit;
 pub mod routes;
 pub mod sealed;
@@ -38,6 +39,8 @@ pub struct AppState {
     pub sealed: sealed::Issuer,
     /// GIF provider proxy; None when no provider key is configured.
     pub gifs: Option<routes::gifs::Gifs>,
+    /// Push providers (FCM, APNs); none configured means no pushes are sent.
+    pub push: push::Push,
     /// Bytes of unexpired attachments one account may hold (tests lower it).
     pub blob_quota: std::sync::atomic::AtomicI64,
 }
@@ -58,8 +61,19 @@ impl AppState {
         sealed: sealed::Issuer,
         gifs: Option<routes::gifs::Gifs>,
     ) -> Shared {
+        Self::with_push(db, secret, sealed, gifs, push::Push::none())
+    }
+
+    pub fn with_push(
+        db: PgPool,
+        secret: [u8; 32],
+        sealed: sealed::Issuer,
+        gifs: Option<routes::gifs::Gifs>,
+        push: push::Push,
+    ) -> Shared {
         Arc::new(AppState {
             gifs,
+            push,
             blob_quota: std::sync::atomic::AtomicI64::new(routes::messaging::BLOB_QUOTA),
             db,
             secret,
@@ -201,6 +215,9 @@ pub async fn sweep(db: &PgPool) -> Result<(), sqlx::Error> {
         .await?;
     // Expired ciphertext is deleted even if it was never delivered.
     sqlx::query("DELETE FROM envelopes WHERE expires_at <= now()")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM vibes WHERE created_at < now() - interval '1 day'")
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM blobs WHERE expires_at <= now()")

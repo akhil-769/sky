@@ -235,7 +235,14 @@ pub async fn remove_connection(
     .bind(peer)
     .execute(&mut *tx)
     .await?;
-    // Ghost Mode grants only exist between connections.
+    // Ghost Mode and Vibe grants only exist between connections.
+    sqlx::query(
+        "DELETE FROM vibe_grants WHERE (owner = $1 AND peer = $2) OR (owner = $2 AND peer = $1)",
+    )
+    .bind(me.account)
+    .bind(peer)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "DELETE FROM ghost_grants WHERE (owner = $1 AND peer = $2) OR (owner = $2 AND peer = $1)",
     )
@@ -272,7 +279,14 @@ pub async fn block(
     .bind(other)
     .execute(&mut *tx)
     .await?;
-    // Ghost Mode grants only exist between connections.
+    // Ghost Mode and Vibe grants only exist between connections.
+    sqlx::query(
+        "DELETE FROM vibe_grants WHERE (owner = $1 AND peer = $2) OR (owner = $2 AND peer = $1)",
+    )
+    .bind(me.account)
+    .bind(other)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "DELETE FROM ghost_grants WHERE (owner = $1 AND peer = $2) OR (owner = $2 AND peer = $1)",
     )
