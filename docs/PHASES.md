@@ -11,10 +11,39 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | Done |
 | 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | Done, reviewed (+ reactions and polls) |
 | 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | Done |
-| 8 | Remote Vibe: FCM/APNs push, channels, consent & cooldown on the server | **Done: awaiting review** |
-| 9 | Groups: MLS, invites, roles, group safety | |
+| 8 | Remote Vibe: FCM/APNs push, channels, consent & cooldown on the server | Done |
+| 9 | Groups: MLS (OpenMLS), invites, links & QR, roles, approval, group safety | **Done: awaiting review** |
 | 10 | Key transparency, backend hardening | |
 | 11 | Testing & release: MASTG/MobSF, pen test, independent crypto audit, bug bounty | |
+
+## Phase 9 (Groups on MLS)
+
+| Deliverable | Where |
+|---|---|
+| MLS core: OpenMLS 0.9.2 behind a small JSON op API, own state export, C ABI and JNI | `native/sky-mls` (ADR-023) |
+| Android module: built with cargo-ndk in Gradle, checked in the APK by CI; iOS written, untested | `modules/sky-mls` |
+| Delivery service: key packages (bound, once each, last resort), roster, one commit per epoch, current-epoch messages, per-device queues | `server/src/routes/groups.rs`, migration 0011 |
+| Removed members and revoked devices lose access in the same transaction; any member commits a pending removal | `groups.rs`, `devices.rs`, `features/groups/engine.ts` |
+| Roles (admin/member, last-admin rule, auto-promotion), invites (friends; strangers opt-in), links with expiry, use limits, QR and revocation, admin approval | `groups.rs`, `(app)/group/[id].tsx`, `(app)/join/[t].tsx` |
+| Group safety: block group, report group with chosen messages, rate limits, blocks apply to invites | `groups.rs`, `(app)/group/[id].tsx` |
+| Group chats: create (name, description, timer, approval), text, stickers, polls, reactions, edits and deletes (sender only), mute, themes | `(app)/new-group.tsx`, `GroupProvider.tsx`, `chat/[id].tsx` |
+| Ghost-member warning: commit adds checked against the roster | `engine.ts` (`verifyAdds`) |
+| Decision record: MLS evaluation, Signal kept for 1:1, trust model, audit exceptions | `docs/security/DECISIONS.md` ADR-023, threat model §5i |
+
+### Not done / not verified (Phase 9)
+- **Not on phones yet:** groups are tested with real MLS on the server, in the core and in
+  CI's JVM bridge test, and the app logic against a fake core. Not yet on two physical phones.
+- **iOS MLS module is untested** (never built).
+- **Not in groups yet:** photos, voice notes, files and GIFs (these need per-group media
+  keys); group pictures; read receipts and typing (off in groups on purpose for now).
+- **Crash desync:** a crash between posting a commit and saving state can leave a device
+  behind; recovery is leave and rejoin.
+- **Pushes for groups** wake the app but carry no group name.
+- **Group senders aren't sealed**, and the roster is the server's word (key transparency
+  is Phase 10).
+- **Elevation in the groups routes** is broad; access rests on explicit membership checks
+  (threat model §5i).
+- **Reporting** for 1:1 chats still shows a description only.
 
 ## Phase 8 (Remote VIBE and push)
 

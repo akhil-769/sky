@@ -198,6 +198,32 @@ check for receipts and typing, and the Close Circle check for "active".
 | Wake pushes as a timing side channel | Only for new messages, only to offline devices, at most every 30 s per device, same shape as every other push. |
 | The confirmation leaks the IP address around Tor | Sent only after Network Protection is applied in the handler, or not at all. |
 
+## 5i. Phase 9 controls (groups, MLS)
+
+| Threat | Control |
+|---|---|
+| The server reads group messages or the group's name | MLS (OpenMLS, ADR-023); the name and description travel inside the group. Link previews are sealed with a key that is only in the link. |
+| A removed member or a revoked device keeps reading | Queued messages deleted and delivery stopped in the same transaction; the next commit changes the keys. Any member online commits a pending removal. |
+| The server, or a malicious member, adds a hidden reader ("ghost member") | Delivery is limited to roster accounts. Clients check every commit's adds against the roster and warn in the chat. The server can still lie about the roster itself; key transparency (Phase 10) is the planned fix. |
+| Someone else's device joins with a stolen key package or welcome | Key packages are bound to the uploading device and its pinned signature key; the core checks identities and suites; a welcome only opens for its intended key package (tested). |
+| Spam groups and invite floods | Invites from strangers off by default; blocks; group blocks; 10 groups an hour, 30 a day; link expiry, use limits and revocation; optional admin approval. |
+| Abuse in a group goes unreported | Report group, with only the messages the reporter picks; leave and block in one step. |
+| Desync after a crash between posting a commit and saving state | The commit is saved before it is posted and confirmed after. A crash in between can still leave this device behind; it recovers by leaving and rejoining (tracked gap). |
+
+**Database elevation (`sky.system`)** is used widely in the groups routes (27 call
+sites in `routes/groups.rs`). Group data crosses accounts by nature: queuing deliveries to
+other members' devices, claiming another device's key package, resolving a link before
+joining, checking invites against blocks. Each handler first opens its transaction as
+the caller and checks membership or the admin role explicitly (`require_member`,
+`require_admin`), and only then elevates. So for groups, row-level security is mostly
+not the second layer it is elsewhere: correctness rests on those checks and on the
+integration tests. Narrower policies or security-definer functions are a Phase 10
+hardening item.
+
+**What the server sees in groups:** who is in which group and their roles; device counts;
+who posts to which group and when (group senders are not sealed); message sizes, padded
+to 256 bytes; and commit timing. It never sees content, names, descriptions or keys.
+
 ## 6. Known gaps (tracked)
 - **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
   never compiled. Android is built in CI; neither has run on a physical phone yet.
@@ -213,7 +239,12 @@ check for receipts and typing, and the Close Circle check for "active".
 - **Sealed-sender keys:** the trust root's private key must stay offline. Whoever holds
   it (or the server's certificate key) can mint certificates. These only label who sent
   a message: the inner Signal session still authenticates the sender's identity key.
-- No reporting flow for real messages yet.
+- Reporting exists for groups (Phase 9); 1:1 chats still show a description only.
+- **Group senders aren't sealed:** the server knows who posts to which group and when.
+- **Group crash desync:** a crash between posting a commit and saving state can leave a
+  device behind; it has to leave and rejoin.
+- **Ghost members:** clients warn, but the roster itself is the server's word until key
+  transparency (Phase 10).
 - **Screenshot alerts are best effort:** not on Android before 14 (it would need storage
   access), and a modified client can skip them. FLAG_SECURE covers the photo viewer,
   locked chats, the Vault and the lock screen.

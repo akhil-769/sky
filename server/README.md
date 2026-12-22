@@ -1,4 +1,4 @@
-# sky-server — identity and relay (Phases 2–3)
+# sky-server — identity, relay, push and MLS delivery (Phases 2–9)
 
 Rust (axum + sqlx) over PostgreSQL. It handles accounts, device keys, sessions,
 usernames, the directory, connection requests, QR tokens, pairing codes, blocks,
@@ -82,6 +82,24 @@ POST   /v1/blobs?to=&ttl= ; GET /v1/blobs/{id}   encrypted attachments ≤ 2 MiB
 PUT    /v1/ghost/{username}          {receipts, typing, active} that I grant them
 GET    /v1/active                    connections online now who put me in Close Circle
 GET    /v1/ws                        WebSocket; first frame {"type":"auth","token":…}
+
+# Groups (Phase 9, MLS delivery service; see ADR-023)
+PUT    /v1/mls/key-packages          ≤ 100 one-time + 1 last resort, bound to this device
+GET    /v1/mls/key-packages/count
+GET|PUT /v1/groups/settings          {from_strangers}
+POST   /v1/groups ; GET /v1/groups ; GET|PATCH /v1/groups/{id}
+POST   /v1/groups/{id}/invites ; DELETE /v1/groups/{id}/invites/{username}
+POST   /v1/group-invites/{id}/accept ; DELETE /v1/group-invites/{id}
+POST   /v1/groups/{id}/links ; DELETE /v1/groups/{id}/links/{link}
+POST   /v1/group-links/resolve ; POST /v1/group-links/join
+POST   /v1/groups/{id}/requests/{u}/approve ; DELETE /v1/groups/{id}/requests/{u}
+PUT|DELETE /v1/groups/{id}/members/{u}   role / remove (admin, or yourself)
+POST   /v1/groups/{id}/leave ; POST /v1/groups/{id}/block
+POST   /v1/groups/{id}/key-packages  claim for devices that aren't leaves yet
+POST   /v1/groups/{id}/commit        {epoch, commit, welcome?, adds, removes}; first per epoch wins
+POST   /v1/groups/{id}/messages      MLS application message for the current epoch
+GET    /v1/groups/inbox ; POST /v1/groups/ack
+POST   /v1/reports                   group or account, with evidence the reporter chose
 ```
 
 ### Ghost Mode on the server
@@ -110,3 +128,7 @@ GET    /v1/ws                        WebSocket; first frame {"type":"auth","toke
 | blobs | 60 uploads / hour / account; ≤ 2 MiB |
 | typing | 60 / min / account |
 | WebSocket frames | ≤ 16 KiB; auth within 10 s; session re-checked every 60 s |
+| groups | 10 new / hour, 30 / day, 300 per account; 256 members |
+| group invites, links, joins | 60 invites / hour; 20 links / hour and 20 live per group; 20 joins / hour; 60 link look-ups / hour |
+| group messages | 120 / min / account; ≤ 64 KiB; commits ≤ 128 KiB; expire with the group timer (handshakes after 7 days) |
+| MLS key packages | 30 uploads / hour / device; 60 claims / hour / account |

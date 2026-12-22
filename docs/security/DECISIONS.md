@@ -503,3 +503,112 @@ enforced by the server.
 
 **Not yet verified:** real delivery through Google and Apple to a physical phone. That
 needs a Firebase project, an APNs key and devices.
+
+## ADR-023 — Groups on MLS (OpenMLS); 1:1 stays on Signal
+**Decision (Phase 9):** group chats use MLS (RFC 9420) through **OpenMLS 0.9.2** (pinned
+`=0.9.2`), wrapped in SKY's own Rust crate `native/sky-mls`. 1:1 chats stay on Signal.
+SKY writes no cryptography of its own here: the crate only drives OpenMLS and stores its
+state.
+
+**Libraries considered:**
+
+| Library | Status | Verdict |
+|---|---|---|
+| OpenMLS (Rust) | Maintained (Phoenix R&D, Cryspen). Security audit by SRLabs, funded by the Sovereign Tech Agency: 8 findings, 1 high, all addressed. Wire's core-crypto is built on it | **Chosen.** 0.9.2 is the latest stable release; 0.10 is still a release candidate |
+| mls-rs (AWS, Rust) | Maintained, good API | No full independent audit published. Its mobile bindings (`mls-rs-uniffi`) are one unstable 0.1.0 release |
+| ts-mls (TypeScript) | Active | No audit. It would also put group keys in the JS heap |
+| Wire core-crypto | OpenMLS plus Wire's own layer | Tied to Wire's backend and its proteus migration; more than SKY needs |
+
+**MLS for 1:1 too? No, for now.** Signal is already shipped and tested in SKY (ADR-017,
+ADR-018). It has post-quantum PQXDH (MLS ciphersuites in OpenMLS 0.9 are classical
+X25519), sealed sender (MLS has no equivalent, so the server sees who posts), and
+per-message ratcheting. Moving 1:1 to MLS would cost those and gain only one code path.
+This should be looked at again when post-quantum MLS ciphersuites are stable in OpenMLS.
+
+**Parameters:**
+- Ciphersuite `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`.
+- Each device is its own leaf, with credential `sky:<username>:<device uuid>`. The MLS
+  signature key is pinned to the device on the server when its first key package
+  arrives. Key packages are bound to the device that uploads them, handed out once
+  each, and every device keeps one last-resort package.
+- Handshakes (commits, proposals) are MLS PublicMessages, so the server can check the
+  group, epoch and type. Application messages are PrivateMessages, padded to 256 bytes.
+  `max_past_epochs` is 2. Groups larger than 500 leaves, or with another ciphersuite,
+  are refused on join; the server caps groups at 256 members.
+- State is the OpenMLS storage, exported in SKY's own length-prefixed format (the crate's
+  `serialize` is test-only) and kept in the SQLCipher database. It never leaves the phone.
+- Android: the crate is built with `cargo-ndk` in the Gradle build and called through
+  JNI from an Expo module (`modules/sky-mls`). iOS: an XCFramework and Swift module are
+  written but have **not been built or tested**.
+
+**Trust model (who decides who is in a group):**
+- The **server roster** decides who *should* be in the group and who gets each message.
+  Admins invite, approve and remove; members can leave. Delivery goes only to devices
+  that are MLS leaves, whose account is on the roster, and that aren't revoked.
+- **MLS** decides who *can read*. Every client reconciles MLS against the roster: anyone
+  removes leaves that are no longer on the roster; admins add other people's devices;
+  members add only their own new devices. So removal takes effect even if the admin who
+  removed someone is offline: the next member online commits it.
+- The server can't read commits, so it checks only what the committer declares (adds and
+  removes) against the roster. A malicious client could still add a leaf the server
+  doesn't know about (a "ghost member"). Clients check every commit's adds against the
+  roster and warn in the chat when someone was added who isn't on it.
+- One commit per epoch: the first wins, others get `stale_epoch` and retry after
+  catching up. Application messages are accepted only for the current epoch.
+
+**Removed members and devices lose access immediately (§7, §33).** On removal, leaving
+or device revocation the server deletes everything still queued for them and stops
+delivering, in the same transaction. The next commit changes the group's keys, so
+they can't read anything sent after it even if they kept a copy of the traffic. Tested
+end to end with real MLS on the server and in the core.
+
+**Invites and safety:**
+- Invites go to connections by default. Invites from people who aren't friends are off
+  unless the person turns them on (§7), and turning it off drops pending ones.
+- Invite links last 1 minute to 30 days, can be limited to a number of uses, and can be
+  revoked. A link is `sky://join/<token>.<key>`. The server stores only a hash of the
+  token, plus a preview (the group's name and description) sealed with the key, which
+  is only in the link. Optional admin approval turns a join into a request.
+- Blocking a group leaves it and refuses invites and joins for it again. Blocks between
+  people apply to invites in both directions.
+- Rate limits: 10 new groups an hour, 30 a day, at most 300 groups per person, 20 live
+  links per group.
+- Reports (§28) can include the decrypted messages the reporter picks. They are stored
+  for the safety team only (the app's database role can't read them back) and deleted
+  after 90 days.
+
+**`cargo audit` exceptions** (in both `.cargo/audit.toml` files, with reasons):
+
+| Advisory | Crate | Why SKY's build is not affected |
+|---|---|---|
+| RUSTSEC-2026-0173 | `proc-macro-error2` | Unmaintained, build-time proc-macro only |
+| RUSTSEC-2026-0620 | `curve25519-dalek` 4.1.3 | AVX-512 backend bug; in 4.1.x that backend needs nightly. SKY builds on stable |
+| RUSTSEC-2026-0387 | `crypto-bigint` 0.5 | Only reached through NIST-curve code; SKY's ciphersuite uses X25519 and Ed25519 |
+| RUSTSEC-2026-0330, -0331 | `libcrux-kem` | In the lockfile, not compiled for any target SKY builds |
+
+**Testing:**
+- Core (`native/sky-mls/tests`):
+  - a removed member can't decrypt new messages;
+  - state survives save and load;
+  - leave proposals, updates, and discarding a pending commit;
+  - key packages with the wrong suite or identity are refused, as is bad input;
+  - an attacker can't join with a welcome meant for someone else;
+  - the C ABI round trip.
+- JNI bridge from the JVM (CI).
+- Server, with real MLS clients and Postgres:
+  - removed members lose access at once;
+  - key packages are bound and handed out once;
+  - revoked devices lose access and new devices join;
+  - links expire, can be revoked, need approval and respect blocks;
+  - rate limits;
+  - report contents can't be read back.
+- App, against a fake core and server:
+  - create, invite, accept and join by link;
+  - reconciling stale and pending devices;
+  - stale-epoch retry and commit failure;
+  - the ghost-member warning;
+  - removal closes the chat;
+  - only the sender can edit or delete their message;
+  - media is dropped in groups for now.
+
+**Not yet verified:** groups on physical phones; the iOS module.

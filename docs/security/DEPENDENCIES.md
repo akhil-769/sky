@@ -44,6 +44,9 @@ was audited by Cure53 (2017), has no dependencies, and its PRNG is wired to the 
 (`expo-crypto`) at import.
 libsignal is Signal's own library (AGPL-3.0), used by Signal on every platform.
 The dalek crates are the de-facto Rust Ed25519 implementation.
+| Client (Android; iOS untested) and server | `openmls` =0.9.2, `openmls_rust_crypto`, `openmls_basic_credential`, `openmls_memory_storage`, `openmls_traits` 0.6, `tls_codec` 0.5 | MLS group encryption (RFC 9420), in SKY's crate `native/sky-mls`. The server uses it only to read key packages and handshake headers. ADR-023 |
+| Client (Android) | `jni` 0.21 | The JNI entry point of `sky-mls` (no crypto) |
+| Build (CI) | `cargo-ndk` 4.1.2 (`--locked`) | Cross-compiling `sky-mls` for Android ABIs in the Gradle build |
 
 ## Triage log
 

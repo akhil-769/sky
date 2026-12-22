@@ -3,12 +3,13 @@
 A privacy-first messenger for Gen Z: expressive like a sticker app, private like Signal,
 with a look of its own. **You start invisible.**
 
-> **Status: Phase 3: real 1:1 messaging.** Accounts, connections and end-to-end
-> encrypted 1:1 chats (text, replies, reactions, edits, deletes, stickers, timers, voice
-> notes) run against the SKY server, with Ghost Mode enforced there too. The encryption
-> is an **interim** scheme without forward secrecy until the Signal protocol lands in
-> Phase 4, and messages live only in the phone's memory until then. Demo chats are still
-> labelled as such. See [`docs/PHASES.md`](docs/PHASES.md).
+> **Status: Phase 9: groups.** 1:1 chats use the Signal protocol (libsignal: PQXDH,
+> Double Ratchet, sealed sender, safety numbers) on up to five devices. Group chats use
+> MLS (RFC 9420) through the audited OpenMLS library, and removed members can't read
+> anything new. Also built: ephemeral media, locked chats and Vault, decoy PIN, Tor
+> routing, encrypted push and Remote VIBEs. The Android build is built and tested in CI;
+> the iOS build hasn't been tested, and nothing has run on physical phones yet. Demo chats
+> are labelled as such. See [`docs/PHASES.md`](docs/PHASES.md).
 
 ## Run it
 
