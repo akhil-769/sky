@@ -51,6 +51,24 @@ On your own computer, not the VM, with a `sky-server` binary from the release ar
   sealed sender. Without the server lines, the server makes a throwaway root at every
   start (development only).
 
+### Key transparency keys
+`setup-host.sh` writes `SKY_KT_SIGNING_KEY` and `SKY_KT_VRF_KEY` into `/etc/sky/sky.env`
+when it creates that file. A host set up before Phase 10 needs them added once, before
+the Phase 10 server first starts:
+```bash
+sudo -u sky /opt/sky/bin/sky-server kt-keys   # copy the two SKY_KT_* lines into sky.env
+```
+- They must never change: the server refuses to open the directory with other keys.
+- Print what the app pins, on the VM: `sudo -u sky env $(sudo cat /etc/sky/sky.env | xargs) /opt/sky/bin/sky-server kt-public`,
+  then build the app with `EXPO_PUBLIC_SKY_KT_SIGNING_KEY=…` and `EXPO_PUBLIC_SKY_KT_VRF_KEY=…`.
+  Release builds without them don't check key transparency (and say so in the app).
+- If a server already started without them, it used the public development keys and
+  bound the (still empty or test-only) directory to them. Stop it, empty the KT tables as
+  the schema owner (`TRUNCATE kt_meta, kt_store, kt_values, kt_heads, kt_pending;`), add the
+  keys and start it: the server re-queues every account's stored identity key at start.
+- Auditing: anyone can run `sky-server kt-audit https://api.yourdomain` with the pinned
+  signing key (`SKY_KT_SIGNING_KEY_PUBLIC=…`) to check that every epoch only added to the log.
+
 ### Push notifications and VIBEs (optional)
 Without these the server sends no pushes; open apps still get everything over their socket.
 - **Android (Firebase):** in the Firebase console, create a project with an Android app

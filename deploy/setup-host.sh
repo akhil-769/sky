@@ -84,16 +84,22 @@ step "/etc/sky"
 install -d -m 0750 -o root -g sky /etc/sky
 if [ ! -f /etc/sky/sky.env ]; then
   secret=$(head -c 32 /dev/urandom | basenc --base64url | tr -d '=')
+  # Key transparency (ADR-024): the head-signing key and the VRF key. They must never
+  # change once the directory exists; `sky-server kt-public` prints what apps pin.
+  kt_signing=$(head -c 32 /dev/urandom | basenc --base64url | tr -d '=')
+  kt_vrf=$(head -c 32 /dev/urandom | basenc --base64url | tr -d '=')
   umask 077
   cat > /etc/sky/sky.env <<CONF
 DATABASE_URL=postgres://sky_app@%2Fvar%2Frun%2Fpostgresql/sky
 SKY_SERVER_SECRET=$secret
+SKY_KT_SIGNING_KEY=$kt_signing
+SKY_KT_VRF_KEY=$kt_vrf
 SKY_BIND=127.0.0.1:8787
 SKY_TRUSTED_PROXIES=127.0.0.1,::1
 RUST_LOG=info
 CONF
-  unset secret
-  echo "generated a new server secret (not shown)"
+  unset secret kt_signing kt_vrf
+  echo "generated a new server secret and key transparency keys (not shown)"
 fi
 chown root:sky /etc/sky/sky.env; chmod 0640 /etc/sky/sky.env
 umask 022

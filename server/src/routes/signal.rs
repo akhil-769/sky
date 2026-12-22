@@ -253,6 +253,15 @@ pub async fn upload(
     if n_ec > MAX_ONE_TIME || n_ky > MAX_ONE_TIME {
         return Err(ApiError::BadRequest("too_many_keys"));
     }
+    if first {
+        // The account's identity key goes into the key transparency log (ADR-024).
+        // Re-queuing an unchanged key is harmless: the publisher skips it.
+        let key: [u8; sky_kt::IDENTITY_LEN] = identity[..]
+            .try_into()
+            .map_err(|_| ApiError::BadRequest("bad_key"))?;
+        let username = super::messaging::my_username(&mut tx, me.account).await?;
+        crate::kt::enqueue(&mut tx, &username, &crate::kt::Entry::Identity(key)).await?;
+    }
     tx.commit().await?;
     Ok(Json(
         json!({ "device_id": signal_device_id, "prekeys": n_ec, "kyber_prekeys": n_ky }),

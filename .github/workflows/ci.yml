@@ -152,6 +152,28 @@ jobs:
           grep -q 'skipped="0"' ../../modules/sky-mls/jvm/build/test-results/test/TEST-SkyMlsBridgeTest.xml
           grep -q 'failures="0"' ../../modules/sky-mls/jvm/build/test-results/test/TEST-SkyMlsBridgeTest.xml
 
+  kt-core:
+    name: Key transparency · fmt, clippy, tests (AKD)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native/sky-kt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native/sky-kt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      # Against a real (in-memory) AKD directory: proofs verify; a lying server is caught.
+      - run: cargo test --locked --release
+
   server:
     name: Server · fmt, clippy, tests (real Postgres)
     runs-on: ubuntu-latest
@@ -232,6 +254,9 @@ jobs:
         run: cargo audit --deny warnings
       - name: Rust advisories (MLS core)
         working-directory: native/sky-mls
+        run: cargo audit --deny warnings
+      - name: Rust advisories (key transparency)
+        working-directory: native/sky-kt
         run: cargo audit --deny warnings
       - name: SBOM (SPDX) for app and server
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4

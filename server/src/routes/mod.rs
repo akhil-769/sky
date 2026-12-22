@@ -2,6 +2,7 @@ mod devices;
 pub mod gifs;
 mod groups;
 pub mod identity;
+pub mod kt;
 pub mod messaging;
 mod profile;
 mod sealed;
@@ -115,6 +116,12 @@ fn small() -> Router<Shared> {
         // messaging
         .route("/v1/keys/count", get(signal::count))
         .route("/v1/keys/{username}", get(signal::bundles))
+        // key transparency (ADR-024)
+        .route("/v1/kt/keys", get(kt::keys))
+        .route("/v1/kt/lookup/{username}", get(kt::lookup))
+        .route("/v1/kt/history", get(kt::history))
+        .route("/v1/kt/heads", get(kt::heads))
+        .route("/v1/kt/audit", get(kt::audit))
         .route("/v1/messages/ack", post(messaging::ack))
         .route(
             "/v1/blobs/{id}",

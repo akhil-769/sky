@@ -28,7 +28,19 @@
 //!                          everything over their socket.
 //!   RUST_LOG               tracing filter, default "info"
 //!
+//!   SKY_KT_SIGNING_KEY, SKY_KT_VRF_KEY
+//!                          key transparency keys (32 bytes each, base64url), from
+//!                          `sky-server kt-keys` (ADR-024). If neither is set, fixed and
+//!                          publicly known development keys are used (never in production:
+//!                          apps with pinned keys refuse them). The keys must never change
+//!                          on a live directory; the server refuses to open it with others.
+//!   SKY_KT_INTERVAL_S      seconds between publishing epochs, default 10
+//!
 //! `sky-server sealed-keys` prints a new trust root and server certificate and exits.
+//! `sky-server kt-keys` prints new key transparency keys and exits.
+//! `sky-server kt-public` prints the public halves of SKY_KT_* (what apps pin) and exits.
+//! `sky-server kt-audit <url> [from]` audits a server's directory (needs
+//! SKY_KT_SIGNING_KEY_PUBLIC) and exits non-zero if anything doesn't verify.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -51,6 +63,45 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!();
         println!("# App build (pinned in the app):");
         println!("EXPO_PUBLIC_SKY_TRUST_ROOT={}", k.trust_root);
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("kt-public") {
+        let keys = sky_server::kt::KtKeys::from_env()?;
+        let (sp, vp) = keys.public_parts();
+        println!("EXPO_PUBLIC_SKY_KT_SIGNING_KEY={sp}");
+        println!("EXPO_PUBLIC_SKY_KT_VRF_KEY={vp}");
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("kt-audit") {
+        let base = std::env::args()
+            .nth(2)
+            .ok_or("usage: sky-server kt-audit <https://api…> [from-epoch]")?;
+        let from: u64 = std::env::args()
+            .nth(3)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1)
+            .max(1);
+        let pinned = std::env::var("SKY_KT_SIGNING_KEY_PUBLIC")
+            .ok()
+            .and_then(|s| crypto::unb64_fixed::<32>(s.trim()))
+            .ok_or("set SKY_KT_SIGNING_KEY_PUBLIC to the pinned head-signing key (base64url)")?;
+        let last = sky_server::kt::audit_remote(&base, &pinned, from).await?;
+        println!(
+            "ok: every signed head from epoch {from} to {last} verifies, and each epoch only added to the last"
+        );
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("kt-keys") {
+        let (signing, vrf) = sky_server::kt::KtKeys::generate_env();
+        let keys = sky_server::kt::KtKeys::from_env_values(&signing, &vrf)?;
+        let (sp, vp) = keys.public_parts();
+        println!("# Server environment (keep secret; never change on a live directory):");
+        println!("SKY_KT_SIGNING_KEY={signing}");
+        println!("SKY_KT_VRF_KEY={vrf}");
+        println!();
+        println!("# App build (pinned in the app):");
+        println!("EXPO_PUBLIC_SKY_KT_SIGNING_KEY={sp}");
+        println!("EXPO_PUBLIC_SKY_KT_VRF_KEY={vp}");
         return Ok(());
     }
     tracing_subscriber::fmt()
@@ -143,13 +194,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => None,
     };
     tracing::info!(fcm = fcm.is_some(), apns = apns.is_some(), "push providers");
-    let state = AppState::with_push(
+    let kt_keys = match (
+        std::env::var("SKY_KT_SIGNING_KEY"),
+        std::env::var("SKY_KT_VRF_KEY"),
+    ) {
+        (Ok(s), Ok(v)) => sky_server::kt::KtKeys::from_env_values(&s, &v)?,
+        (Err(_), Err(_)) => {
+            tracing::warn!(
+                "no key transparency keys set: using the public DEVELOPMENT keys (never in production)"
+            );
+            sky_server::kt::KtKeys::development()
+        }
+        _ => return Err("set both SKY_KT_SIGNING_KEY and SKY_KT_VRF_KEY, or neither".into()),
+    };
+    let interval: u64 = std::env::var("SKY_KT_INTERVAL_S")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(10)
+        .clamp(1, 3600);
+    let state = AppState::with_kt(
         db,
         secret,
         issuer,
         gifs,
         sky_server::push::Push::new(fcm, apns),
+        kt_keys,
     );
+    // Key transparency: publish queued changes as a new epoch (one instance at a time).
+    let publisher = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(interval));
+        loop {
+            tick.tick().await;
+            match publisher.kt().await {
+                Ok(kt) => match kt.publish_pending().await {
+                    Ok(Some(epoch)) => tracing::info!(epoch, "key transparency epoch published"),
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!(error = ?e, "key transparency publish failed"),
+                },
+                Err(e) => tracing::warn!(error = ?e, "key transparency unavailable"),
+            }
+        }
+    });
     let bind: SocketAddr = std::env::var("SKY_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()?;

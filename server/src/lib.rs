@@ -11,6 +11,7 @@ pub mod crypto;
 pub mod db;
 pub mod error;
 pub mod hub;
+pub mod kt;
 pub mod push;
 pub mod ratelimit;
 pub mod routes;
@@ -43,6 +44,9 @@ pub struct AppState {
     pub push: push::Push,
     /// Bytes of unexpired attachments one account may hold (tests lower it).
     pub blob_quota: std::sync::atomic::AtomicI64,
+    /// Key transparency (ADR-024): its keys, and the directory, opened on first use.
+    pub kt_keys: kt::KtKeys,
+    kt: tokio::sync::OnceCell<Arc<kt::Kt>>,
 }
 
 impl AppState {
@@ -71,7 +75,20 @@ impl AppState {
         gifs: Option<routes::gifs::Gifs>,
         push: push::Push,
     ) -> Shared {
+        Self::with_kt(db, secret, sealed, gifs, push, kt::KtKeys::development())
+    }
+
+    pub fn with_kt(
+        db: PgPool,
+        secret: [u8; 32],
+        sealed: sealed::Issuer,
+        gifs: Option<routes::gifs::Gifs>,
+        push: push::Push,
+        kt_keys: kt::KtKeys,
+    ) -> Shared {
         Arc::new(AppState {
+            kt_keys,
+            kt: tokio::sync::OnceCell::new(),
             gifs,
             push,
             blob_quota: std::sync::atomic::AtomicI64::new(routes::messaging::BLOB_QUOTA),
@@ -81,6 +98,16 @@ impl AppState {
             hub: hub::Hub::default(),
             sealed,
         })
+    }
+}
+
+impl AppState {
+    /// The key transparency directory (opened, and created if new, on first use).
+    pub async fn kt(&self) -> Result<&Arc<kt::Kt>, error::ApiError> {
+        self.kt
+            .get_or_try_init(|| kt::Kt::new(self.db.clone(), self.kt_keys.clone()))
+            .await
+            .map_err(|e| error::ApiError::Internal(format!("key transparency: {e:?}")))
     }
 }
 
@@ -201,9 +228,14 @@ pub async fn sweep(db: &PgPool) -> Result<(), sqlx::Error> {
     let mut tx = db::begin_system(db).await?;
     // Accounts inactive past the period their owner chose (with everything tied
     // to them: devices, keys, sessions, connections, queued messages, files).
-    sqlx::query("DELETE FROM accounts WHERE delete_after < current_date")
-        .execute(&mut *tx)
-        .await?;
+    let gone: Vec<String> = sqlx::query_scalar(
+        "DELETE FROM accounts WHERE delete_after < current_date RETURNING username",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for username in &gone {
+        kt::enqueue(&mut tx, username, &kt::Entry::Deleted).await?;
+    }
     sqlx::query("DELETE FROM challenges WHERE expires_at < now() - interval '1 hour'")
         .execute(&mut *tx)
         .await?;

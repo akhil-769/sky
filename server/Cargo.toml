@@ -7,6 +7,12 @@ license = "AGPL-3.0-only"
 [dependencies]
 # The MLS core, to check key packages and route handshakes (ADR-023).
 sky-mls = { path = "../native/sky-mls" }
+sky-kt = { path = "../native/sky-kt" }
+# Key transparency directory (Meta's AKD, audited by NCC Group 2023), ADR-024. Pinned
+# exactly, with the same configuration as the phones' verifier (sky-kt).
+akd = { version = "=0.13.1", default-features = false, features = ["whatsapp_v1", "public_auditing"] }
+async-trait = "0.1"
+protobuf = "3"
 argon2 = "0.5"
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.23.1"

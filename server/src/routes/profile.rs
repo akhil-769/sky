@@ -173,10 +173,13 @@ pub async fn delete_me(
     }
     // Connections and requests have rows owned by the other side too.
     db::elevate(&mut tx).await?;
-    sqlx::query("DELETE FROM accounts WHERE id = $1")
-        .bind(me.account)
-        .execute(&mut *tx)
-        .await?;
+    let username: String =
+        sqlx::query_scalar("DELETE FROM accounts WHERE id = $1 RETURNING username")
+            .bind(me.account)
+            .fetch_one(&mut *tx)
+            .await?;
+    // The key transparency log keeps a tombstone (ADR-024).
+    crate::kt::enqueue(&mut tx, &username, &crate::kt::Entry::Deleted).await?;
     tx.commit().await?;
     st.hub.drop_account(me.account);
     Ok(Json(json!({ "ok": true })))

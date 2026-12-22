@@ -4677,3 +4677,439 @@ async fn group_creation_is_rate_limited() {
         .await;
     assert!(s == 400 || s == 429);
 }
+
+// ---------------------------------------------------------------- key transparency
+
+/// Publishes until none of `names` is waiting (other tests publish too, and only one
+/// publisher runs at a time).
+async fn kt_publish(srv: &Srv, names: &[&str]) {
+    let kt = srv.state.kt().await.unwrap();
+    for _ in 0..200 {
+        kt.publish_pending().await.unwrap();
+        let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+        let labels: Vec<Vec<u8>> = names.iter().map(|n| n.as_bytes().to_vec()).collect();
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM kt_pending WHERE label = ANY($1)")
+            .bind(&labels)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        if n == 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("never published");
+}
+
+async fn kt_keys(srv: &Srv) -> sky_kt::Keys {
+    let (s, v) = srv.call("GET", "/v1/kt/keys", None, None).await;
+    assert_eq!(s, 200, "{v}");
+    sky_kt::Keys {
+        signing: unb64(v["signing_key"].as_str().unwrap())
+            .try_into()
+            .unwrap(),
+        vrf: unb64(v["vrf_key"].as_str().unwrap()).try_into().unwrap(),
+    }
+}
+
+fn kt_head(v: &Value) -> sky_kt::Head {
+    sky_kt::Head {
+        epoch: v["epoch"].as_u64().unwrap(),
+        root: unb64(v["root"].as_str().unwrap()).try_into().unwrap(),
+        signature: unb64(v["signature"].as_str().unwrap()).try_into().unwrap(),
+    }
+}
+
+fn identity(k: &str) -> sky_kt::Entry {
+    sky_kt::Entry::Identity(unb64(k).try_into().unwrap())
+}
+
+#[tokio::test]
+async fn key_transparency_lookups_verify_for_connections_only() {
+    let srv = server().await;
+    let keys = kt_keys(&srv).await;
+    let (a, b) = pair(&srv).await;
+    let c = register(&srv, "kc").await;
+    kt_publish(&srv, &[&a.name, &b.name]).await;
+
+    // Bob checks Alice's key against the log, on his side, with the pinned keys.
+    let (s, v) = srv
+        .get(&format!("/v1/kt/lookup/{}", a.name), &b.access)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["pending"], false);
+    let found = sky_kt::verify_lookup(
+        &keys,
+        &kt_head(&v["head"]),
+        &a.name,
+        &unb64(v["proof"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert_eq!((found.version, found.entry), (1, identity(&ec_key(7))));
+    // The proof is for Alice only.
+    assert!(
+        sky_kt::verify_lookup(
+            &keys,
+            &kt_head(&v["head"]),
+            &b.name,
+            &unb64(v["proof"].as_str().unwrap())
+        )
+        .is_err()
+    );
+
+    // Strangers can't look her up; nobody can without a token.
+    let (s, _) = srv
+        .get(&format!("/v1/kt/lookup/{}", a.name), &c.access)
+        .await;
+    assert_ne!(s, 200);
+    let (s, _) = srv
+        .call("GET", &format!("/v1/kt/lookup/{}", a.name), None, None)
+        .await;
+    assert_eq!(s, 401);
+
+    // Alice monitors her own entry: one version, her key.
+    let (s, v) = srv.get("/v1/kt/history", &a.access).await;
+    assert_eq!(s, 200, "{v}");
+    let h = sky_kt::verify_history(
+        &keys,
+        &kt_head(&v["head"]),
+        &a.name,
+        &unb64(v["proof"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(
+        h.iter().map(|x| x.entry.clone()).collect::<Vec<_>>(),
+        vec![identity(&ec_key(7))]
+    );
+
+    // A new account isn't in the log until the next epoch, and says so.
+    let (s, _) = srv
+        .call(
+            "PUT",
+            "/v1/keys",
+            Some(&c.access),
+            Some(signal_upload(&c, &ec_key(9), 1)),
+        )
+        .await;
+    assert_eq!(s, 200);
+    let (_, v) = srv.get("/v1/kt/history", &c.access).await;
+    if v["head"].is_null() {
+        assert_eq!(v["pending"], true, "{v}");
+    }
+    // A linked device with the same identity adds no version.
+    let a2 = link_device(&srv, &a, "kt2").await;
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/keys",
+            Some(&a2.access),
+            Some(signal_upload(&a2, &ec_key(7), 1)),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    kt_publish(&srv, &[&a.name, &c.name]).await;
+    let (_, v) = srv.get("/v1/kt/history", &a.access).await;
+    let h = sky_kt::verify_history(
+        &keys,
+        &kt_head(&v["head"]),
+        &a.name,
+        &unb64(v["proof"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(h.len(), 1);
+
+    // The directory lives in Postgres: a fresh instance (a restart, another server)
+    // serves the same, verifiable answer.
+    let other = sky_server::kt::Kt::new(srv.db.clone(), sky_server::kt::KtKeys::development())
+        .await
+        .unwrap();
+    let (head, proof) = other.lookup(&a.name).await.unwrap();
+    let head = sky_kt::Head {
+        epoch: head.epoch,
+        root: head.root,
+        signature: head.signature,
+    };
+    assert_eq!(
+        sky_kt::verify_lookup(&keys, &head, &a.name, &proof)
+            .unwrap()
+            .entry,
+        identity(&ec_key(7))
+    );
+}
+
+#[tokio::test]
+async fn key_changes_and_deletion_stay_in_the_log() {
+    let srv = server().await;
+    let keys = kt_keys(&srv).await;
+    let u = register(&srv, "kr").await;
+    let (s, _) = srv
+        .call(
+            "PUT",
+            "/v1/keys",
+            Some(&u.access),
+            Some(signal_upload(&u, &ec_key(7), 1)),
+        )
+        .await;
+    assert_eq!(s, 200);
+    kt_publish(&srv, &[&u.name]).await;
+
+    // Recovery on a new phone brings a new identity key: a new version, visible to the
+    // owner (and to anyone who looks).
+    let (s, v, key) = recover(&srv, &u.name, &u.recovery, None).await;
+    assert_eq!(s, 200, "{v}");
+    let fresh = User {
+        name: u.name.clone(),
+        key,
+        recovery: u.recovery,
+        device: v["device_id"].as_str().unwrap().into(),
+        access: v["access_token"].as_str().unwrap().into(),
+        refresh: v["refresh_token"].as_str().unwrap_or_default().into(),
+        sky_id: u.sky_id.clone(),
+    };
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/keys",
+            Some(&fresh.access),
+            Some(signal_upload(&fresh, &ec_key(8), 1)),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    kt_publish(&srv, &[&u.name]).await;
+    let (_, v) = srv.get("/v1/kt/history", &fresh.access).await;
+    let h = sky_kt::verify_history(
+        &keys,
+        &kt_head(&v["head"]),
+        &u.name,
+        &unb64(v["proof"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(
+        h.iter()
+            .map(|x| (x.version, x.entry.clone()))
+            .collect::<Vec<_>>(),
+        vec![(2, identity(&ec_key(8))), (1, identity(&ec_key(7)))]
+    );
+
+    // Deleting the account leaves a tombstone, not a hole.
+    assert_eq!(delete_account(&srv, &fresh).await, 200);
+    kt_publish(&srv, &[&u.name]).await;
+    let kt = srv.state.kt().await.unwrap();
+    let (head, proof) = kt.lookup(&u.name).await.unwrap();
+    let head = sky_kt::Head {
+        epoch: head.epoch,
+        root: head.root,
+        signature: head.signature,
+    };
+    let last = sky_kt::verify_lookup(&keys, &head, &u.name, &proof).unwrap();
+    assert_eq!((last.version, last.entry), (3, sky_kt::Entry::Deleted));
+}
+
+#[tokio::test]
+async fn anyone_can_audit_that_the_log_only_grows() {
+    let srv = server().await;
+    let keys = kt_keys(&srv).await;
+    for _ in 0..2 {
+        let u = register(&srv, "ka").await;
+        srv.call(
+            "PUT",
+            "/v1/keys",
+            Some(&u.access),
+            Some(signal_upload(&u, &ec_key(3), 1)),
+        )
+        .await;
+        kt_publish(&srv, &[&u.name]).await;
+    }
+    // Signed heads, public.
+    let (s, v) = srv
+        .call("GET", "/v1/kt/heads?after=0&limit=500", None, None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let latest = v["latest"].as_u64().unwrap();
+    assert!(latest >= 2);
+    let (s, v) = srv
+        .call(
+            "GET",
+            &format!("/v1/kt/heads?after={}", latest - 2),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(s, 200);
+    let heads: Vec<sky_kt::Head> = v["heads"].as_array().unwrap().iter().map(kt_head).collect();
+    for h in &heads {
+        h.verify(&keys.signing).unwrap();
+    }
+    // Append-only proof from the older to the newer epoch, checked with AKD's auditor.
+    let (start, end) = (heads[0].epoch, heads.last().unwrap().epoch);
+    let (s, v) = srv
+        .call(
+            "GET",
+            &format!("/v1/kt/audit?start={start}&end={end}"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    use protobuf::Message;
+    let raw = unb64(v["proof"].as_str().unwrap());
+    let pb = akd::proto::specs::types::AppendOnlyProof::parse_from_bytes(&raw).unwrap();
+    let proof = akd::AppendOnlyProof::try_from(&pb).unwrap();
+    let roots: Vec<[u8; 32]> = heads.iter().map(|h| h.root).collect();
+    akd::auditor::audit_verify::<sky_kt::Config>(roots.clone(), proof.clone())
+        .await
+        .unwrap();
+    // Roots that don't match what was published fail.
+    let mut bad = roots.clone();
+    bad[1][0] ^= 1;
+    assert!(
+        akd::auditor::audit_verify::<sky_kt::Config>(bad, proof)
+            .await
+            .is_err()
+    );
+    // Bounded ranges only.
+    for q in ["start=0&end=1", "start=5&end=5", "start=1&end=1000"] {
+        let (s, _) = srv
+            .call("GET", &format!("/v1/kt/audit?{q}"), None, None)
+            .await;
+        assert_eq!(s, 400, "{q}");
+    }
+}
+
+#[tokio::test]
+async fn the_log_cannot_be_rewritten_or_reopened_with_other_keys() {
+    let srv = server().await;
+    let u = register(&srv, "kw").await;
+    srv.call(
+        "PUT",
+        "/v1/keys",
+        Some(&u.access),
+        Some(signal_upload(&u, &ec_key(4), 1)),
+    )
+    .await;
+    kt_publish(&srv, &[&u.name]).await;
+    // Even elevated, the app role can only add: published values and heads are fixed.
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    for q in [
+        "UPDATE kt_heads SET signature = signature",
+        "DELETE FROM kt_heads",
+        "UPDATE kt_values SET value = value",
+        "DELETE FROM kt_values",
+        "DELETE FROM kt_store",
+        "UPDATE kt_meta SET vrf_key = vrf_key",
+    ] {
+        let mut sp = sqlx::Acquire::begin(&mut tx).await.unwrap();
+        let e = sqlx::query(q).execute(&mut *sp).await.unwrap_err();
+        assert!(e.to_string().contains("permission denied"), "{q}: {e}");
+        sp.rollback().await.unwrap();
+    }
+    tx.rollback().await.unwrap();
+    // Other keys over the same directory are refused.
+    let (s, v) = sky_server::kt::KtKeys::generate_env();
+    let other = sky_server::kt::KtKeys::from_env_values(&s, &v).unwrap();
+    assert!(
+        sky_server::kt::Kt::new(srv.db.clone(), other)
+            .await
+            .is_err()
+    );
+    // While another instance holds the publish lock, this one doesn't publish.
+    let mut held = srv.db.acquire().await.unwrap();
+    let mut got = false;
+    for _ in 0..200 {
+        got = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+            .bind(sky_server::kt::PUBLISH_LOCK)
+            .fetch_one(&mut *held)
+            .await
+            .unwrap();
+        if got {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(got);
+    let w = register(&srv, "kl").await;
+    srv.call(
+        "PUT",
+        "/v1/keys",
+        Some(&w.access),
+        Some(signal_upload(&w, &ec_key(5), 1)),
+    )
+    .await;
+    assert_eq!(
+        srv.state
+            .kt()
+            .await
+            .unwrap()
+            .publish_pending()
+            .await
+            .unwrap(),
+        None
+    );
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(sky_server::kt::PUBLISH_LOCK)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    drop(held);
+    kt_publish(&srv, &[&w.name]).await;
+}
+
+#[tokio::test]
+async fn accounts_missing_from_the_log_are_backfilled_and_audits_pass_remotely() {
+    let srv = server().await;
+    let keys = kt_keys(&srv).await;
+    // An account whose key never made it into the log (from before Phase 10).
+    let u = register(&srv, "kb").await;
+    srv.call(
+        "PUT",
+        "/v1/keys",
+        Some(&u.access),
+        Some(signal_upload(&u, &ec_key(6), 1)),
+    )
+    .await;
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    sqlx::query("DELETE FROM kt_pending WHERE label = $1")
+        .bind(u.name.as_bytes())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    // The next server start queues it, with the key the server holds, and it publishes.
+    sky_server::kt::Kt::new(srv.db.clone(), sky_server::kt::KtKeys::development())
+        .await
+        .unwrap();
+    kt_publish(&srv, &[&u.name]).await;
+    let (_, v) = srv.get("/v1/kt/history", &u.access).await;
+    let h = sky_kt::verify_history(
+        &keys,
+        &kt_head(&v["head"]),
+        &u.name,
+        &unb64(v["proof"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(h[0].entry, identity(&ec_key(6)));
+
+    // The outside auditor, over HTTP, from a recent epoch.
+    let latest = srv
+        .call("GET", "/v1/kt/heads?after=0&limit=1", None, None)
+        .await
+        .1["latest"]
+        .as_u64()
+        .unwrap();
+    let from = latest.saturating_sub(5).max(1);
+    let last = sky_server::kt::audit_remote(&srv.base, &keys.signing, from)
+        .await
+        .unwrap();
+    assert!(last >= latest);
+    // With the wrong pinned key it refuses.
+    let wrong = [7u8; 32];
+    let wrong = ed25519_dalek::SigningKey::from_bytes(&wrong)
+        .verifying_key()
+        .to_bytes();
+    assert!(
+        sky_server::kt::audit_remote(&srv.base, &wrong, from)
+            .await
+            .is_err()
+    );
+}
