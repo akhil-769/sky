@@ -29,6 +29,7 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
     { what: 'Decoy space', where: 'A second sealed space with its own key, opened by the decoy PIN', kept: 'Until you remove it. It protects socially, not against forensic analysis of the phone', status: 'live' },
     { what: 'Files you open', where: 'A temporary copy in SKY’s private cache, for the viewer', kept: 'Deleted when you come back to SKY, or at its next launch. Text opens inside SKY with no copy', status: 'live' },
     { what: 'Network Protection choice', where: 'OS keystore, this phone only', kept: 'Until you change it', status: 'live' },
+    { what: 'Push key, VIBE names and mutes', where: 'OS keystore, this phone only (so a notification can show the name you saved)', kept: 'Until you sign out. Locked chats are saved as “Someone”', status: 'live' },
   ] },
   { n: '02', title: 'On SKY servers', intro: 'The server relays encrypted data it can’t read. It is built on the assumption it could be compromised.', items: [
     { what: 'Encrypted messages waiting for delivery', where: 'Relay queue (PostgreSQL), with recipient and times. Sealed messages carry no sender', kept: 'Deleted when every one of your devices confirms delivery, or at expiry, whichever comes first', status: 'live' },
@@ -45,11 +46,13 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
     { what: 'How many times a photo was opened', where: 'Relay, next to the encrypted photo', kept: 'Deleted with it', status: 'live' },
     { what: 'Encrypted files (PDFs, documents)', where: 'Relay storage, like photos: own key per file, ticket per download, up to 200 MB per account', kept: 'Until opened once, or the chat timer expires them, or the sender deletes the message. Anyone who opens a file can keep a copy', status: 'live' },
     { what: 'Auto-delete date (only if you turn it on)', where: 'Identity server, readable only by your account', kept: 'Just a date, moved forward when you use SKY. When it passes, the account is deleted', status: 'live' },
-    { what: 'Push tokens', where: 'Push service', kept: 'While the device is linked', status: 'planned', phase: 8 },
+    { what: 'Push token (only if you turn notifications on)', where: 'Identity server, with a key this phone made to encrypt its pushes', kept: 'Until you turn notifications off, remove the device, or Google/Apple say it’s gone', status: 'live' },
+    { what: 'VIBEs', where: 'Relay: who sent one to whom, the pattern, when, and whether it was delivered', kept: 'One day (for cooldowns and the “Delivered” status). No content', status: 'live' },
+    { what: 'Your VIBE settings', where: 'Relay: all connections / people you pick / nobody, who you picked, your cooldown', kept: 'Until you change them. Picks end with the connection', status: 'live' },
     { what: 'Presence, last seen, read history', where: 'Nowhere', kept: 'Never stored', status: 'live' },
   ] },
   { n: '03', title: 'Third parties', intro: 'Kept to the minimum needed to work. No ad trackers, no analytics SDKs.', items: [
-    { what: 'Apple / Google push', where: 'APNs, FCM', kept: 'A content-free wake-up signal. No names, no text.', status: 'planned', phase: 8 },
+    { what: 'Apple / Google push', where: 'APNs, FCM (only if you turn notifications on)', kept: 'An encrypted payload only this phone can open, plus the time. iPhones also show a generic “New VIBE” / “New message”. No names, no text', status: 'live' },
     { what: 'GIF provider (GIPHY)', where: 'Through SKY’s proxy', kept: 'Gets your search words, SKY’s address and SKY’s key: not your IP address or who you are. SKY doesn’t log the words. The GIF you send is end-to-end encrypted. Only on servers where it’s set up', status: 'live' },
   ] },
   { n: '04', title: 'What we can’t hide', intro: 'Honest limits. No messenger can fully hide these.', items: [
@@ -67,7 +70,7 @@ export default function PrivacyDashboard() {
       <T v="mega" style={{ fontSize: 56, lineHeight: 54 }}>Where your{'\n'}stuff lives.</T>
       <View style={{ marginTop: 16, padding: 16, borderRadius: radius.m, backgroundColor: t.surface, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}><Tag kind="live" /><Tag kind="prototype" /><Tag kind="planned" /></View>
-        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 7: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy, safety numbers and sealed sender), on up to five linked devices, with view-limited photos, voice notes and files, locked chats, a sealed Vault, decoy PIN, optional Tor routing on Android and opt-in auto-delete. The Android build is tested; the iPhone build hasn’t been tested yet. Nothing here is claimed before it’s built and tested.</T>
+        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 8: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy, safety numbers and sealed sender), on up to five linked devices, with view-limited photos, voice notes and files, locked chats, a sealed Vault, decoy PIN, optional Tor routing on Android, opt-in auto-delete, and notifications and Remote VIBEs over encrypted push. The Android build is tested; the iPhone build hasn’t been tested yet. Nothing here is claimed before it’s built and tested.</T>
       </View>
       {SECTIONS.map((s) => (
         <View key={s.n}>

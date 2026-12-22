@@ -3,6 +3,10 @@
  * name only as saved in SKY; muted senders silent; each VIBE once; the delivery
  * confirmation never goes around Network Protection.
  */
+import { AppState } from 'react-native';
+import { handlePayload, notifyVibe, savePushNames } from '@/features/push/push';
+import { onVibe } from '@/features/push/vibeBus';
+
 const mockScheduled: { identifier?: string; content: { title: string; body: string; data: Record<string, unknown> }; trigger: unknown }[] = [];
 jest.mock('expo-notifications', () => ({
   scheduleNotificationAsync: jest.fn(async (r) => { mockScheduled.push(r); return 'id'; }),
@@ -25,9 +29,6 @@ jest.mock('@/features/network/networkProtection', () => ({
   applySetting: () => mockApplies,
 }));
 
-import { AppState } from 'react-native';
-import { handlePayload, notifyVibe, savePushNames } from '@/features/push/push';
-import { onVibe } from '@/features/push/vibeBus';
 
 const fetchMock = jest.fn(async () => ({ ok: true }));
 (global as unknown as { fetch: unknown }).fetch = fetchMock;

@@ -51,6 +51,23 @@ On your own computer, not the VM, with a `sky-server` binary from the release ar
   sealed sender. Without the server lines, the server makes a throwaway root at every
   start (development only).
 
+### Push notifications and VIBEs (optional)
+Without these the server sends no pushes; open apps still get everything over their socket.
+- **Android (Firebase):** in the Firebase console, create a project with an Android app
+  `app.sky.messenger`.
+  - Download its `google-services.json` and build the app with
+    `SKY_GOOGLE_SERVICES_FILE=/path/to/google-services.json`. It is never committed.
+  - Create a service account key for Cloud Messaging. Copy the JSON to
+    `/etc/sky/fcm.json` (owner root, group `sky`, mode 0640). Add
+    `SKY_FCM_SERVICE_ACCOUNT=/etc/sky/fcm.json` to `/etc/sky/sky.env`.
+- **iOS (APNs):** create an APNs key (.p8) in your Apple developer account.
+  - Copy it to `/etc/sky/apns.p8` (root:sky, 0640).
+  - Add `SKY_APNS_KEY_FILE=/etc/sky/apns.p8`, `SKY_APNS_KEY_ID=…`, `SKY_APNS_TEAM_ID=…` and
+    `SKY_APNS_TOPIC=app.sky.messenger` to `/etc/sky/sky.env`. Add `SKY_APNS_SANDBOX=1` for
+    development builds.
+- Restart. The log line `push providers fcm=true apns=true` confirms it. Payloads are
+  encrypted per device, so these providers never see content or names (ADR-022).
+
 ## Deploy or upgrade the server
 1. On GitHub: **Actions → server-release → Run workflow**. Download the artifact; it
    contains `sky-server` and `sky-server.sha256`.

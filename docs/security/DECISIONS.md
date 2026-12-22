@@ -444,3 +444,62 @@ lockout schedule; sealing, sweeping expired segments while locked, stash and rep
 decoy view never containing real chats, Vault items or locked ids; file type/name/wire
 validation; proxy setting validation; server tests for 16 MiB blobs, the quota and
 auto-delete (privacy of the date, refresh pushes it, sweep deletes only that account).
+
+## ADR-022 — Push and Remote VIBE: encrypted payloads, server-enforced consent
+**Decision (Phase 8):** pushes go directly through FCM (Android) and APNs (iOS), with no
+third-party push relay. Each payload is encrypted for the device. Every VIBE rule is
+enforced by the server.
+
+- **Providers.** FCM HTTP v1, using a service-account JWT (RS256) exchanged for an OAuth
+  token, and APNs with a provider token (ES256, renewed every 45 minutes). Expo's push
+  service was not used: it would be one more party seeing every token and push.
+- **Payload encryption (as in Threema and Wire).** When a device registers its token it
+  also sends a 32-byte key it made. Every payload is `nonce || secretbox(json)` with that
+  key, so Google and Apple see a token, a time, a size and ciphertext. Android pushes
+  are data-only, high priority, with the same TTL whatever their type. iOS shows the
+  alert itself, so it gets a generic "New VIBE" or "New message" (a type, never a name
+  or content). The ciphertext is included for a future Notification Service Extension.
+- **What the phone shows.** "New message" only. Never shown while SKY is open: the
+  socket already has the message. A VIBE shows the name as saved in SKY (a small list
+  in the keystore; "Someone" for locked chats) and the pattern. Android: one channel per
+  pattern, with sound off and Do Not Disturb respected; late VIBEs go to a silent
+  "missed" channel. No custom rhythms, because a channel's pattern is fixed.
+- **Wake pushes.** Sent only for envelopes the sender marks `urgent` (new messages), and
+  only to target devices without a socket, at most once per 30 seconds per device.
+  Receipts, typing, reactions, key shares and syncs never wake anyone. Message content is
+  still fetched over the normal authenticated path and decrypted with Signal.
+- **VIBE consent (spec §16).** Each person's policy: everyone (all connections), friends
+  (connections they pick), or nobody. A VIBE needs both people's settings to include each
+  other, a live connection both ways, and no block. Grants are deleted with the
+  connection or a block. Every refusal is the same 403, so a sender can't tell a block
+  from a setting.
+- **Anti-spam.** Cooldowns are kept in the database, so a restart doesn't reset them:
+  - the recipient's chosen cooldown (10 seconds to 15 minutes) between VIBEs from one
+    person;
+  - 20 an hour per pair, and 60 an hour per sender;
+  - an in-memory burst guard of 10 attempts a minute, refusals included.
+- **Honest status.** "Sent" when accepted. "Delivered to device" only when the phone
+  confirms, either with a single-use token found inside the encrypted push
+  (unauthenticated, so the background handler needs no session) or by fetching its
+  VIBEs. Never "vibrated". If Network Protection is on but can't be applied, the phone
+  skips the confirmation rather than sending it around the proxy. Muted senders are
+  delivered silently, so the sender can't tell they're muted.
+- **Tokens.** One token belongs to one device: registering it elsewhere moves it. Tokens
+  are cleared when a device is removed or the account is restored, deleted when a
+  provider says the token is gone, and never logged.
+
+**Testing:**
+- Server, against a mock Google/FCM/APNs:
+  - payloads open only with the device key, and the outer request names nobody;
+  - the RS256 and ES256 signatures verify;
+  - wake pushes are coalesced, and receipts never wake;
+  - dead tokens are deleted, and tokens move between devices;
+  - every consent combination, the policies, cooldown, pair limit, burst guard and blocks;
+  - an interop vector against tweetnacl.
+- App:
+  - payload parsing (exact shapes only);
+  - what notifications contain, muting, dedupe, and the confirmation never leaving
+    without the proxy.
+
+**Not yet verified:** real delivery through Google and Apple to a physical phone. That
+needs a Firebase project, an APNs key and devices.

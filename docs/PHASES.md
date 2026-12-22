@@ -10,11 +10,74 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | Done, reviewed (parts 1 and 2 below) |
 | 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | Done |
 | 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | Done, reviewed (+ reactions and polls) |
-| 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | **Done: awaiting review** |
-| 8 | Remote Vibe: FCM/APNs push, channels, consent & cooldown on the server | |
+| 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | Done |
+| 8 | Remote Vibe: FCM/APNs push, channels, consent & cooldown on the server | **Done: awaiting review** |
 | 9 | Groups: MLS, invites, roles, group safety | |
 | 10 | Key transparency, backend hardening | |
 | 11 | Testing & release: MASTG/MobSF, pen test, independent crypto audit, bug bounty | |
+
+## Phase 8 (Remote VIBE and push)
+
+| Deliverable | Where |
+|---|---|
+| FCM (HTTP v1, service-account OAuth) and APNs (provider token) senders, in the background | `server/src/push.rs` |
+| Push payloads encrypted per device (secretbox, key made on the phone) | `push.rs` (`seal`), `features/push/pushPayload.ts` |
+| Token registration; tokens move between devices, cleared on device removal and restore | `routes/vibes.rs` (`put_push`), migration 0010 |
+| Content-free "new message" wake pushes for offline devices; `urgent` only for new messages | `push::wake`, `messaging.rs`, `sealed.rs`, `MessengerProvider.tsx` |
+| VIBE: mutual opt-in, policies, blocks, cooldown, per-pair and per-sender limits, burst guard | `routes/vibes.rs` |
+| Honest status: Sent, then Delivered to device (one-time token from inside the push) | `vibes.rs` (`ack`), `features/push/push.ts` |
+| Notifications & VIBE screen: SKY's explanation before the system prompt, policy, cooldown, people, mute | `(app)/notifications.tsx` |
+| Android channels per pattern (DND respected), background handler, missed VIBEs silent | `features/push/push.ts` |
+| Composer on real chats, bubble with Replay and VIBE back | `(app)/vibe/[id].tsx`, `MessageBubble.tsx`, `features/vibe/VibeProvider.tsx` |
+
+### How it was verified
+- **Server integration tests (45, real Postgres, mock Google/FCM/APNs):**
+  - Pushes:
+    - Payloads open only with the device key, and the outer request contains no
+      username or text.
+    - Google's RS256 assertion and Apple's ES256 token verify.
+    - Wake pushes are coalesced; receipts don't wake.
+    - Unregistered tokens are deleted. A token moves to the newest device.
+  - VIBE consent and limits:
+    - Every consent combination ("Duo stickers and Vibes are blocked without mutual
+      consent", spec §33) and policy, including "nobody".
+    - The cooldown answers 429 with a retry time.
+    - The 20-an-hour pair limit and the burst guard both trip.
+    - A block ends it and deletes the grants.
+    - "Delivered" appears only after the real confirmation.
+- **Server unit test:** the secretbox output equals tweetnacl's byte for byte.
+- **App tests (235, 230 passing, 5 skipped live-server tests):**
+  - Payload parsing accepts exact shapes only.
+  - Notifications contain no message text or sender outside a VIBE ("Push payloads and
+    notification previews contain no private content", spec §33).
+  - Muted senders are silent; each VIBE arrives once; late VIBEs are silent.
+  - The confirmation is never sent around Network Protection.
+- **Relay integration test** (live server, two libsignal clients): 3/3.
+- **Prebuild:** no new Android permission in the app manifest. POST_NOTIFICATIONS comes
+  from the library and is asked only from the Notifications screen; RECEIVE_BOOT_COMPLETED
+  is removed. iOS gets the production `aps-environment`.
+- **Found and fixed on the way:**
+  - The block check turned database elevation off, which hid the recipient's grants.
+  - A VIBE that came over the socket first would have stopped the push from buzzing or
+    confirming.
+  - Test cleanup deleted other tests' VIBEs when the tests ran in parallel.
+
+### Not done / not verified (Phase 8)
+- **No real push has been delivered yet.** That needs a Firebase project
+  (`google-services.json` for the app, a service account for the server), an APNs key, and
+  phones. Everything up to Google's and Apple's servers is tested against mocks.
+- **iOS:**
+  - Generic alert only, with no sender name until SKY opens (a Notification Service
+    Extension would fix that) and no custom patterns.
+  - The iOS build is still untested.
+- **Android:** battery restrictions can delay VIBEs, and nothing arrives after a
+  force-stop (explained in the app). Not yet tried on a device.
+- **Not built yet:**
+  - Auto-delete reminders.
+  - Reporting VIBEs (blocking works).
+  - Custom rhythms (Android channels are fixed).
+- **`UIBackgroundModes: fetch`** is added by a library on iOS; SKY doesn't use background
+  fetch.
 
 ## Phase 7 (advanced privacy)
 

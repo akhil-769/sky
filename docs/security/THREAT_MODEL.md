@@ -185,6 +185,19 @@ check for receipts and typing, and the Close Circle check for "active".
 | My IP address seen by SKY or my network | Optional Network Protection (Android): Tor via Orbot or my proxy, fail-closed, DNS through SOCKS. |
 | An abandoned account lingering | Opt-in server-side deletion after 30 d–1 yr of inactivity; only a date is stored, visible only to me. |
 
+## 5h. Phase 8 controls (push and Remote VIBE)
+
+| Threat | Control |
+|---|---|
+| Google or Apple learn who messages whom, or what | Payloads encrypted per device (ADR-022); no names or content outside the box; iOS alerts are generic. They still see that a push reached a token, and when. |
+| Notification previews leak messages | "New message" only; no text, no sender. VIBEs show only the name as saved (never for locked chats). Lock-screen visibility is private on Android. |
+| VIBE spam or harassment | Mutual opt-in enforced by the server; connections only; blocks end it; the recipient's cooldown plus 20 an hour per pair, 60 an hour per sender, and a burst guard; "Nobody" turns it off; muting on the phone. |
+| A VIBE bypasses Do Not Disturb or silent mode | Delivered as a notification on a channel without `bypassDnd`; iOS uses the default alert sound. SKY never vibrates the phone on its own for a VIBE. |
+| Delivery receipts reveal presence | "Delivered to device" is a one-shot confirmation for that VIBE only; there is no online status or read receipt for VIBEs. |
+| A stolen or old push token | A token belongs to one device; cleared when the device is removed or the account restored; deleted when the provider says it's gone. Pushes contain nothing readable without that device's key. |
+| Wake pushes as a timing side channel | Only for new messages, only to offline devices, at most every 30 s per device, same shape as every other push. |
+| The confirmation leaks the IP address around Tor | Sent only after Network Protection is applied in the handler, or not at all. |
+
 ## 6. Known gaps (tracked)
 - **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
   never compiled. Android is built in CI; neither has run on a physical phone yet.
@@ -218,8 +231,19 @@ check for receipts and typing, and the Close Circle check for "active".
   times are visible in the database (inside SQLCipher). Contents and names aren't.
 - **Network Protection is Android-only** and needs Orbot for Tor. A malicious custom proxy
   sees that you use SKY (not content). Not verified on a device yet.
-- **Auto-delete reminders** need push (Phase 8).
+- **Auto-delete reminders** aren't sent yet (push exists now; the reminder job doesn't).
 - **Files opened in another app** can be kept by that app; SKY can't recall them.
+- **Push delivery is unverified on devices:** FCM and APNs are tested against mocks only.
+  Real delivery needs a Firebase project, an APNs key and phones.
+- **Google and Apple see push timing** (that a device got a push, and when), and iOS
+  shows the push type ("New VIBE" / "New message"). Network Protection doesn't cover
+  pushes: they come through Google Play services or Apple.
+- **iOS pushes say only "New VIBE"**: no sender name until SKY opens, and no custom
+  patterns. A Notification Service Extension that decrypts on the phone is a later step.
+- **Android background limits:** battery restrictions can delay VIBEs; after a force-stop
+  nothing arrives until SKY is opened. The app explains this.
+- **Server sees VIBE metadata:** who sent a VIBE to whom, the pattern and the time (kept
+  for one day), because it enforces consent and limits.
 - ~~libsignal licensing~~: compatible, both AGPL-3.0 (ADR-017).
 - **Registration Lock vs a stolen database:** someone holding a copy of the database could
   try all 10⁶ PINs offline (Argon2id on both sides makes this slow, not impossible).

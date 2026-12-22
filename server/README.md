@@ -26,7 +26,8 @@ Configuration (all in `src/main.rs`): `DATABASE_URL`, `MIGRATE_DATABASE_URL`,
 `SKY_SERVER_SECRET` (required), `SKY_BIND` (default 127.0.0.1:8787), `SKY_CORS_ORIGINS`
 (web preview only), `SKY_TRUSTED_PROXIES` (exact proxy IPs whose `X-Forwarded-For`
 gives the real client address; everyone else's header is ignored), `SKY_MIGRATE_ONLY=1`
-(run migrations and exit), `RUST_LOG`. Stops cleanly on SIGTERM.
+(run migrations and exit), `SKY_FCM_SERVICE_ACCOUNT` and `SKY_APNS_*` (push, optional:
+see `src/main.rs` and deploy/README.md), `RUST_LOG`. Stops cleanly on SIGTERM.
 
 Deploying: see [`deploy/README.md`](../deploy/README.md) (ADR-016).
 

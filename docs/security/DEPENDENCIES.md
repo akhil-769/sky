@@ -25,6 +25,7 @@ CI runs four dependency and secret gates on every push (`.github/workflows/ci.ym
 | Server | `libsignal-protocol` v0.110.0 (Signal's repository, pinned git tag) | Sealed-sender server and sender certificates only. ADR-018. Needs `protoc` to build |
 | Client | `expo-sqlite` with SQLCipher | Encrypted on-device database |
 | Client | `tweetnacl` 1.0.3 | Attachment blobs (per-file `secretbox` key carried inside the Signal message); chat lock / Vault: `box` to seal a space, `secretbox` to wrap its key (ADR-021) |
+| Client | `expo-notifications` ~58.1, `expo-task-manager` ~58.0 | Push token, notification channels, the handler that opens encrypted pushes (also when SKY is closed). Adds POST_NOTIFICATIONS (asked only when turned on); RECEIVE_BOOT_COMPLETED is blocked |
 | Client | `expo-document-picker` ~58.0 | System document picker for files and Vault documents. Uses the system UI: no storage permission (checked in prebuild) |
 | Client | `expo-audio`, `expo-file-system` | Voice note recording and playback (no crypto) |
 | Client | `expo-image-picker` ~58.0 | System photo picker only (photo-library permission disabled; no camera use) |
@@ -33,7 +34,10 @@ CI runs four dependency and secret gates on every push (`.github/workflows/ci.ym
 | Client | `expo-image` ~58.0 | Animated GIF/WebP display; always `cachePolicy="none"` for decrypted media |
 | Client | `react-native-view-shot` 6.1.1 (exact) | Flattens SKY Camera edits to base64 JPEG in memory (no temp file) |
 | Client | `jpeg-js` 0.4.4 (exact) | Decodes the 96 px selfie copy for colour suggestions (no crypto) |
-| Server | `reqwest` 0.13 (rustls) | GIF provider proxy only; redirects off, size cap, host allowlist |
+| Server | `reqwest` 0.13 (rustls, HTTP/2) | GIF provider proxy; push to FCM and APNs (HTTP/2 for APNs). Redirects off |
+| Server | `jsonwebtoken` 10 (aws-lc-rs backend) | Signing Google OAuth assertions (RS256) and APNs provider tokens (ES256). No token verification on the server's own auth path |
+| Server | `crypto_secretbox` 0.1 (RustCrypto) | Encrypting push payloads per device (XSalsa20-Poly1305, NaCl-compatible; tested against tweetnacl) |
+| Server (tests) | `aws-lc-rs` 1.20 | Making throwaway RSA/P-256 keys for the mock push providers at test time (no keys in git) |
 
 The noble libraries have had independent audits and have no dependencies. tweetnacl-js
 was audited by Cure53 (2017), has no dependencies, and its PRNG is wired to the OS CSPRNG
