@@ -29,6 +29,10 @@ CI runs four dependency and secret gates on every push (`.github/workflows/ci.ym
 | Client | `expo-image-picker` ~58.0 | System photo picker only (photo-library permission disabled; no camera use) |
 | Client | `expo-image-manipulator` ~58.0 | Re-encodes photos to JPEG before metadata stripping (no crypto) |
 | Client | `expo-screen-capture` ~58.0 | FLAG_SECURE, screenshot detection (iOS, Android 14+), iOS app-switcher blur |
+| Client | `expo-image` ~58.0 | Animated GIF/WebP display; always `cachePolicy="none"` for decrypted media |
+| Client | `react-native-view-shot` 6.1.1 (exact) | Flattens SKY Camera edits to base64 JPEG in memory (no temp file) |
+| Client | `jpeg-js` 0.4.4 (exact) | Decodes the 96 px selfie copy for colour suggestions (no crypto) |
+| Server | `reqwest` 0.13 (rustls) | GIF provider proxy only; redirects off, size cap, host allowlist |
 
 The noble libraries have had independent audits and have no dependencies. tweetnacl-js
 was audited by Cure53 (2017), has no dependencies, and its PRNG is wired to the OS CSPRNG

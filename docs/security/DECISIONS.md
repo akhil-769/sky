@@ -356,3 +356,40 @@ activity.
 sweeping, revocation); a two-client integration test of a view-once photo; unit tests for
 the metadata stripper and wire validation; CI checks the APK's merged permissions.
 
+## ADR-020 — Personalisation without new metadata
+**Decision (Phase 6):** everything personal stays on the phone or goes end to end to my
+own devices. Anything that has to reach a third party goes through SKY's server, so the
+third party never sees a user.
+
+- **Alias Mode sync.** The new wire type `prefs` (alias, chat style, mute, duo consent)
+  rides inside the existing `sync` envelope to my own account. A `prefs` outside a sync
+  is refused, and a sync is accepted only from my own identity. Fields are checked
+  against the app's own lists, with own-property checks only. A cleared bubble colour
+  travels as `null`, because JSON drops `undefined`. Contact pictures stay local: they
+  are larger than any setting, and the spec asks for "stored locally".
+- **Duo stickers.** Each side tells the other `{t:'duo', on}` end to end. The receiving
+  phone enforces consent: a duo sticker from someone I haven't allowed is dropped
+  before it is stored. The server can't enforce this: it can't see message types, and
+  sealed messages hide even the sender.
+- **GIFs.**
+  - Search and media go through `GET /v1/gifs` and `/v1/gifs/media`.
+  - Media links are signed with the server secret and fenced to the provider's hosts,
+    with no redirects, a size cap and a content-type check.
+  - The picked GIF is re-sent as an encrypted attachment, so the recipient's phone never
+    talks to the provider, and the relay can't tell a GIF from a photo.
+  - GIPHY was chosen for its public API and attribution terms. It is configured by
+    `SKY_GIPHY_KEY`; without it the feature reports itself unavailable rather than faking
+    results.
+- **SKY Camera.**
+  - Layers are plain data, in fractions of the canvas, so preview and capture match.
+  - The capture is `react-native-view-shot` with `result: 'base64'`, so no temporary file
+    is written. It is then stripped (`stripJpegMetadata`) and sent through the Phase 5
+    photo pipeline, which brings view limits and expiry.
+- **Selfie assist** is limited to colours on purpose. A face model would mean shipping
+  and auditing ML weights, would come closer to biometric processing, and would add
+  little for two colour choices. Regions are fixed and the person lines them up. The
+  tests check every skin tone, because the first version had two biases (see PHASES).
+
+**Testing:** server integration tests with a hostile mock provider; unit tests for every
+new wire field and validator, the editor model, contrast and the selfie heuristics.
+

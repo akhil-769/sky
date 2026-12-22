@@ -8,13 +8,68 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 2 | Identity: device keys, username service, SKY ID, QR, pairing, requests, CI security pipeline | Done, reviewed |
 | 3 | Messaging: real-time 1:1 over WebSockets, replies, reactions, voice notes, Ghost Mode server rules | Done, reviewed |
 | 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | Done, reviewed (parts 1 and 2 below) |
-| 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | **Done: awaiting review** |
-| 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | |
+| 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | Done |
+| 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | **Done: awaiting review** |
 | 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | |
 | 8 | Remote Vibe: FCM/APNs push, channels, consent & cooldown on the server | |
 | 9 | Groups: MLS, invites, roles, group safety | |
 | 10 | Key transparency, backend hardening | |
 | 11 | Testing & release: MASTG/MobSF, pen test, independent crypto audit, bug bounty | |
+
+## Phase 6 (personalisation)
+
+| Deliverable | Where |
+|---|---|
+| Alias Mode: aliases, chat styles, mute and duo consent synced end to end to my own devices only (`prefs` inside `sync`) | `messaging/prefs.ts`, `MessengerProvider.tsx` (`savePrefs`), ADR-020 |
+| Private contact pictures (this phone only) | `media/ContactPicture.tsx`, `ui/components/People.tsx` |
+| Per-chat bubble colour with automatic readable text | `ui/theme/themes.ts` (`withBubble`), `personality/[id].tsx` |
+| Send with an effect (confetti, hearts); stickers wiggle on arrival | `personality/EffectBurst.tsx`, `chat/[id].tsx` |
+| Sticker library: favourites and recent | `stickers/StickerTray.tsx`, `(tabs)/stickers.tsx` |
+| Duo stickers, mutual consent, enforced on the receiving phone | `duo` wire, `MessengerProvider.tsx`, `(tabs)/people.tsx` |
+| GIFs through a server proxy (GIPHY), sent end to end encrypted | `server/src/routes/gifs.rs`, `media/gifs.ts`, `GifPicker.tsx`, `GifBubble.tsx` |
+| SKY Camera: SKY Self layer (drag, pinch, twist, flip, mood, presets), stickers, text, doodles, undo | `(app)/camera/[id].tsx`, `features/camera/` |
+| Build from a selfie: colour suggestions only, on the phone | `avatar/selfieAssist.ts`, `(app)/selfie.tsx` |
+
+### How it was verified
+- **Server (Postgres) integration tests, against a mock GIF provider:**
+  - Search and trending work.
+  - Results with other hosts, oversized media or odd ids are dropped.
+  - Media links are opaque and signed; forged links are refused.
+  - Signed media that redirects, isn't an image, or is too big fails closed.
+  - Unauthenticated requests are refused; without a key the server answers
+    `gifs_not_configured`.
+  - Unit tests: tokens are bound to their URL; only the provider's media hosts over HTTPS.
+- **App unit tests:**
+  - Prefs validation: only known values; `__proto__` is refused (a bug the test found);
+    prefs are accepted only inside a sync.
+  - `fx`, `duo` and `gif` wire validation.
+  - GIF magic-byte sniffing.
+  - Bubble colours keep at least 4.5:1 contrast.
+  - Sticker-library persistence.
+  - The editor model: clamping, caps, presets, undo.
+  - Selfie colour suggestions, including every skin tone and dark hair on dark skin.
+- **Prebuild (Android and iOS):** no new permissions (camera and microphone only, both on
+  tap); `allowBackup=false`; the camera string mentions SKY Camera.
+- **Bugs found and fixed on the way:**
+  - The Stickers tab never sent stickers in real chats.
+  - My own SKY Self stickers showed no avatar.
+  - Two selfie-assist biases against very dark and very light skin.
+
+### Not done / not verified
+- **On a phone:** gestures, view capture, the camera, GIF playback and effects haven't
+  run on a device. iOS has never been compiled.
+- **GIFs need a GIPHY key** on the server (`SKY_GIPHY_KEY`). Without one the picker says
+  so. Real GIPHY responses haven't been tested from here (no network access to it).
+- **Not built:**
+  - stickers made from your own images (background removal);
+  - custom saved themes beyond per-chat style;
+  - notification sounds (with push, Phase 8);
+  - avatar reactions;
+  - 1×/1.5×/2× voice playback.
+- **Selfie assist is basic by design:** colours only, sensitive to lighting, and it
+  doesn't look at features or shapes.
+- Alias syncs reach devices that come online within 7 days. A device linked later gets
+  everything in the history transfer.
 
 ## Phase 5 (ephemeral)
 

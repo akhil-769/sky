@@ -19,7 +19,11 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
     { what: 'Who you verified (safety numbers)', where: 'Encrypted database, this device only', kept: 'Until you sign out or forget them', status: 'live' },
     { what: 'Device identity key (private half)', where: 'OS keystore (Keychain / Android Keystore), this device only', kept: 'Until you sign out, restore elsewhere or delete the account', status: 'live' },
     { what: 'Session token', where: 'OS keystore; short-lived access token in memory only', kept: 'Rotated on every refresh', status: 'live' },
-    { what: 'Aliases, themes, avatar, filters', where: 'On-device; synced end-to-end to your devices', kept: 'Until you change them', status: 'prototype' },
+    { what: 'Aliases, chat styles, mute, duo-sticker choices', where: 'Encrypted database on this phone; copied end to end to your own devices only', kept: 'Until you change them. The people they’re about never see them', status: 'live' },
+    { what: 'Private contact pictures', where: 'Encrypted database, this phone only (not synced)', kept: 'Until you remove them', status: 'live' },
+    { what: 'Sticker favourites and recents', where: 'Encrypted database, this phone only', kept: 'Until you change them', status: 'live' },
+    { what: 'Selfies for “Build from a selfie”', where: 'Memory only, shrunk to 96 pixels', kept: 'Deleted as soon as the colours are read. Never uploaded; no face data', status: 'live' },
+    { what: 'SKY Camera edits', where: 'Flattened in memory, then sent like any photo', kept: 'Camera and edit files deleted at once; only the encrypted result is sent', status: 'live' },
     { what: 'Vault', where: 'Separate encrypted store', kept: 'Until you delete items', status: 'planned', phase: 7 },
   ] },
   { n: '02', title: 'On SKY servers', intro: 'The server relays encrypted data it can’t read. It is built on the assumption it could be compromised.', items: [
@@ -41,7 +45,7 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
   ] },
   { n: '03', title: 'Third parties', intro: 'Kept to the minimum needed to work. No ad trackers, no analytics SDKs.', items: [
     { what: 'Apple / Google push', where: 'APNs, FCM', kept: 'A content-free wake-up signal. No names, no text.', status: 'planned', phase: 8 },
-    { what: 'GIF provider', where: 'Licensed GIF API', kept: 'Your search words, sent through SKY’s proxy so the provider doesn’t get your IP address', status: 'planned', phase: 6 },
+    { what: 'GIF provider (GIPHY)', where: 'Through SKY’s proxy', kept: 'Gets your search words, SKY’s address and SKY’s key: not your IP address or who you are. SKY doesn’t log the words. The GIF you send is end-to-end encrypted. Only on servers where it’s set up', status: 'live' },
   ] },
   { n: '04', title: 'What we can’t hide', intro: 'Honest limits. No messenger can fully hide these.', items: [
     { what: 'That your device talks to SKY', where: 'Your network / ISP', kept: 'Network Protection (Tor or proxy) can mask this; off by default', status: 'planned', phase: 7 },
@@ -58,7 +62,7 @@ export default function PrivacyDashboard() {
       <T v="mega" style={{ fontSize: 56, lineHeight: 54 }}>Where your{'\n'}stuff lives.</T>
       <View style={{ marginTop: 16, padding: 16, borderRadius: radius.m, backgroundColor: t.surface, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}><Tag kind="live" /><Tag kind="prototype" /><Tag kind="planned" /></View>
-        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 5: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy, safety numbers and sealed sender), on up to five linked devices, with photos and voice notes that can be view-limited. The Android build is tested; the iPhone build hasn’t been tested yet. Nothing here is claimed before it’s built and tested.</T>
+        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 6: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy, safety numbers and sealed sender), on up to five linked devices, with view-limited photos and voice notes, SKY Camera, GIFs and Alias Mode synced across your devices. The Android build is tested; the iPhone build hasn’t been tested yet. Nothing here is claimed before it’s built and tested.</T>
       </View>
       {SECTIONS.map((s) => (
         <View key={s.n}>

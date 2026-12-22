@@ -154,6 +154,20 @@ check for receipts and typing, and the Close Circle check for "active".
 | Screenshots of view-limited photos | Android: FLAG_SECURE while the viewer is open. iOS: detected and reported in the chat; app-switcher snapshot blurred. Android 14+ detects screenshots elsewhere in a chat. **No absolute prevention:** another camera, older Androids and modified apps can still copy. |
 | Picker used as a way into the photo library | The system picker returns only the picked photo; SKY holds no photo-library, media or storage permission (blocked in the build, checked in CI). |
 
+## 5f. Phase 6 controls (personalisation)
+
+| Threat | Control |
+|---|---|
+| Someone renames people or changes chat settings on my phone | `prefs` is accepted only inside a sync from my own identity (the session authenticates it). Every field is validated against values the app offers; unknown keys refuse the whole update. Chat lock can't be changed by a sync. |
+| Aliases or pictures leak to the person or to SKY | Aliases travel only to my own devices, end to end. Contact pictures never leave the phone. |
+| Unwanted duo stickers | Consent travels end to end in both directions. The sender's app needs both; **the receiving phone drops duo stickers from anyone it hasn't allowed**, whatever the sender's app does. |
+| GIF provider tracks users | The server proxies search and media. The provider sees SKY's address, key and search words, not the user's IP or identity. No user ids are sent; the words aren't logged. |
+| GIF proxy used for SSRF | Media URLs are HMAC-signed by the server and must be on the provider's media-host allowlist, over HTTPS. Redirects are off, the size is capped, and only `image/gif` or `image/webp` is passed on. All tested against a hostile mock. |
+| GIFs as tracking links in chats | GIFs are re-sent as encrypted attachments (`gif` kind has no URL field). Recipients never contact the provider. The app checks magic bytes before sending. |
+| Decrypted media cached to disk | Photos and GIFs are decrypted into memory (data URIs). expo-image uses `cachePolicy="none"`. Camera, picker and encoder files are deleted at once. SKY Camera captures to base64, not a file. |
+| Selfie data | Shrunk to 96 px in memory, its file deleted, used for two colour medians, then dropped. No face detection, geometry or template. Never uploaded. |
+| Effects harm accessibility | Effects are optional, off under Reduce Motion, and play once. GIFs don't animate under Reduce Motion. Every camera gesture has a button. |
+
 ## 6. Known gaps (tracked)
 - **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
   never compiled. Android is built in CI; neither has run on a physical phone yet.
@@ -173,6 +187,9 @@ check for receipts and typing, and the Close Circle check for "active".
 - **Screenshot alerts are best effort:** not on Android before 14 (it would need storage
   access), and a modified client can skip them. FLAG_SECURE covers the photo viewer
   only until Phase 7 (locked chats, Vault).
+- **GIF search words reach the provider** (through SKY). They aren't tied to a user
+  there, but the words themselves may be sensitive. SKY's server sees them too and
+  doesn't store them.
 - **Media sizes are visible to the relay** (an encrypted photo's size is roughly its
   JPEG size). Padding media to buckets is a possible later step.
 - Lock screens and Vault are UI-only and accept any PIN (labelled).
