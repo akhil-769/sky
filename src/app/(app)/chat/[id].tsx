@@ -129,6 +129,7 @@ export default function ChatScreen() {
     onOpenFile: real ? (m) => openFile(m) : undefined,
     onRetry: real ? msgr.retry : undefined,
     onReplayVibe: (pat) => previewPattern(VIBE_PATTERNS.find((v) => v.id === pat)?.timings ?? []),
+    onVibeBack: real ? (pat) => router.push({ pathname: '/vibe/[id]', params: { id, pattern: pat } }) : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [p, font, chat?.textSize, chat?.members, chat?.peer, textScale, now, isGroup, nameOf, state.contacts, messages, id, a, real, msgr]);
 
@@ -239,7 +240,7 @@ export default function ChatScreen() {
         <Row label="Chat personality" detail={`${p.name} · ${CHAT_FONTS[font].label} · fonts, symbols, effects`} onPress={() => { close(); router.push(`/personality/${id}`); }} />
         <Row label="Disappearing timer" detail={`${ttlLabel(chat.ttlMs)} from when each message is sent`} onPress={() => { close(); setTimeout(openTimer, 350); }} />
         {!isGroup && contact ? <Row label="Private alias" detail={contact.alias ? `You call them “${contact.alias}”` : 'Rename them just for you'} onPress={() => { close(); setTimeout(openAlias, 350); }} /> : null}
-        {!isGroup && !real ? <Row label="Send a VIBE" detail="A real buzz on their phone (Phase 8)" onPress={() => { close(); router.push(`/vibe/${id}`); }} /> : null}
+        {!isGroup ? <Row label="Send a VIBE" detail={real ? 'A real buzz on their phone, if you both allow it' : 'Demo chat: nothing is sent'} onPress={() => { close(); router.push(`/vibe/${id}`); }} /> : null}
         <Row label={chat.locked ? 'Move back to inbox' : 'Lock chat'} detail={chat.locked ? 'Unlocked and shown in your inbox again' : 'Sealed with your PIN and hidden from your inbox'} onPress={async () => {
           close();
           if (chat.locked) { lock.unlockChat(id); return; }
@@ -459,7 +460,7 @@ export default function ChatScreen() {
                   <T v="mono" color={p.onTheirs}>GIF</T>
                 </Press>
               ) : null}
-              {!isGroup && !real ? (
+              {!isGroup ? (
                 <Press onPress={() => { setTray('none'); router.push(`/vibe/${id}`); }} accessibilityLabel="VIBE" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.accent }}>
                   <Icon name="vibe" size={17} color="#0B0D17" /><T v="mono" color="#0B0D17">VIBE</T>
                 </Press>

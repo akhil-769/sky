@@ -12,6 +12,7 @@ export type RelayFrame =
   | { type: 'delivered'; id: string }
   | { type: 'typing'; from: string; on: boolean }
   | { type: 'revoked' }
+  | { type: 'vibe'; id: string; from: string; pattern: string; at: number }
   | { type: 'security'; id: string; kind: 'device_linked' | 'device_revoked' | 'recovered'; device_name: string | null; at: number };
 
 export type RelayStatus = 'offline' | 'connecting' | 'online';
@@ -83,7 +84,7 @@ export class Relay {
         this.attempt = 0;
         this.onStatus('online');
         this.pingTimer = setInterval(() => this.send({ type: 'ping' }), 25_000);
-      } else if (f.type === 'envelope' || f.type === 'delivered' || f.type === 'typing' || f.type === 'revoked') {
+      } else if (f.type === 'envelope' || f.type === 'delivered' || f.type === 'typing' || f.type === 'revoked' || f.type === 'vibe') {
         this.onFrame(f as RelayFrame);
       }
     };

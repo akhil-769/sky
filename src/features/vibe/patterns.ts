@@ -7,21 +7,18 @@
  *
  * Timings follow Android's Vibration pattern format: [wait, buzz, wait, buzz…] in ms.
  * iOS cannot play custom remote patterns; it gets the standard notification haptic.
+ * No custom rhythms: Android plays a VIBE through a notification channel, which has a
+ * fixed rhythm (and that's what lets Do Not Disturb and the person's settings apply).
  */
-export type VibePatternId = 'single' | 'double' | 'triple' | 'heartbeat' | 'long' | 'custom';
+import { VIBE_LABELS, VIBE_PATTERNS as ALL_PATTERNS, VIBE_TIMINGS, type VibePattern } from '@/features/push/pushPayload';
 
-export const VIBE_PATTERNS: { id: VibePatternId; label: string; timings: number[] }[] = [
-  { id: 'single', label: 'Single', timings: [0, 180] },
-  { id: 'double', label: 'Double', timings: [0, 140, 120, 140] },
-  { id: 'triple', label: 'Triple', timings: [0, 110, 100, 110, 100, 110] },
-  { id: 'heartbeat', label: 'Heartbeat', timings: [0, 90, 90, 160, 520, 90, 90, 160] },
-  { id: 'long', label: 'Long', timings: [0, 900] },
-  { id: 'custom', label: 'Custom', timings: [] },
-];
+export type VibePatternId = VibePattern;
+
+/** The five patterns SKY can deliver (same timings as the Android channels). */
+export const VIBE_PATTERNS: { id: VibePatternId; label: string; timings: number[] }[] =
+  ALL_PATTERNS.map((id) => ({ id, label: VIBE_LABELS[id], timings: VIBE_TIMINGS[id] }));
 
 export const VIBE_COOLDOWN_MS = 30_000;
-export const CUSTOM_MAX_PULSES = 8;
-export const CUSTOM_MAX_TOTAL_MS = 4_000;
 
 export type VibeAudience = 'everyone' | 'friends' | 'nobody';
 
@@ -54,16 +51,3 @@ export function canSendVibe(i: VibeCheckInput): VibeCheck {
   return { ok: true };
 }
 
-/** Turn recorded tap durations into a bounded, valid pattern. */
-export function buildCustomPattern(pulses: { gap: number; buzz: number }[]): number[] {
-  const out: number[] = [];
-  let total = 0;
-  for (const p of pulses.slice(0, CUSTOM_MAX_PULSES)) {
-    const gap = Math.min(800, Math.max(out.length ? 60 : 0, Math.round(p.gap)));
-    const buzz = Math.min(800, Math.max(40, Math.round(p.buzz)));
-    if (total + gap + buzz > CUSTOM_MAX_TOTAL_MS) break;
-    out.push(gap, buzz);
-    total += gap + buzz;
-  }
-  return out;
-}

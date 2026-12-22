@@ -44,6 +44,8 @@ export type BubbleCtx = {
   onKeyChange?: () => void;
   onReact: (m: Message, emoji: string) => void;
   onReplayVibe: (pattern: string) => void;
+  /** Real chats: answer a VIBE with one (opens the composer on the same pattern). */
+  onVibeBack?: (pattern: string) => void;
   /** Real chats: fetch and decrypt a voice note. */
   loadVoice?: (m: Extract<Message, { kind: 'voice' }>) => Promise<{ ext: string; audio: Uint8Array }>;
   /** Real chats: fetch and decrypt a photo (in memory). */
@@ -147,12 +149,15 @@ export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: 
         <View style={[{ backgroundColor: '#0B0D17', padding: 14, width: 236, gap: 10, borderWidth: 2, borderColor: p.accent }, radius]}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
             <T v="h3" color={p.accent} style={{ letterSpacing: 2 }}>VIBE</T>
-            <T v="label" color="#FFFFFF99">{pat?.label ?? 'Custom'}</T>
+            <T v="label" color="#FFFFFF99">{pat?.label ?? 'VIBE'}</T>
           </View>
           <VibeWave timings={pat?.timings.length ? pat.timings : [0, 120, 120, 200]} color={p.accent} />
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <T v="small" color="#FFFFFFAA" style={{ flex: 1 }}>Not sent · prototype</T>
-            <T v="label" color={p.accent} accessibilityRole="button" onPress={() => ctx.onReplayVibe(m.pattern)} style={{ padding: 4 }}>Replay</T>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <T v="small" color={m.vibeStatus === 'failed' ? '#FF8FA3' : '#FFFFFFAA'} style={{ flex: 1 }} accessibilityLiveRegion="polite">{vibeStatusText(m)}</T>
+            <T v="label" color={p.accent} accessibilityRole="button" accessibilityLabel="Replay this VIBE on my phone" onPress={() => ctx.onReplayVibe(m.pattern)} style={{ padding: 4 }}>Replay</T>
+            {m.vibeStatus === 'received' && ctx.onVibeBack ? (
+              <T v="label" color={p.accent} accessibilityRole="button" accessibilityLabel="Send a VIBE back" onPress={() => ctx.onVibeBack?.(m.pattern)} style={{ padding: 4 }}>VIBE back</T>
+            ) : null}
           </View>
         </View>
       );
@@ -247,4 +252,16 @@ function Wiggle({ on, children }: { on: boolean; children: React.ReactNode }) {
   }, [on, r]);
   const style = useAnimatedStyle(() => ({ transform: [{ rotate: `${r.value}deg` }] }));
   return <Animated.View style={style}>{children}</Animated.View>;
+}
+
+/** Only what SKY knows. Never "vibrated": their phone's settings decide that. */
+function vibeStatusText(m: Extract<Message, { kind: 'vibe' }>): string {
+  switch (m.vibeStatus) {
+    case 'prototype-not-sent': return 'Not sent · demo chat';
+    case 'sending': return 'Sending…';
+    case 'sent': return 'Sent';
+    case 'delivered': return 'Delivered to device';
+    case 'failed': return m.note ?? 'Not sent';
+    case 'received': return 'Sent to you';
+  }
 }

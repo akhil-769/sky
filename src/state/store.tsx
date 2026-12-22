@@ -12,7 +12,7 @@ import { DEFAULT_AVATAR, type AvatarConfig } from '@/features/avatar/config';
 import { freshGhostPrefs, type GhostPrefs } from '@/features/ghost/policy';
 import { applyReaction, applyVote, reactionOf, toggleChoice } from '@/features/messaging/reactions';
 import { DEFAULT_TTL_MS, pruneExpired, ttlLabel } from '@/features/messaging/expiry';
-import type { Chat, Message, MessageStatus, Sender } from '@/features/messaging/types';
+import type { Chat, Message, MessageStatus, Sender, VibeStatus } from '@/features/messaging/types';
 import { sampleChats, sampleContacts, sampleInvites, sampleMessages, sampleRequests } from '@/data/sample';
 import type { Contact, Me, Settings, State, StickerRef } from './types';
 import type { Space } from '@/features/lock/lockKeys';
@@ -254,6 +254,27 @@ function makeActions(set: Set) {
       set((s) => {
         const msg: Message = { id: localId('v'), chatId, from: 'me', sentAt: Date.now(), ttlMs: s.chats[chatId]?.ttlMs ?? DEFAULT_TTL_MS, kind: 'vibe', pattern, vibeStatus: 'prototype-not-sent' };
         return { ...s, lastVibeAt: { ...s.lastVibeAt, [contactId]: Date.now() }, messages: { ...s.messages, [chatId]: [...(s.messages[chatId] ?? []), msg] } };
+      }),
+
+    /** Update one of my VIBEs (after the server answers). */
+    patchVibe: (chatId: string, msgId: string, patch: { vibeStatus?: VibeStatus; vibeId?: string; note?: string }) =>
+      set((s) => {
+        const list = s.messages[chatId];
+        if (!list?.some((m) => m.id === msgId)) return s;
+        return { ...s, messages: { ...s.messages, [chatId]: list.map((m) => (m.id === msgId && m.kind === 'vibe' ? { ...m, ...patch } : m)) } };
+      }),
+    /** The server says these of my VIBEs reached the other phone. */
+    vibesDelivered: (vibeIds: string[]) =>
+      set((s) => {
+        const want = new Set(vibeIds);
+        let changed = false;
+        const messages = { ...s.messages };
+        for (const [cid, list] of Object.entries(s.messages)) {
+          if (!list.some((m) => m.kind === 'vibe' && m.vibeStatus === 'sent' && m.vibeId && want.has(m.vibeId))) continue;
+          changed = true;
+          messages[cid] = list.map((m) => (m.kind === 'vibe' && m.vibeStatus === 'sent' && m.vibeId && want.has(m.vibeId) ? { ...m, vibeStatus: 'delivered' as const } : m));
+        }
+        return changed ? { ...s, messages } : s;
       }),
 
     // ---- avatar ----

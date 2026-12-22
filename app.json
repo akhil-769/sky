@@ -32,7 +32,8 @@
         "android.permission.READ_MEDIA_VIDEO",
         "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
         "android.permission.READ_MEDIA_AUDIO",
-        "android.permission.ACCESS_MEDIA_LOCATION"
+        "android.permission.ACCESS_MEDIA_LOCATION",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#070B1F",
@@ -86,6 +87,14 @@
         "expo-sqlite",
         {
           "useSQLCipher": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#C8FF2E",
+          "mode": "production",
+          "enableBackgroundRemoteNotifications": false
         }
       ],
       "./modules/sky-signal/app.plugin.js",

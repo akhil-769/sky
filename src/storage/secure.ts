@@ -35,6 +35,12 @@ export const KEYS = {
   lockAttempts: 'sky.lock.attempts',
   /** App lock, auto-lock, biometrics on/off, wipe-after choice. */
   lockSettings: 'sky.lock.settings',
+  /** This device's push-payload key (32 bytes; the server encrypts pushes with it). */
+  pushKey: 'sky.push.key',
+  /** Names to show in VIBE notifications, and muted senders (read by the push handler). */
+  pushNames: 'sky.push.names',
+  /** Push turned on for this device (the token itself lives on the server). */
+  pushOn: 'sky.push.on',
 } as const;
 
 /**

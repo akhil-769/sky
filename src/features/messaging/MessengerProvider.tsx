@@ -53,6 +53,8 @@ import { fetchGif, sniffAnimated, type GifResult } from '@/features/media/gifs';
 import { isJpeg } from '@/features/media/jpegClean';
 import { checkFile } from '@/features/media/fileTypes';
 import { useLock } from '@/features/lock/LockProvider';
+import { emitVibe } from '@/features/push/vibeBus';
+import { isVibePattern } from '@/features/push/pushPayload';
 import type { Stashed } from '@/features/lock/sealedSpace';
 import type { PreparedPhoto } from '@/features/media/photo';
 import { SealedSender, pinnedTrustRoot } from './sealedSender';
@@ -231,7 +233,9 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   type Posted = { id?: string; expires_at?: number };
 
   /** Encrypt for every device of `to` and post: sealed when possible, else identified. */
-  const post = useCallback(async (to: string, ttl: number, plaintext: Uint8Array, kind: 'message' | 'receipt') => {
+  // `urgent`: wake their phone with a content-free push if SKY isn't open there. Only new
+  // messages are; receipts, reactions, key shares and settings never wake anyone.
+  const post = useCallback(async (to: string, ttl: number, plaintext: Uint8Array, kind: 'message' | 'receipt', urgent = false) => {
     const m = await getSignal();
     const ss = sealedRef.current;
     let sealing: Sealing<Posted> | null = null;
@@ -240,12 +244,12 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       m.trustRoot = ss.trustRoot();
       if (cert && key) {
         sealing = { certificate: cert, post: (body, devices) => request<Posted>('POST', '/v1/messages/sealed', {
-          body: { to, body: b64url(body), ttl, devices }, headers: { 'Unidentified-Access-Key': key },
+          body: { to, body: b64url(body), ttl, devices, urgent }, headers: { 'Unidentified-Access-Key': key },
         }) };
       }
     }
     return signalSend(m, to, plaintext, (body, devices) =>
-      call<Posted>('POST', '/v1/messages', { to, kind, body: b64url(body), ttl, devices }), sealing);
+      call<Posted>('POST', '/v1/messages', { to, kind, body: b64url(body), ttl, devices, urgent }), sealing);
   }, [call, getSignal]);
 
   /** Give `to` my current access key, once per key (so they can send to me sealed). */
@@ -274,7 +278,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     try {
       await signalSend(m, me, encodeWire({ v: 1, t: 'sync', to, w }), (body, devices) => {
         if (!devices.length) { noOtherDevices.current = true; return Promise.resolve({}); }
-        return call<{ id?: string }>('POST', '/v1/messages', { to: me, kind: 'message', body: b64url(body), ttl, devices });
+        return call<{ id?: string }>('POST', '/v1/messages', { to: me, kind: 'message', body: b64url(body), ttl, devices, urgent: false });
       });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'no_keys') noOtherDevices.current = true;
@@ -291,7 +295,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     try {
       if (kind === 'message') await shareKey(to, ttl).catch(() => {});
       const pt = encodeWire(wire);
-      const r = await post(to, ttl, pt, kind);
+      const r = await post(to, ttl, pt, kind, kind === 'message' && wire.t === 'msg');
       if (r.id) sentLog.current.record(r.id, { to, chatId, plaintext: pt, kind, at: Date.now(), expiresAt: r.expires_at ?? Date.now() + ttl * 1000 });
       if (trackId && r.id) {
         if (!r.sealed) sentEnvelopes.current.set(r.id, { chatId, msgId: trackId }); // sealed: the E2EE receipt says delivered
@@ -669,6 +673,11 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       case 'security':
         noOtherDevices.current = false; // a device was linked or removed: ask again
         setSecurityAlerts((l) => [{ id: f.id, kind: f.kind, deviceName: f.device_name, at: f.at }, ...l.filter((x) => x.id !== f.id)].slice(0, 20));
+        break;
+      case 'vibe':
+        if (typeof f.id === 'string' && typeof f.from === 'string' && isVibePattern(f.pattern) && typeof f.at === 'number') {
+          emitVibe({ id: f.id, from: f.from, pattern: f.pattern, at: f.at });
+        }
         break;
       case 'revoked':
         // Let the session notice (it will wipe and return to onboarding).

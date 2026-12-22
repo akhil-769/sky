@@ -15,6 +15,7 @@ import type { AutoDelete } from '@/state/types';
 import { AUTO_DELETE_DAYS } from '@/features/identity/types';
 import { useSkyApi } from '@/features/identity/api';
 import { useLock } from '@/features/lock/LockProvider';
+import { useVibes } from '@/features/vibe/VibeProvider';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
 import { BlockedSheet, LeaveSheet, RegistrationLockSheet } from '@/features/identity/AccountSheets';
 
@@ -39,6 +40,7 @@ export default function Settings() {
   };
   const planned = (title: string, phase: number, body: string, points?: string[]) => () => sheet.show({ title, phase, body, points });
   const lock = useLock();
+  const vibes = useVibes();
 
   // Decoy view: only harmless settings. No account, security or sign-out controls.
   if (s.lock.mode === 'decoy') {
@@ -91,7 +93,7 @@ export default function Settings() {
         <T v="small" muted>{s.settings.autoDelete === 'off'
           ? 'Off: your account stays until you delete it.'
           : 'If you don’t open SKY on any of your devices for this long, SKY’s server deletes your account and everything it holds for you. Opening SKY resets the clock.'}</T>
-        <T v="small" muted>The server keeps only the date, not when you were online, and only while this is on. Contacts only ever see “deleted”, never why. Reminders 7 days and 1 day before need notifications (Phase 8), so for now there are none.</T>
+        <T v="small" muted>The server keeps only the date, not when you were online, and only while this is on. Contacts only ever see “deleted”, never why. Reminders 7 days and 1 day before aren’t sent yet.</T>
       </View>
 
       <SectionLabel n="02">Privacy</SectionLabel>
@@ -100,12 +102,6 @@ export default function Settings() {
       <Row label="Discoverable by username" detail="Exact-match search only" right={<Toggle label="Discoverable by username" value={s.settings.discoverable} onChange={setDiscoverable} />} />
       <Row label="Message requests & filters" detail={`${s.settings.requestFilters.length} filters`} onPress={() => router.push('/requests')} />
       <Row label="Group invites from non-friends" right={<Toggle label="Group invites from non-friends" value={s.settings.groupInvitesFromStrangers} onChange={(groupInvitesFromStrangers) => a.updateSettings({ groupInvitesFromStrangers })} />} />
-      <View style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
-        <T v="bodyStrong">Who can send you Vibes</T>
-        <Segmented label="Who can send you Vibes" value={s.settings.vibeAudience} onChange={(vibeAudience) => a.updateSettings({ vibeAudience })}
-          options={[{ value: 'everyone', label: 'Everyone' }, { value: 'friends', label: 'Friends only' }, { value: 'nobody', label: 'Nobody' }]} />
-        <T v="small" muted>Even then, both of you must allow Vibes for each other.</T>
-      </View>
       <Row label="Blocked" detail="People who can’t find or request you" onPress={() => sheet.sheet({ title: 'Blocked', render: () => <BlockedSheet /> })} />
       <Row label="Network Protection" detail="Tor via Orbot or your own proxy · off by default" onPress={() => router.push('/network')} />
 
@@ -121,7 +117,7 @@ export default function Settings() {
 
       <SectionLabel n="05">Storage</SectionLabel>
       <Row label="SKY Vault" detail="Notes, images, documents" onPress={() => router.push('/vault')} />
-      <Row label="Notifications" detail="Off. Asked only when you turn them on" onPress={planned('Notifications', 8, 'Push notifications contain no message text or sender names. They only wake SKY to fetch and decrypt on your phone. Previews are hidden for locked chats.')} />
+      <Row label="Notifications & VIBE" detail={`${vibes?.push.on ? 'On' : 'Off'} · VIBEs from ${vibes?.policy === 'everyone' ? 'all connections' : vibes?.policy === 'nobody' ? 'nobody' : 'people you pick'}`} onPress={() => router.push('/notifications')} />
 
       <SectionLabel n="06">Permissions</SectionLabel>
       <Row label="Every permission, explained" detail="Nothing granted. Nothing requested." onPress={() => router.push('/permissions')} />

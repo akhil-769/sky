@@ -6,7 +6,7 @@ import { validateUsername } from '@/features/identity/username';
 import { generateRecoveryKey, RECOVERY_KEY_ENTROPY_BITS, parsePairingCode, formatPairingCode } from '@/features/identity/codes';
 import { DEFAULT_TTL_MS, isExpired, pruneExpired, remainingFraction, clampCustomTtl, CUSTOM_TTL_MAX_MS } from '@/features/messaging/expiry';
 import { GHOST_DEFAULTS, freshGhostPrefs, canSeeReadReceipt, canSeeTyping, canSeeActiveStatus } from '@/features/ghost/policy';
-import { canSendVibe, buildCustomPattern, VIBE_COOLDOWN_MS, CUSTOM_MAX_TOTAL_MS, type VibeCheckInput } from '@/features/vibe/patterns';
+import { canSendVibe, VIBE_COOLDOWN_MS, VIBE_PATTERNS, type VibeCheckInput } from '@/features/vibe/patterns';
 import { DEFAULT_AVATAR, randomizeAvatar, sanitizeAvatar } from '@/features/avatar/config';
 import { HOUR, SECOND } from '@/lib/time';
 
@@ -125,10 +125,8 @@ describe('remote vibe consent', () => {
     ['muted', { recipientMutedSender: true }],
     ['cooldown', { lastSentAt: 100_000 - VIBE_COOLDOWN_MS + 1 }],
   ])('blocks when %s', (_n, patch) => expect(canSendVibe({ ...ok, ...patch }).ok).toBe(false));
-  it('custom patterns are bounded', () => {
-    const p = buildCustomPattern(Array.from({ length: 20 }, () => ({ gap: 5000, buzz: 5000 })));
-    expect(p.reduce((s, v) => s + v, 0)).toBeLessThanOrEqual(CUSTOM_MAX_TOTAL_MS);
-    expect(p.length % 2).toBe(0);
+  it('offers exactly the five patterns the server and the Android channels know', () => {
+    expect(VIBE_PATTERNS.map((p) => p.id)).toEqual(['single', 'double', 'triple', 'heartbeat', 'long']);
   });
 });
 
