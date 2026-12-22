@@ -100,7 +100,9 @@ jobs:
           (cd android && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:processReleaseMainManifest --no-daemon -q)
           release=$(find android/app/build/intermediates -path '*release*' -name AndroidManifest.xml | grep -i merged | head -1)
           echo "release manifest: $release"
-          grep -o 'uses-permission[^>]*android:name="[^"]*"' "$release" | tee perms-release.txt
+          # Elements with several attributes span lines: flatten first. Covers -sdk-23 too.
+          tr '\n' ' ' < "$release" | grep -o '<uses-permission[^>]*>' | tr -s ' ' | tee perms-release.txt
+          grep -q DETECT_SCREEN_CAPTURE perms-release.txt # sanity: multi-line entries are seen
           test -s perms-release.txt
           ! grep -E "$deny|SYSTEM_ALERT_WINDOW|ACCESS_LOCAL_NETWORK" perms-release.txt
 
