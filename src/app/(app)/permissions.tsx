@@ -39,7 +39,8 @@ export default function Permissions() {
         </View>
       ))}
       {Platform.OS !== 'web' ? <Button label="Open system settings" variant="ghost" full icon="chevron" style={{ marginTop: 20 }} onPress={() => { Linking.openSettings().catch(() => {}); }} /> : null}
-      <T v="small" muted style={{ marginTop: 14 }}>On Android SKY declares only Vibration, Camera and Microphone. Camera is asked for only when you scan; Microphone only when you tap Voice in a chat. Contacts, location and storage are blocked in the build. Android backups are disabled.</T>
+      <T v="small" muted style={{ marginTop: 14 }}>Sending a photo uses your phone’s own photo picker: SKY gets only the photo you pick, so it needs no access to your library.</T>
+      <T v="small" muted style={{ marginTop: 10 }}>On Android SKY asks for only two things, Camera and Microphone, each on first tap. It also declares Vibration and screenshot detection (Android 14+); neither shows a prompt or can see your screen. Contacts, location, storage and media access are blocked in the build, and CI checks the built app for them. Android backups are disabled.</T>
     </Screen>
   );
 }

@@ -141,6 +141,19 @@ check for receipts and typing, and the Close Circle check for "active".
 | Broken session loses messages | Retry receipts: reset and re-request once; the sender resends once (rate limited, in-memory, never past the message's own expiry, same envelope kind). |
 | Forged "sync" from someone else | Sync copies are accepted only from my own identity (checked by the session, not the relay's label). |
 
+## 5e. Phase 5 controls (ephemeral media)
+
+| Threat | Control |
+|---|---|
+| Recipient keeps re-opening a view-once photo | The server counts views (atomic conditional update) and refuses once used up; the bytes need a ticket from that count; the last view deletes the blob. A modified app can't get more views. |
+| Guessing or reusing blob links | Blob ids are random UUIDs, readable only by sender and recipient accounts (RLS), and only with an HMAC ticket bound to blob, account and a 60 s expiry. |
+| Sender re-reads a view-limited photo, or a linked device of theirs does | The server refuses opens by the owner account for limited blobs. |
+| Media outlives the message | Blobs expire with the chat timer (refused past it, swept), are deleted at the last view, and are revoked when the sender deletes the message. |
+| Photo metadata leaks location or device | Re-encoded as JPEG, then every APP1–APP15 and COM segment is removed by a tested parser. Anything it can't parse is not sent. |
+| Decrypted photos left on disk | Decrypted only into memory (data URIs); picker and encoder files are deleted right after reading. Voice playback uses a private cache file deleted when it ends (since Phase 3). |
+| Screenshots of view-limited photos | Android: FLAG_SECURE while the viewer is open. iOS: detected and reported in the chat; app-switcher snapshot blurred. Android 14+ detects screenshots elsewhere in a chat. **No absolute prevention:** another camera, older Androids and modified apps can still copy. |
+| Picker used as a way into the photo library | The system picker returns only the picked photo; SKY holds no photo-library, media or storage permission (blocked in the build, checked in CI). |
+
 ## 6. Known gaps (tracked)
 - **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
   never compiled. Android is built in CI; neither has run on a physical phone yet.
@@ -156,7 +169,12 @@ check for receipts and typing, and the Close Circle check for "active".
 - **Sealed-sender keys:** the trust root's private key must stay offline. Whoever holds
   it (or the server's certificate key) can mint certificates. These only label who sent
   a message: the inner Signal session still authenticates the sender's identity key.
-- No reporting flow for real messages yet (Phase 4/5).
+- No reporting flow for real messages yet.
+- **Screenshot alerts are best effort:** not on Android before 14 (it would need storage
+  access), and a modified client can skip them. FLAG_SECURE covers the photo viewer
+  only until Phase 7 (locked chats, Vault).
+- **Media sizes are visible to the relay** (an encrypted photo's size is roughly its
+  JPEG size). Padding media to buckets is a possible later step.
 - Lock screens and Vault are UI-only and accept any PIN (labelled).
 - ~~libsignal licensing~~: compatible, both AGPL-3.0 (ADR-017).
 - **Registration Lock vs a stolen database:** someone holding a copy of the database could

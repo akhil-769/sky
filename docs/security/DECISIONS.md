@@ -307,3 +307,52 @@ The apps move when Signal publishes a newer Android artifact SKY can fetch.
 - **No other devices.** Sync copies stop after the server says there are no other
   devices. They start again on a security alert or when a copy arrives.
 
+## ADR-019 — View limits counted by the server, with signed tickets
+**Decision (Phase 5):** photos and voice notes can be limited to 1, 2, 3 or 5 views
+(voice: listen once). The relay counts views; the app only displays them.
+
+- `POST /v1/blobs/{id}/open` uses a view in one conditional `UPDATE … WHERE views <
+  max_views RETURNING`, so two opens at once can't both get the last view. It returns
+  an HMAC-SHA256 ticket over `blob id | account | expiry` (server secret, 60 s).
+- `GET /v1/blobs/{id}?t=&e=` serves the encrypted bytes only with a valid ticket for that
+  account, compared in constant time. When that open used the last view, the row is
+  deleted in the same transaction as it is read. If the ticket is never redeemed, the
+  sweeper deletes the used-up blob after 2 minutes.
+- The owner can't open a limited blob (so neither can the sender's other devices). It
+  can open unlimited ones, and those opens aren't counted. When owner and recipient are
+  the same account (history transfer to a new device), the recipient rules apply; that
+  blob allows two opens.
+- `DELETE /v1/blobs/{id}` lets the sender revoke. Deleting the message calls it.
+- The content key never reaches the server: each file has its own `secretbox` key inside
+  the Signal message (unchanged since Phase 3).
+
+**Why tickets rather than a plain authenticated GET:** the count and the access are
+bound together. Bytes are served only after a view has been counted, and a leaked URL
+alone is useless (it needs the account's token too and expires in a minute).
+"Expiring, signed access credentials" is in spec §12.
+
+**Photos:**
+- The system picker (PHPicker on iOS, the Android photo picker) needs no permission.
+- Photos are re-encoded with `expo-image-manipulator` (JPEG, at most 2048 px), then
+  `stripJpegMetadata` removes every APP1–APP15 and COM segment and writes a bare JFIF
+  header.
+- We strip in our own code, as well as relying on re-encoding, because what each
+  platform's encoder keeps isn't documented or stable.
+- The parser copies only segment structure. Anything malformed is refused, never sent
+  half-cleaned.
+
+**Viewer:** it decrypts into a data URI in memory and writes no file. It's a stack
+screen, not a `Modal`, because Android dialogs don't inherit FLAG_SECURE from the
+activity.
+
+**Screenshots:**
+- `expo-screen-capture` reports screenshots on iOS, and on Android 14+ through the system
+  callback (`DETECT_SCREEN_CAPTURE`, a normal permission with no prompt).
+- On older Androids detection needs storage access, which SKY blocks, so it is off there.
+- The app sends `{t:'shot'}` in the chat, and both sides show and keep an event.
+- Never described as prevention.
+
+**Testing:** server integration tests (limits, races by construction, tickets, deletion,
+sweeping, revocation); a two-client integration test of a view-once photo; unit tests for
+the metadata stripper and wire validation; CI checks the APK's merged permissions.
+

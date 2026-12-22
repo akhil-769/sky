@@ -26,6 +26,9 @@ CI runs four dependency and secret gates on every push (`.github/workflows/ci.ym
 | Client | `expo-sqlite` with SQLCipher | Encrypted on-device database |
 | Client | `tweetnacl` 1.0.3 | Attachment blobs only: per-file `secretbox` key carried inside the Signal message |
 | Client | `expo-audio`, `expo-file-system` | Voice note recording and playback (no crypto) |
+| Client | `expo-image-picker` ~58.0 | System photo picker only (photo-library permission disabled; no camera use) |
+| Client | `expo-image-manipulator` ~58.0 | Re-encodes photos to JPEG before metadata stripping (no crypto) |
+| Client | `expo-screen-capture` ~58.0 | FLAG_SECURE, screenshot detection (iOS, Android 14+), iOS app-switcher blur |
 
 The noble libraries have had independent audits and have no dependencies. tweetnacl-js
 was audited by Cure53 (2017), has no dependencies, and its PRNG is wired to the OS CSPRNG

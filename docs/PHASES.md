@@ -6,15 +6,66 @@ Work goes one phase at a time, with a review stop at the end of each.
 |---|---|---|
 | 1 | Product design: brand, design system, navigation, onboarding, all main screens, interactive prototype | Done, reviewed |
 | 2 | Identity: device keys, username service, SKY ID, QR, pairing, requests, CI security pipeline | Done, reviewed |
-| 3 | Messaging: real-time 1:1 over WebSockets, replies, reactions, voice notes, Ghost Mode server rules | **Done: awaiting review** |
-| 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | **Done: awaiting review** (parts 1 and 2 below) |
-| 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | |
+| 3 | Messaging: real-time 1:1 over WebSockets, replies, reactions, voice notes, Ghost Mode server rules | Done, reviewed |
+| 4 | Security: libsignal E2EE, key management, safety numbers, SQLCipher, session revocation, hardening, multi-device, transfer | Done, reviewed (parts 1 and 2 below) |
+| 5 | Ephemeral: server expiry, view limits, screenshot alerts, secure media | **Done: awaiting review** |
 | 6 | Personalisation: Alias sync, effects, GIFs, SKY Camera, avatar overlay, avatar & duo stickers, selfie assist | |
 | 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | |
 | 8 | Remote Vibe: FCM/APNs push, channels, consent & cooldown on the server | |
 | 9 | Groups: MLS, invites, roles, group safety | |
 | 10 | Key transparency, backend hardening | |
 | 11 | Testing & release: MASTG/MobSF, pen test, independent crypto audit, bug bounty | |
+
+## Phase 5 (ephemeral)
+
+| Deliverable | Where |
+|---|---|
+| View limits (once, twice, 3, 5, until expiry), counted by the server; the last view deletes | `0007_view_limits.sql`, `routes/messaging.rs` (`open_blob`, `get_blob`), ADR-019 |
+| Signed, one-minute access tickets for every blob (photos, voice, history transfer) | `routes/messaging.rs`, `media/blobAccess.ts` |
+| Sender revokes media by deleting the message | `DELETE /v1/blobs/{id}`, `MessengerProvider.tsx` (`sendDelete`) |
+| Photos: system picker (no permission), re-encoded, every metadata segment removed, per-file key | `media/photo.ts`, `media/jpegClean.ts` |
+| Full-screen viewer, decrypted in memory only; FLAG_SECURE while open | `(app)/media/[id].tsx`, `media/mediaMemory.ts`, `media/screen.ts` |
+| Listen-once voice notes | `VoiceRecorder` toggle in `chat/[id].tsx`, `VoiceBubble.tsx` |
+| Screenshot alerts in the chat (iOS, Android 14+), logged on both sides; iOS app-switcher blur | `media/screen.ts`, wire type `shot` |
+| Server expiry (already since Phase 3): envelopes and blobs refused past expiry and swept every 5 minutes | `routes/messaging.rs`, `lib.rs` (`sweep`) |
+| Permissions: READ_MEDIA_* and ACCESS_MEDIA_LOCATION blocked; no iOS photo-library string; CI checks the APK | `app.json`, `.github/workflows/ci.yml` |
+
+### How it was verified
+- **Server integration tests (Postgres):**
+  - The recipient of a view-once blob gets exactly one open, even before fetching (409 after).
+  - The sender can't open a limited blob (403).
+  - A ticket works only for its blob, account and expiry, and none at all means no bytes.
+  - The bytes are served once, then the blob is gone (404).
+  - Twice means two opens. Unlimited blobs open for both sides.
+  - 4 views is refused.
+  - Forged and expired tickets are refused.
+  - The sweeper removes a used-up blob whose ticket was never redeemed.
+  - Only the sender can revoke, and revoked means gone.
+- **Two real clients through the real server:** a JPEG with GPS in its EXIF is stripped,
+  sealed and uploaded as view-once. The image message goes through Signal; the recipient
+  opens it once and gets exactly the clean bytes; then it's gone. The upload never
+  contains the GPS text.
+- **Unit tests:**
+  - `stripJpegMetadata` removes EXIF, XMP, ICC, JFXX thumbnails and comments, keeps the
+    image data, and is idempotent. It refuses PNGs, truncated files, missing EOI and bad
+    lengths.
+  - Wire validation for `image`, listen-once `voice` and `shot`, with hostile variants.
+  - In-memory photo cache: data URIs, size cap, clearing.
+- **Prebuild (Android and iOS):** the Android manifest blocks every storage and media
+  permission. Info.plist has camera and microphone strings only. CI now dumps the built
+  APK's merged permissions and fails on any storage, media, contacts or location entry.
+
+### Not done / not verified
+- **On a phone:** the picker, re-encoding, FLAG_SECURE and screenshot detection haven't
+  run on a physical device (iOS has not been compiled at all).
+- **Screenshot detection limits:** Android before 14 can't detect screenshots without
+  storage access, which SKY never asks for, so there it isn't detected. iPhones can't
+  block screenshots, only report them. Nobody can stop another camera, and a modified
+  app can skip the alert.
+- FLAG_SECURE covers the photo viewer only. Locked chats and the Vault get it with
+  Phase 7.
+- Files (§14) are Phase 7. SKY Camera and photo editing are Phase 6.
+- 1×/1.5×/2× voice playback speed is not built yet.
 
 ## Phase 4, part 1 (review checkpoint)
 
