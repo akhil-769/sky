@@ -9,7 +9,7 @@ import { Press } from '@/ui/components/Press';
 import { Icon } from '@/ui/components/Icon';
 import { ContactAvatar } from '@/ui/components/People';
 import { useTheme } from '@/ui/theme/ThemeProvider';
-import { groupChatId, useActions, useAppState, useContactName } from '@/state/store';
+import { groupChatId, useAppState, useContactName } from '@/state/store';
 import { useSession } from '@/features/identity/session';
 import { useGroups } from '@/features/groups/GroupProvider';
 import { GROUP_DESC_MAX, GROUP_NAME_MAX } from '@/features/messaging/protocol';
@@ -25,7 +25,6 @@ export const GROUP_TIMERS: { value: number; label: string }[] = [
 export default function NewGroup() {
   const { t } = useTheme();
   const s = useAppState();
-  const a = useActions();
   const nameOf = useContactName();
   const session = useSession();
   const groups = useGroups();
@@ -36,17 +35,13 @@ export default function NewGroup() {
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Real groups need the installed app and a real account; otherwise this is the demo.
+  // Groups need the installed app (the MLS core) and a signed-in account. No local stand-in.
   const real = groups.available && session.status === 'signedIn' && s.lock.mode !== 'decoy';
-  const friends = Object.values(s.contacts).filter((c) => c.relationship === 'friend' && (!real || c.id.startsWith('u_')));
+  const friends = Object.values(s.contacts).filter((c) => c.relationship === 'friend' && c.id.startsWith('u_'));
 
   const create = async () => {
     const n = name.trim();
-    if (!real) {
-      const id = a.createGroup(n, picked);
-      router.replace(`/chat/${id}`);
-      return;
-    }
+    if (!real) return;
     setBusy(true);
     setError(null);
     try {
@@ -66,7 +61,7 @@ export default function NewGroup() {
       <Field big value={name} onChangeText={(v) => setName(v.slice(0, GROUP_NAME_MAX))} placeholder="Name it" accessibilityLabel="Group name" />
       {real ? <Field value={desc} onChangeText={(v) => setDesc(v.slice(0, GROUP_DESC_MAX))} placeholder="What’s it for? (optional)" accessibilityLabel="Group description" multiline style={{ marginTop: 10 }} /> : null}
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 14, flexWrap: 'wrap' }}>
-        {real ? <Tag kind="live" text="MLS · end-to-end" /> : <Tag kind="prototype" text="Demo group: nothing is sent" />}
+        {real ? <Tag kind="live" text="MLS · end-to-end" /> : <Tag kind="planned" text="Not available here" />}
       </View>
       {real ? (
         <>
@@ -93,10 +88,10 @@ export default function NewGroup() {
       <T v="small" muted style={{ marginTop: 14 }}>
         {real
           ? 'You’ll be admin. Each person gets an invite they can accept or decline; they join the encryption when they accept. The group’s name and messages are end-to-end encrypted with MLS: SKY’s server can’t read them, and people who leave or are removed can’t read anything new.'
-          : 'Demo group on this phone only. Real groups need the SKY app and an account.'}
+          : s.lock.mode === 'decoy' ? 'Groups aren’t available right now.' : 'Groups need the SKY app on a phone and a signed-in account.'}
       </T>
       {error ? <T v="small" color={t.danger} style={{ marginTop: 10 }}>{error}</T> : null}
-      <Button label={busy ? 'Creating…' : 'Create group'} full icon="chevron" disabled={busy || !name.trim() || (!real && picked.length === 0)} style={{ marginTop: 24 }} onPress={create} />
+      <Button label={busy ? 'Creating…' : 'Create group'} full icon="chevron" disabled={busy || !name.trim() || !real} style={{ marginTop: 24 }} onPress={create} />
     </Screen>
   );
 }

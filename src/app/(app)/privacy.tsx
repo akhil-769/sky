@@ -14,7 +14,6 @@ type Item = { what: string; where: string; kept: string; status: 'live' | 'proto
 const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
   { n: '01', title: 'On this phone', intro: 'Readable only here, protected by keys in your phone’s secure hardware.', items: [
     { what: 'Your messages, decrypted', where: 'Encrypted database (SQLCipher, AES-256; key in the OS keystore, this device only). Never in Google backups; on iPhone also excluded from iCloud and Finder backups', kept: 'Until they expire. 24 h by default. Deleted rows are overwritten', status: 'live' },
-    { what: 'Demo chats', where: 'App memory only', kept: 'Until SKY closes', status: 'prototype' },
     { what: 'Signal identity key (private half)', where: 'OS keystore, this device only', kept: 'Until you sign out, restore elsewhere or delete the account', status: 'live' },
     { what: 'Signal prekeys and session state', where: 'Encrypted database (SQLCipher, key in the OS keystore), this device only', kept: 'One-time keys are deleted as soon as they are used; old signed keys after rotation', status: 'live' },
     { what: 'Who you verified (safety numbers)', where: 'Encrypted database, this device only', kept: 'Until you sign out or forget them', status: 'live' },

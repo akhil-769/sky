@@ -12,8 +12,8 @@ with a look of its own. **You start invisible.**
 > yet independently audited (see [`SECURITY.md`](SECURITY.md)). Also built: ephemeral media, locked chats and Vault, decoy PIN, Tor
 > routing, encrypted push and Remote VIBEs. The Android build is built and tested in CI;
 > SKY's iOS code compiles in CI but the iOS app doesn't link yet, and nothing has run on
-> physical phones yet. Demo chats
-> are labelled as such. Release preparation is done: the release build and its checks run in CI,
+> physical phones yet. There is no
+> sample or demo content: a new install starts empty. Release preparation is done: the release build and its checks run in CI,
 > along with DAST, a load test, the privacy review and the [whitepaper](docs/WHITEPAPER.md).
 > The audit, the pen test and device testing still need outside parties and real phones.
 > See [`docs/PHASES.md`](docs/PHASES.md).

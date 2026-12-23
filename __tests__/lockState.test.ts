@@ -29,8 +29,7 @@ describe('decoy PIN never reveals real data', () => {
     for (const secret of ['zed', 'quin', 'real hello', 'locked secret', 'real vault note']) expect(json).not.toContain(secret);
     expect(v.requests).toEqual([]);
     expect(v.vault.items).toEqual([]);
-    expect(Object.values(v.chats).every((c) => !c.peer)).toBe(true); // demo chats only
-    expect(Object.keys(v.chats).length).toBeGreaterThan(0);          // still looks lived-in
+    expect(Object.values(v.chats).every((c) => !c.peer)).toBe(true); // no real chats
   });
 
   it('shows the decoy space only when that is the one open', () => {

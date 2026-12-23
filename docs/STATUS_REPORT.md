@@ -97,3 +97,5 @@ Everything marked Complete above, plus:
 
 ## Work log
 - 2026-12-23: report written.
+- 2026-12-23: demo data removed. New installs start empty; the decoy space shows an empty
+  chat list and a Vault with generic notes naming no one; no local stand-in groups.

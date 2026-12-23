@@ -13,7 +13,6 @@ import { freshGhostPrefs, type GhostPrefs } from '@/features/ghost/policy';
 import { applyReaction, applyVote, reactionOf, toggleChoice } from '@/features/messaging/reactions';
 import { DEFAULT_TTL_MS, pruneExpired, ttlLabel } from '@/features/messaging/expiry';
 import type { Chat, Message, MessageStatus, Sender, VibeStatus } from '@/features/messaging/types';
-import { sampleChats, sampleContacts, sampleInvites, sampleMessages, sampleRequests } from '@/data/sample';
 import type { Contact, Me, Settings, State, StickerRef } from './types';
 import type { Space } from '@/features/lock/lockKeys';
 import type { SpaceContent, VaultItem } from '@/features/lock/sealedSpace';
@@ -30,7 +29,6 @@ let seq = 0;
 export const localId = (p: string) => `${p}_${Date.now().toString(36)}${(seq++).toString(36)}`;
 
 export function initialState(): State {
-  const now = Date.now();
   return {
     onboarded: false,
     me: { username: '', displayName: '', skyId: '', avatar: DEFAULT_AVATAR, useAvatarAsPhoto: true, bio: '', status: '', registrationLock: false },
@@ -40,11 +38,12 @@ export function initialState(): State {
       requestFilters: ['crypto', 'giveaway', '🚀'], strangersSee: { displayName: false, avatar: true, bio: false },
     },
     ghost: freshGhostPrefs(),
-    contacts: sampleContacts(),
-    chats: sampleChats(),
-    messages: sampleMessages(now),
-    requests: sampleRequests(now),
-    groupInvites: sampleInvites(now),
+    // No sample content: a new install starts empty (real people come from the server).
+    contacts: {},
+    chats: {},
+    messages: {},
+    requests: [],
+    groupInvites: [],
     blocked: [],
     vault: { items: [] },
     savedLooks: [],
@@ -381,7 +380,7 @@ const StateCtx = createContext<State | null>(null);
 const RawStateCtx = createContext<State | null>(null);
 
 /**
- * What the screens see after the decoy PIN: demo chats and the decoy space only.
+ * What the screens see after the decoy PIN: the decoy space only (no real chats).
  * Real chats, real contacts, requests and invites aren't in it at all, so no screen
  * can show them by mistake. (They're still in memory and still receive messages:
  * decoy mode protects against someone looking at the screen, not against forensics.)

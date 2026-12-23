@@ -82,7 +82,7 @@ export default function LockSettings() {
     title: lock.hasDecoy ? 'Change decoy PIN' : 'Decoy PIN',
     render: (close) => (
       <View style={{ gap: 12 }}>
-        <T v="small" muted>A second PIN that opens a harmless decoy Vault and an empty locked-chats list. With “Lock SKY itself” on, typing it when SKY opens shows only demo chats: your real chats, contacts, Vault and settings aren’t shown. It protects you from someone looking over your shoulder or making you unlock, not from forensic analysis of the phone.</T>
+        <T v="small" muted>A second PIN that opens a harmless decoy Vault and an empty locked-chats list. With “Lock SKY itself” on, typing it when SKY opens shows an empty chat list and the decoy Vault: your real chats, contacts, Vault and settings aren’t shown. It protects you from someone looking over your shoulder or making you unlock, not from forensic analysis of the phone.</T>
         <NewPin note="Choose a different 6-digit PIN" onDone={async (pin) => {
           const r = await lock.setDecoyPin(pin);
           if (r === 'same_as_real') return 'That’s your real PIN. Choose another.';

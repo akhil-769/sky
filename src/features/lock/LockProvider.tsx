@@ -18,13 +18,20 @@ import nacl from 'tweetnacl';
 import { useActions, useRawAppState } from '@/state/store';
 import { useSession } from '@/features/identity/session';
 import { KEYS, biometricsAvailable, deleteBioSecret, deleteSecure, getBioSecret, getSecure, setBioSecret, setSecure } from '@/storage/secure';
-import { decoyNotes } from '@/data/sample';
+import { HOUR } from '@/lib/time';
+
 import {
   NO_ATTEMPTS, addDecoy, createLock, openLock, parseLockRecord, publicKeyOf, recordFailure, removeDecoy, rewrapReal, waitLeft,
   type Attempts, type LockRecord, type Space, type SpaceKeys, type WipeAfter,
 } from './lockKeys';
 import { EMPTY_SPACE, chatSegments, open as openSealed, openSpace, seal, sealSpace, stashSegment, sweep, type Stashed, type VaultItem } from './sealedSpace';
 import { appendSegments, contentOf, deleteVaultBlob, destroySpace, getVaultBlob, putVaultBlob, readSegments, writeSegments } from './spaceStore';
+
+/** Starter notes for a new decoy Vault: ordinary content naming no one, so it never looks freshly made. */
+const decoyNotes = (now: number): VaultItem[] => [
+  { id: 'n1', kind: 'note', title: 'groceries', body: 'oat milk\nrice\nlimes\ncoffee', createdAt: now - 48 * HOUR },
+  { id: 'n2', kind: 'note', title: 'to watch', body: 'that documentary everyone mentions\nthe second season', createdAt: now - 5 * HOUR },
+];
 
 export type LockSettings = { appLock: boolean; autoLockMs: number; biometric: boolean; wipeAfter: WipeAfter };
 export const DEFAULT_LOCK_SETTINGS: LockSettings = { appLock: false, autoLockMs: 60_000, biometric: false, wipeAfter: 0 };
