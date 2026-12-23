@@ -172,3 +172,10 @@ This records what an attacker with a rooted phone *can* do. SKY doesn't claim to
 | D-12 | | | | Not run | |
 | D-13 | | | | Not run | |
 | D-14 | | | | Not run | |
+
+## D-15: Incognito keyboard (ADR-033)
+1. With Gboard, open a chat and type a made-up word several times; send it.
+2. Open another app's text field and type the start of the word.
+3. **Pass:** Gboard shows its incognito look in SKY's fields, and never suggests the word
+   outside SKY. Repeat in the PIN and recovery-key fields.
+

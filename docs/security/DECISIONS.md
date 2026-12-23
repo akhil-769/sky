@@ -1128,5 +1128,5 @@ messages, PINs and recovery keys.
   before this change keeps what it learned.
 
 **Tests.** CI checks that the generated `ExpoModulesPackageList` registers the package.
-The keyboard behaviour itself is a device test (D-15 in `docs/DEVICE_TEST_PLAN.md`).
+The keyboard behaviour itself is a device test (D-15 in `docs/security/DEVICE_TEST_PLAN.md`).
 

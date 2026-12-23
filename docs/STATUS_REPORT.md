@@ -53,7 +53,7 @@ Everything marked Complete above, plus:
 2. Video sharing (1:1 and groups).
 3. Photos, voice notes and files in groups.
 4. Group receipts and typing indicators.
-5. Incognito keyboard (Android keyboards may learn what's typed).
+5. ~~Incognito keyboard~~: done (ADR-033); device test D-15.
 6. Production AAB in CI (only the APK is built).
 7. Play Integrity (needs a Play Console account and a Google Cloud project).
 
@@ -78,12 +78,12 @@ Everything marked Complete above, plus:
 1. **No independent audit or penetration test.** Briefs are in `docs/security/`; needs
    outside experts.
 2. **Demo data** in production builds (see Broken).
-3. **Keyboards may learn typed text** (no incognito flag).
+3. ~~Keyboards may learn typed text~~: fields now ask keyboards not to learn (ADR-033).
 4. **Groups: first admin list is trusted from the server** when a phone joins (ADR-032).
 5. **Push metadata**: Google sees that a wake-up was sent to a device and when (content
    and names are never in pushes).
 6. **The release build is untested on devices**: certificate pinning rejection, Tor
-   routing, biometric prompts and push delivery are device tests (`docs/DEVICE_TEST_PLAN.md`).
+   routing, biometric prompts and push delivery are device tests (`docs/security/DEVICE_TEST_PLAN.md`).
 7. **The signing key and server secrets don't exist yet**. When created, they must
    stay out of git (CI reads them from secrets; `deploy/` keeps server secrets in
    `/etc/sky`).
@@ -99,3 +99,4 @@ Everything marked Complete above, plus:
 - 2026-12-23: report written.
 - 2026-12-23: demo data removed. New installs start empty; the decoy space shows an empty
   chat list and a Vault with generic notes naming no one; no local stand-in groups.
+- 2026-12-23: incognito keyboard on every text field (ADR-033).
