@@ -241,6 +241,21 @@ fn webp_to_gif(raw: &[u8]) -> R<(u16, u16, u32, Vec<u8>)> {
     Ok((w16, h16, frames, out))
 }
 
+/// A signed head on its own, as a contact gossips it (Phase 12): checks the server's
+/// signature only, so a contact can't forge one to raise a false alarm.
+fn kt_head(a: &Value) -> R<Value> {
+    let fixed32 = |v: Vec<u8>| -> R<[u8; 32]> { v.try_into().map_err(|_| Error("bad_args")) };
+    let signing = fixed32(arg_bytes(a, "signing_key")?)?;
+    let h = &a["head"];
+    let head = sky_kt::Head {
+        epoch: h["epoch"].as_u64().ok_or(Error("bad_args"))?,
+        root: fixed32(arg_bytes(h, "root")?)?,
+        signature: arg_bytes(h, "signature")?.try_into().map_err(|_| Error("bad_args"))?,
+    };
+    head.verify(&signing).map_err(|e| Error(e.code()))?;
+    Ok(json!({ "epoch": head.epoch }))
+}
+
 fn kt_verify(a: &Value, history: bool) -> R<Value> {
     let fixed32 = |v: Vec<u8>| -> R<[u8; 32]> { v.try_into().map_err(|_| Error("bad_args")) };
     let keys = sky_kt::Keys {
@@ -359,6 +374,7 @@ impl Core {
             "anim_reencode" => anim_reencode(a),
             "kt_lookup" => kt_verify(a, false),
             "kt_history" => kt_verify(a, true),
+            "kt_head" => kt_head(a),
             _ => Err(Error("unknown_op")),
         }
     }

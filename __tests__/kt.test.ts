@@ -1,16 +1,24 @@
-import { KeyTransparency, pinnedKtKeys, SELF_MISSING_AFTER_MS, type KtAnswer, type KtVerify } from '@/features/kt/transparency';
+import { KeyTransparency, parseHead, pinnedKtKeys, SELF_MISSING_AFTER_MS, type KtAnswer, type KtVerify } from '@/features/kt/transparency';
 
 // The native verifier is tested in Rust against a real AKD directory (native/sky-kt,
 // native/sky-mls/tests/kt.rs). Here a fake stands in: a "proof" is the JSON the core
 // would return, or "bad:<code>" for one that doesn't verify.
-const fakeVerify: KtVerify = async (_op, args) => {
+const fakeVerify: KtVerify = async (op, args) => {
+  if (op === 'kt_head') {
+    // A gossiped head: "signed" when its signature is the fake server signature.
+    const h = args.head as { epoch: number; signature: string };
+    if (h.signature !== SIG) throw Object.assign(new Error('kt'), { code: 'bad_head' });
+    return { epoch: h.epoch };
+  }
   const p = String(args.proof);
   if (p.startsWith('bad:')) throw Object.assign(new Error('kt'), { code: p.slice(4) });
   return JSON.parse(p) as Record<string, unknown>;
 };
 
 const PIN = { signing: 'S'.repeat(43), vrf: 'V'.repeat(43) };
-const head = (epoch: number, root = `r${epoch}`) => ({ epoch, root, signature: 'sig' });
+const SIG = 's'.repeat(86);
+const root = (tag: string) => tag.padEnd(43, 'R').slice(0, 43);
+const head = (epoch: number, r = `r${epoch}`) => ({ epoch, root: root(r), signature: SIG });
 const lookup = (epoch: number, version: number, key: string | null, root?: string): KtAnswer => ({
   head: head(epoch, root),
   proof: JSON.stringify({ version, epoch: epoch - 1, entry: key ? { kind: 'identity', key } : { kind: 'deleted' } }),
@@ -123,5 +131,53 @@ describe('key transparency on the phone', () => {
     expect(after).toHaveLength(1);
     expect(after[0]!.acknowledged).toBe(true);
     expect(seen).toEqual([1]);
+  });
+
+  describe('head gossip between contacts (Phase 12)', () => {
+    it('accepts only exact, well-formed heads', () => {
+      expect(parseHead(head(3))).toEqual(head(3));
+      for (const bad of [null, [], { ...head(3), x: 1 }, { ...head(3), epoch: -1 }, { ...head(3), epoch: 1.5 },
+        { ...head(3), root: 'short' }, { ...head(3), signature: 'x' }]) expect(parseHead(bad)).toBeNull();
+    });
+
+    it('a contact seeing the same log is consistent; a different signed root for an epoch is a split, with both heads kept', async () => {
+      const { kt, make, answers } = setup();
+      answers.lookup.set('bob', lookup(9, 1, 'K'));
+      await kt.checkContact('bob', 'K');
+      expect(await kt.latestHead()).toEqual(head(9));
+      expect(await kt.gossip('bob', head(9))).toBe('consistent');
+      expect(await kt.gossip('bob', head(9, 'forked'))).toBe('split');
+      const alerts = await make().alerts();
+      expect(alerts[0]).toMatchObject({ kind: 'split', detail: expect.stringContaining('@bob’s phone was shown a different signed log for epoch 9') });
+    });
+
+    it('compares older epochs it still holds, and adopts a newer head so a later rollback is caught', async () => {
+      const { kt, answers } = setup();
+      for (const e of [5, 6, 7]) {
+        answers.lookup.set('bob', lookup(e, 1, 'K'));
+        await kt.checkContact('bob', 'K');
+      }
+      expect(await kt.gossip('carol', head(6))).toBe('consistent');
+      expect(await kt.gossip('carol', head(2))).toBe('unknown');
+      expect(await kt.gossip('carol', head(12))).toBe('adopted');
+      expect(await kt.latestHead()).toEqual(head(12));
+      // The server now shows this phone epoch 8: behind what a contact proved exists.
+      answers.lookup.set('bob', lookup(8, 1, 'K'));
+      expect(await kt.checkContact('bob', 'K')).toEqual({ state: 'failed', reason: 'rollback' });
+      // And epoch 12 with another root: a split between the server's answer and the gossip.
+      answers.lookup.set('bob', lookup(12, 1, 'K', 'other'));
+      expect(await kt.checkContact('bob', 'K')).toEqual({ state: 'failed', reason: 'split' });
+    });
+
+    it('ignores heads the server did not sign, malformed ones, and builds that cannot check', async () => {
+      const { kt, answers } = setup();
+      answers.lookup.set('bob', lookup(9, 1, 'K'));
+      await kt.checkContact('bob', 'K');
+      expect(await kt.gossip('mallory', { ...head(9, 'forked'), signature: 'f'.repeat(86) })).toBe('ignored');
+      expect(await kt.gossip('mallory', { epoch: 9 })).toBe('ignored');
+      expect(await kt.alerts()).toEqual([]);
+      expect(await setup({ verify: null }).kt.gossip('bob', head(9))).toBe('ignored');
+      expect(await setup({ pinned: null, dev: false }).kt.gossip('bob', head(9))).toBe('ignored');
+    });
   });
 });

@@ -649,7 +649,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       // Ghost Mode check can't be skipped by sending one as an ordinary (or sealed) message.
       if ((e.kind === 'receipt') !== (w.t === 'read')) return;
       // A locked chat that's sealed away: seal this too, and replay it when the chat is opened.
-      const target = r.from === me ? (w.t === 'sync' ? peerId(w.to) : null) : w.t === 'ak' || w.t === 'retry' ? null : peerId(r.from);
+      const target = r.from === me ? (w.t === 'sync' ? peerId(w.to) : null) : w.t === 'ak' || w.t === 'retry' || w.t === 'kth' ? null : peerId(r.from);
       if (target && lock.isSealed(target) && (r.from === me ? await isConnection((w as { to: string }).to) : true)) {
         await lock.stash({ chatId: target, from: r.from, sentAt: e.sent_at, expiresAt: e.expires_at, w, mine: r.from === me });
         if (r.from !== me && r.sealed && w.t === 'msg') queueDelivered(r.from, w.id);
@@ -667,6 +667,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
         case 'ak': await sealedRef.current?.setPeerKey(r.from, w.k); return;
         case 'dlv': a.setStatus(peerId(r.from), w.ids, 'delivered'); return;
         case 'retry': resendFor(r.from, w.ids).catch(() => {}); return;
+        case 'kth': ktRef.current?.gossip(r.from, w.h).catch(() => {}); return;
         default:
           apply(r.from, e.sent_at, e.expires_at, w);
           if (r.sealed && w.t === 'msg') queueDelivered(r.from, w.id);
@@ -799,6 +800,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   // ---- safety numbers -----------------------------------------------------------
   // ---- key transparency (ADR-024) ----------------------------------------------
   const ktWarned = useRef(new Set<string>());
+  const ktGossiped = useRef(new Map<string, number>());
   const ktContact = useCallback(async (username: string): Promise<ContactKt> => {
     const m = await getSignal();
     const kt = ktRef.current;
@@ -806,13 +808,21 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     const p = await m.peerIdentity(username);
     const r = await kt.checkContact(username, p ? b64url(p.identityKey) : null);
     ktChecked.current.set(username, Date.now());
+    // Gossip (Phase 12): once a day, send them my newest signed head to compare logs.
+    if (r.state === 'verified' && Date.now() - (ktGossiped.current.get(username) ?? 0) > 86_400_000) {
+      const h = await kt.latestHead();
+      if (h) {
+        ktGossiped.current.set(username, Date.now());
+        post(username, 86_400, encodeWire({ v: 1, t: 'kth', h }), 'message').catch(() => ktGossiped.current.delete(username));
+      }
+    }
     if (r.state === 'changed' && !ktWarned.current.has(`${username}:${r.version}`)) {
       ktWarned.current.add(`${username}:${r.version}`);
       a.addEvent(peerId(username), 'keyChange',
         `@${username}’s key in SKY’s public key log isn’t the one this phone uses for them. If they got a new phone, their next message brings the new key; otherwise check the safety number in chat options.`);
     }
     return r;
-  }, [getSignal, a]);
+  }, [getSignal, a, post]);
 
   const ktCheckSelf = useCallback(async () => {
     const m = await getSignal();

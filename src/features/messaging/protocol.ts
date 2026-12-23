@@ -4,6 +4,7 @@
  * field by field, and anything unexpected is dropped rather than half-applied.
  */
 import { parsePrefs, type Prefs } from './prefs';
+import { parseHead, type KtHead } from '@/features/kt/transparency';
 import { AVATAR_OPTIONS } from '@/features/avatar/config';
 import { strFromU8, strToU8 } from './utf8';
 import { FILE_MIMES, MAX_FILE_BYTES, cleanFileName } from '@/features/media/fileTypes';
@@ -64,7 +65,9 @@ export type Wire =
   /** Alias Mode / chat style for one person, to my own devices only (inside `sync`). */
   | ({ v: 1; t: 'prefs' } & Prefs)
   /** Groups only (inside MLS): the group's name and description, from an admin. */
-  | { v: 1; t: 'gmeta'; name: string; desc?: string };
+  | { v: 1; t: 'gmeta'; name: string; desc?: string }
+  /** My newest signed key-transparency head, to compare logs (gossip, Phase 12). */
+  | { v: 1; t: 'kth'; h: KtHead };
 
 export const GROUP_NAME_MAX = 40;
 export const GROUP_DESC_MAX = 300;
@@ -181,6 +184,11 @@ function parse(v: unknown, outer: boolean): Wire | null {
     }
     case 'shot':
       return o.what === 'chat' || o.what === 'media' ? { v: 1, t: 'shot', what: o.what } : null;
+    case 'kth': {
+      if (!outer) return null;
+      const h = parseHead(o.h);
+      return h ? { v: 1, t: 'kth', h } : null;
+    }
     case 'gmeta': {
       if (!outer || !isStr(o.name, GROUP_NAME_MAX) || !o.name.trim()) return null;
       if (o.desc !== undefined && (typeof o.desc !== 'string' || o.desc.length > GROUP_DESC_MAX)) return null;

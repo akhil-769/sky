@@ -10,7 +10,12 @@
  * - a contact's key in the log is the key this phone actually uses for them;
  * - my own entry: every version since I first saw myself in the log is my key, so a
  *   substitution is caught even if the server reverts it later;
- * - my account must appear in the log (within an hour of trying).
+ * - my account must appear in the log (within an hour of trying);
+ * - gossip (Phase 12): contacts swap their latest signed head inside end-to-end
+ *   encrypted messages. Two server-signed heads for one epoch with different roots
+ *   prove the server showed two people different logs (a split view), whoever spots it;
+ *   a contact's newer head is adopted, so a server that freezes or rolls back this
+ *   phone's view is caught too. A head only counts if the server's key signed it.
  *
  * Keys: release builds pin the head-signing and VRF public keys
  * (EXPO_PUBLIC_SKY_KT_SIGNING_KEY / _VRF_KEY). Development builds without pins use
@@ -31,7 +36,7 @@ export type KtApi = {
 export type KtEntry = { kind: 'identity'; key: string } | { kind: 'deleted' };
 type Version = { version: number; epoch: number; entry: KtEntry };
 /** The native core's verifier (rejects with an error whose `code` is the core's code). */
-export type KtVerify = (op: 'kt_lookup' | 'kt_history', args: Record<string, unknown>) => Promise<Record<string, unknown>>;
+export type KtVerify = (op: 'kt_lookup' | 'kt_history' | 'kt_head', args: Record<string, unknown>) => Promise<Record<string, unknown>>;
 export type KtKv = { getKv(k: string): Promise<Uint8Array | null>; setKv(k: string, v: Uint8Array): Promise<void> };
 
 export type KtAlertKind = 'self_key' | 'self_missing' | 'rollback' | 'split' | 'bad_proof' | 'keys_changed';
@@ -68,13 +73,33 @@ type Saved = {
   alerts: KtAlert[];
   /** Two signed heads for one epoch, kept as evidence. */
   evidence: KtHead[];
+  /** The newest signed head seen (from the server or a contact), for gossip. */
+  head: KtHead | null;
+  /** Recent signed heads by epoch, to compare a contact's older heads against. */
+  heads: Record<string, KtHead>;
 };
+
+export type GossipResult = 'consistent' | 'adopted' | 'split' | 'unknown' | 'ignored';
+const HEADS_KEPT = 32;
+const B64_32 = /^[A-Za-z0-9_-]{43}$/;
+const B64_64 = /^[A-Za-z0-9_-]{86}$/;
+
+/** A head as it arrives from a contact: exact shape or nothing. */
+export function parseHead(x: unknown): KtHead | null {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+  const o = x as Record<string, unknown>;
+  if (Object.keys(o).sort().join(',') !== 'epoch,root,signature') return null;
+  return typeof o.epoch === 'number' && Number.isSafeInteger(o.epoch) && o.epoch >= 0
+    && typeof o.root === 'string' && B64_32.test(o.root)
+    && typeof o.signature === 'string' && B64_64.test(o.signature)
+    ? { epoch: o.epoch, root: o.root, signature: o.signature } : null;
+}
 
 const KEY = 'kt/v1';
 export const SELF_MISSING_AFTER_MS = 3_600_000;
 const MAX_ALERTS = 50;
 
-const fresh = (): Saved => ({ epoch: 0, root: null, served: null, selfFrom: null, selfMissingSince: null, contacts: {}, alerts: [], evidence: [] });
+const fresh = (): Saved => ({ epoch: 0, root: null, served: null, selfFrom: null, selfMissingSince: null, contacts: {}, alerts: [], evidence: [], head: null, heads: {} });
 
 export class KtFailure extends Error {
   constructor(readonly reason: KtAlertKind) {
@@ -155,21 +180,82 @@ export class KeyTransparency {
     return now;
   }
 
-  /** Checks a verified head against everything seen before. */
+  /** The signed head this phone already holds for `epoch`, if any. */
+  private known(s: Saved, epoch: number): { root: string; head: KtHead | null } | null {
+    const h = s.heads[String(epoch)];
+    if (h) return { root: h.root, head: h };
+    return epoch === s.epoch && s.root ? { root: s.root, head: s.head?.epoch === epoch ? s.head : null } : null;
+  }
+
+  private remember(s: Saved, head: KtHead) {
+    s.heads[String(head.epoch)] = head;
+    const epochs = Object.keys(s.heads).map(Number).sort((a, b) => b - a);
+    for (const e of epochs.slice(HEADS_KEPT)) delete s.heads[String(e)];
+    if (head.epoch > s.epoch) {
+      s.epoch = head.epoch;
+      s.root = head.root;
+    }
+    if (!s.head || head.epoch >= s.head.epoch) s.head = head;
+  }
+
+  private split(s: Saved, mine: KtHead | null, other: KtHead, detail: string) {
+    s.evidence = [...s.evidence, ...(mine ? [mine] : []), other].slice(-10);
+    this.alert(s, 'split', detail);
+  }
+
+  /** Checks a verified head from the server against everything seen before. */
   private observe(s: Saved, head: KtHead) {
     if (head.epoch < s.epoch) {
       this.alert(s, 'rollback', `The server showed epoch ${head.epoch} after epoch ${s.epoch}.`);
       throw new KtFailure('rollback');
     }
-    if (head.epoch === s.epoch && s.root && head.root !== s.root) {
-      s.evidence = [...s.evidence, head].slice(-10);
-      this.alert(s, 'split', `Two different signed logs for epoch ${head.epoch}.`);
+    const k = this.known(s, head.epoch);
+    if (k && head.root !== k.root) {
+      this.split(s, k.head, head, `Two different signed logs for epoch ${head.epoch}.`);
       throw new KtFailure('split');
     }
-    if (head.epoch > s.epoch) {
-      s.epoch = head.epoch;
-      s.root = head.root;
-    }
+    this.remember(s, head);
+  }
+
+  /** My newest signed head, to send to a contact (null until one was verified). */
+  async latestHead(): Promise<KtHead | null> {
+    return (await this.state()).head;
+  }
+
+  /**
+   * A head @from's phone sent (inside an end-to-end encrypted message). Ignored unless
+   * the server's key signed it. Never trusted for anything but comparison.
+   */
+  gossip(from: string, raw: unknown): Promise<GossipResult> {
+    return this.serial(async () => {
+      const head = parseHead(raw);
+      if (!head || !this.verify) return 'ignored';
+      const s = await this.state();
+      try {
+        const keys = await this.keys(s);
+        if (keys === 'no_pins') return 'ignored';
+        try {
+          await this.verify('kt_head', { signing_key: keys.signing, head });
+        } catch {
+          return 'ignored'; // not signed by SKY's key: a broken or malicious peer, not the server
+        }
+        const k = this.known(s, head.epoch);
+        if (k) {
+          if (k.root === head.root) return 'consistent';
+          this.split(s, k.head, head, `@${from}’s phone was shown a different signed log for epoch ${head.epoch} than this phone. SKY’s server may be showing one of you a fake view.`);
+          return 'split';
+        }
+        if (head.epoch > s.epoch) {
+          this.remember(s, head);
+          return 'adopted';
+        }
+        return 'unknown'; // older than anything kept here
+      } catch {
+        return 'ignored'; // offline, or the served keys changed (that raises its own alert)
+      } finally {
+        await this.save();
+      }
+    });
   }
 
   private async run(op: 'kt_lookup' | 'kt_history', s: Saved, ans: KtAnswer, username: string, keys: { signing: string; vrf: string }) {

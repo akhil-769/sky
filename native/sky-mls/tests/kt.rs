@@ -80,6 +80,32 @@ async fn the_core_verifies_lookups_and_histories_and_refuses_lies() {
         "deleted"
     );
 
+    // A head alone (gossiped by a contact): the signature is all that's checked.
+    let sk = json!(b64(signer.verifying_key().as_bytes()));
+    let hv = a["head"].clone();
+    assert_eq!(core.call("kt_head", &json!({ "signing_key": sk, "head": hv }))["epoch"], 3);
+    let mut other_root = hv.clone();
+    other_root["root"] = json!(b64(&[9u8; 32]));
+    assert_eq!(
+        core.call("kt_head", &json!({ "signing_key": sk, "head": other_root }))["error"],
+        "bad_head"
+    );
+    let stranger = SigningKey::generate(&mut rand::rngs::OsRng);
+    assert_eq!(
+        core.call(
+            "kt_head",
+            &json!({ "signing_key": b64(stranger.verifying_key().as_bytes()), "head": hv })
+        )["error"],
+        "bad_head"
+    );
+    for bad in [
+        json!({}),
+        json!({ "signing_key": sk }),
+        json!({ "signing_key": sk, "head": { "epoch": -1 } }),
+    ] {
+        assert_eq!(core.call("kt_head", &bad)["error"], "bad_args");
+    }
+
     // Lies and garbage come back as error codes, never a panic.
     let mut wrong_user = a.clone();
     wrong_user["username"] = json!("bob");
