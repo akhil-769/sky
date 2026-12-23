@@ -255,6 +255,7 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 | An inactive account is deleted without warning | One encrypted reminder push 7 days before, at most once per deadline |
 | The encrypted database ends up in iCloud or Finder backups | Excluded from backup when it opens (iOS); Android already has `allowBackup=false` |
 | Root, jailbreak or hooking tools read SKY's data while unlocked | Heuristic checks, shown as a warning on the privacy dashboard; never blocks (ADR-027) |
+| The server makes a member an admin, or hides a removal or a link revocation | Phones keep their own admin list, removals and revoked or used-up links, changed only by admins' `gstate` messages inside MLS; server-made admins are named and ignored (ADR-032) |
 | The server puts a real account on a group's member list | Admins' phones add someone new only with a signed approval from an admin device in the MLS tree, or a proof from an invite link's secret; approvals made before someone was removed don't count; unapproved people are named in the chat (ADR-031) |
 | The server gives someone an extra device to read their groups | MLS device keys logged under `mls:<username>`; devices are added only if logged, others' adds are checked and flagged, the owner's app checks its own key and shows the logged count (ADR-030) |
 | Memory-safety bugs in parsers and decoders | cargo-fuzz with ASan on every core op, the image re-encoders, MLS inspectors and KT verification, in CI |
@@ -290,10 +291,10 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
   - People: an admin's phone adds someone new only with an approval signed by an admin
     device in the group's tree, or a proof made with an invite link's secret. The
     server can't make either.
-  - What's left: roles are still the server's word, so a server working with a member
-    could make that member an admin, whose approvals then count. A malicious admin can
-    add whoever they like, as in any group chat. Members see the member list, and
-    MLS adds of anyone not on it are flagged.
+  - Roles, removals and link revocations live on the phones (ADR-032), shared by admins
+    inside MLS. A server-made admin is named in the chat and doesn't count.
+  - What's left: a phone takes its first admin list from the server when it joins (trust
+    on first use). A malicious admin can add whoever they like, as in any group chat.
 - **Key transparency gossip is between contacts only** (ADR-028): contacts swap signed
   heads once a day inside encrypted messages, so a fork is caught when two people who
   talk to each other were shown different logs, or when the server rolls one of them

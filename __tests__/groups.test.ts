@@ -552,7 +552,7 @@ describe('signed membership approvals (ADR-031)', () => {
     return !!a && approves(a, ctx(over));
   };
   const signedLink = (over: Partial<LinkApproval> = {}, secret = 'K'.repeat(43)): LinkApproval => {
-    const body = { g: GID, by: ME_ID, e: 3, pub: linkKeys(secret).pub, exp: NOW + 3_600_000, ...over };
+    const body = { g: GID, by: ME_ID, e: 3, pub: linkKeys(secret).pub, exp: NOW + 3_600_000, max: 0, ...over } as Omit<LinkApproval, 'v' | 'k' | 'sig'>;
     return { v: 1, k: 'link', ...body, sig: signAs(body.by, linkPayload(body)) };
   };
 
@@ -745,5 +745,128 @@ describe('approving someone already on the list (ADR-031)', () => {
     expect(posted).toEqual([]);
     await e.approveMember(GID, 'bob');
     expect(posted).toEqual([{ epoch: 0, commit: 'C-add', welcome: 'W', adds: [BOB_DEV] }]);
+  });
+});
+
+describe('group state on the phones (ADR-032)', () => {
+  const MAL_DEV = '00000000-0000-4000-8000-0000000000cc';
+  const DAVE_DEV = '00000000-0000-4000-8000-0000000000dd';
+  const MAL_ID = identityOf('mallory', MAL_DEV);
+  const DAVE_ID = identityOf('dave', DAVE_DEV);
+  const CAROL_DEV = '00000000-0000-4000-8000-0000000000ca';
+  const member = (username: string, role: Role, dev: string, inGroup: boolean, auths: string[] = []) =>
+    ({ username, role, joined_at: 1, devices: [{ id: dev, in_group: inGroup, has_key_packages: true }], auths });
+  const ALICE = () => roster().members[0]!;
+  type Role = 'admin' | 'member';
+
+  /** A group with me (alice, admin), dave and mallory already in the tree. */
+  const world = (first: Roster) => {
+    const core = fakeCore();
+    let inbox: unknown[] = [];
+    let r = first;
+    const posted: unknown[] = [];
+    const sent: unknown[] = [];
+    const order: string[] = [];
+    const t = engine({
+      'GET /v1/groups/inbox': () => { const m = inbox; inbox = []; return { messages: m }; },
+      'POST /v1/groups/ack': () => ({}),
+      'GET /v1/groups': () => ({ groups: [{ id: GID }], invites: [], requests: [] }),
+      [`GET /v1/groups/${GID}`]: () => r,
+      [`POST /v1/groups/${GID}/commit`]: (b) => { posted.push(b); return { epoch: 1 }; },
+      [`POST /v1/groups/${GID}/key-packages`]: (b) => ({ packages: (b as { devices: string[] }).devices.map((d) => ({ device: d, username: 'carol', package: `pkg-carol:${d}` })) }),
+      [`POST /v1/groups/${GID}/messages`]: (b) => { sent.push(b); order.push('state'); return { id: 'x' }; },
+      [`POST /v1/groups/${GID}/auths`]: () => ({ ok: true }),
+      [`PUT /v1/groups/${GID}/members/bob`]: () => { order.push('role'); return { ok: true }; },
+      [`DELETE /v1/groups/${GID}/links/l1`]: () => { order.push('revoke'); return { ok: true }; },
+    }, core);
+    const start = async () => {
+      await t.e.start();
+      await core.call('create', { group_id: gidB64(GID) });
+      core.groups.get(gidB64(GID))!.members.push(MAL_ID, DAVE_ID);
+      t.out.s.known = [GID];
+      await t.e.sync();
+    };
+    return { ...t, posted, sent, order, start, setRoster: (x: Roster) => { r = x; }, deliver: (m: unknown[]) => { inbox = m; } };
+  };
+  const signedBy = (identity: string, u: string, e = 0) => approval(u, { by: identity, e });
+  const gstate = (o: Partial<Extract<Wire, { t: 'gstate' }>>) => ({ v: 1, t: 'gstate', admins: [], removed: [], revoked: [], used: [], ...o });
+
+  it('only accepts well-formed state messages', () => {
+    const ok = gstate({ admins: ['alice'], removed: [['bob', 3]], revoked: ['K'.repeat(43)], used: [['K'.repeat(43), ['carol']]] });
+    expect(decodeWire(encodeWire(ok as Wire))).toEqual(ok);
+    for (const bad of [{ admins: ['Bad!'] }, { removed: [['bob', -1]] }, { revoked: ['short'] }, { admins: Array.from({ length: 300 }, (_, i) => `user${i}`) }, { used: [['K'.repeat(43), ['X']]] }]) {
+      expect(decodeWire(new TextEncoder().encode(JSON.stringify(gstate(bad as never))))).toBeNull();
+    }
+  });
+
+  it('an admin the server made up doesn’t count, and the chat says so', async () => {
+    const w = world(roster({ members: [ALICE(), member('dave', 'admin', DAVE_DEV, true), member('mallory', 'member', MAL_DEV, true)] }));
+    await w.start(); // this phone's list: alice and dave
+    // The server now says mallory is an admin, and she "approved" carol.
+    w.setRoster(roster({ members: [ALICE(), member('dave', 'admin', DAVE_DEV, true), member('mallory', 'admin', MAL_DEV, true), member('carol', 'member', CAROL_DEV, false, [signedBy(MAL_ID, 'carol')])] }));
+    await w.e.sync();
+    expect(w.posted).toEqual([]);
+    const events = w.out.s.events.map(([, x]) => x);
+    expect(events).toContain('SKY’s server lists @mallory as an admin, but no admin made them one in this group, so this phone doesn’t treat them as one.');
+    expect(events.some((x) => x.startsWith('@carol is on the member list'))).toBe(true);
+  });
+
+  it('an admin makes someone an admin inside the group; non-admins can’t', async () => {
+    const w = world(roster({ members: [ALICE(), member('dave', 'admin', DAVE_DEV, true), member('mallory', 'member', MAL_DEV, true)] }));
+    await w.start();
+    // Mallory (not an admin) declares herself one: ignored.
+    w.deliver([appMsg('m1', MAL_ID, gstate({ admins: ['alice', 'dave', 'mallory'] }))]);
+    await w.e.sync();
+    expect(w.out.s.events.map(([, x]) => x)).not.toContain('@mallory is now an admin.');
+    // Dave (an admin) makes her one: now her approvals count.
+    w.deliver([appMsg('m2', DAVE_ID, gstate({ admins: ['alice', 'dave', 'mallory'] }))]);
+    w.setRoster(roster({ members: [ALICE(), member('dave', 'admin', DAVE_DEV, true), member('mallory', 'admin', MAL_DEV, true), member('carol', 'member', CAROL_DEV, false, [signedBy(MAL_ID, 'carol')])] }));
+    await w.e.sync();
+    expect(w.out.s.events.map(([, x]) => x)).toContain('@mallory is now an admin.');
+    expect(w.posted).toEqual([{ epoch: 0, commit: 'C-add', welcome: 'W', adds: [CAROL_DEV] }]);
+  });
+
+  it('removals learned from another admin stop old approvals, even on a phone that wasn’t there', async () => {
+    const w = world(roster({ members: [ALICE(), member('dave', 'admin', DAVE_DEV, true)] }));
+    await w.start();
+    w.deliver([appMsg('m1', DAVE_ID, gstate({ admins: ['alice', 'dave'], removed: [['carol', 5]] }))]);
+    w.setRoster(roster({ members: [ALICE(), member('dave', 'admin', DAVE_DEV, true), member('carol', 'member', CAROL_DEV, false, [signedBy(DAVE_ID, 'carol', 4)])] }));
+    await w.e.sync();
+    expect(w.posted).toEqual([]);
+  });
+
+  it('links revoked by an admin, or used up, let no one else in', async () => {
+    const secret = 'K'.repeat(43);
+    const link = (max: number): LinkApproval => {
+      const body = { g: GID, by: ME_ID, e: 0, pub: linkKeys(secret).pub, exp: Date.now() + 3_600_000, max };
+      return { v: 1, k: 'link', ...body, sig: signAs(ME_ID, linkPayload(body)) };
+    };
+    const join = (u: string, max: number) => JSON.stringify(proveJoin(secret, link(max), u, Date.now()));
+    // Use limit 1: carol gets in; erin doesn't.
+    const w = world(roster({ members: [ALICE(), member('carol', 'member', CAROL_DEV, false, [join('carol', 1)])] }));
+    await w.start();
+    expect(w.posted).toHaveLength(1);
+    w.setRoster(roster({ epoch: 1, members: [ALICE(), member('carol', 'member', CAROL_DEV, true), member('erin', 'member', '00000000-0000-4000-8000-0000000000ee', false, [join('erin', 1)])] }));
+    await w.e.sync();
+    expect(w.posted).toHaveLength(1);
+    // Revoked by another admin: refused, even with no limit.
+    const v = world(roster({ members: [ALICE(), member('dave', 'admin', DAVE_DEV, true)] }));
+    await v.start();
+    v.deliver([appMsg('m1', DAVE_ID, gstate({ admins: ['alice', 'dave'], revoked: [linkKeys(secret).pub] }))]);
+    v.setRoster(roster({ members: [ALICE(), member('dave', 'admin', DAVE_DEV, true), member('carol', 'member', CAROL_DEV, false, [join('carol', 0)])] }));
+    await v.e.sync();
+    expect(v.posted).toEqual([]);
+  });
+
+  it('tells the group before the server: role changes and link revocations', async () => {
+    const secret = 'K'.repeat(43);
+    const body = { g: GID, by: ME_ID, e: 0, pub: linkKeys(secret).pub, exp: Date.now() + 3_600_000, max: 0 };
+    const linkAuth = JSON.stringify({ v: 1, k: 'link', ...body, sig: signAs(ME_ID, linkPayload(body)) });
+    const w = world(roster({ members: [ALICE(), member('bob', 'member', BOB_DEV, true)], links: [{ id: 'l1', expires_at: 0, uses: 0, max_uses: null, auth: linkAuth }] }));
+    await w.start();
+    w.order.length = 0;
+    await w.e.setRole(GID, 'bob', 'admin');
+    await w.e.revokeLink(GID, 'l1');
+    expect(w.order).toEqual(['state', 'role', 'state', 'revoke']);
   });
 });

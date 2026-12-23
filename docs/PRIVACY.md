@@ -59,7 +59,9 @@ delivered or expired (at most 7 days, or the group timer). Signed approvals (ADR
 which admin device approved whom, the group epoch and the time, or that someone joined
 with a link, and the link's public key. At most the four newest per person per group,
 visible to the group's admins, and deleted with the group or the account. The server
-already knows who's in which group; these let admins' phones check it. Group names, pictures and
+already knows who's in which group; these let admins' phones check it. The group's
+admin list, removals and link uses that phones share (ADR-032) travel inside MLS and
+are kept only on the phones, in the encrypted database. Group names, pictures and
 message content are inside MLS and never reach the server.
 
 ### Safety (`reports`, `security_events`)

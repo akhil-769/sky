@@ -77,8 +77,10 @@ Meta's AKD in the WhatsApp configuration (ADR-024). Review:
 - signed membership approvals (ADR-031): `src/features/groups/approvals.ts`, the
   core's `sign_auth` (prefix-restricted signing with the MLS key), link-key derivation,
   replay after removal (epochs), renewal, and `server/src/routes/groups.rs` storage;
+- group state on the phones (ADR-032): `gstate` acceptance rules, the first admin list
+  (trust on first use), mismatch warnings, link use limits;
 - what a malicious server can still do without detection (a fork shown consistently to
-  everyone someone talks to; promoting a colluding member to admin).
+  everyone someone talks to; giving a newly joining phone a wrong first admin list).
 
 ### 4. Local key protection
 - **The device identity key.** Ed25519 via `@noble/curves`, stored in the Keystore or

@@ -674,8 +674,9 @@ pub async fn get(
         .bind(group)
         .fetch_all(&mut *tx)
         .await?;
-        let links: Vec<(Uuid, OffsetDateTime, i32, Option<i32>)> = sqlx::query_as(
-            "SELECT id, expires_at, uses, max_uses FROM group_links WHERE group_id = $1 AND expires_at > now() ORDER BY created_at",
+        type LinkRow = (Uuid, OffsetDateTime, i32, Option<i32>, Option<String>);
+        let links: Vec<LinkRow> = sqlx::query_as(
+            "SELECT id, expires_at, uses, max_uses, auth FROM group_links WHERE group_id = $1 AND expires_at > now() ORDER BY created_at",
         )
         .bind(group)
         .fetch_all(&mut *tx)
@@ -708,7 +709,7 @@ pub async fn get(
             }
         }
         out["links"] =
-            json!(links.iter().map(|(id, exp, uses, max)| json!({ "id": id, "expires_at": ms(*exp), "uses": uses, "max_uses": max })).collect::<Vec<_>>());
+            json!(links.iter().map(|(id, exp, uses, max, auth)| json!({ "id": id, "expires_at": ms(*exp), "uses": uses, "max_uses": max, "auth": auth })).collect::<Vec<_>>());
     }
     tx.commit().await?;
     Ok(Json(out))

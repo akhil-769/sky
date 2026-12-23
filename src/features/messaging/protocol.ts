@@ -66,11 +66,20 @@ export type Wire =
   | ({ v: 1; t: 'prefs' } & Prefs)
   /** Groups only (inside MLS): the group's name and description, from an admin. */
   | { v: 1; t: 'gmeta'; name: string; desc?: string }
+  /**
+   * Groups only (inside MLS), from an admin (ADR-032): who the admins are, when people
+   * were removed (the epoch after), and revoked invite links (their public keys).
+   */
+  | { v: 1; t: 'gstate'; admins: string[]; removed: [string, number][]; revoked: string[]; used: [string, string[]][] }
   /** My newest signed key-transparency head, to compare logs (gossip, Phase 12). */
   | { v: 1; t: 'kth'; h: KtHead };
 
 export const GROUP_NAME_MAX = 40;
 export const GROUP_DESC_MAX = 300;
+export const GSTATE_ADMINS_MAX = 256;
+export const GSTATE_REMOVED_MAX = 512;
+export const GSTATE_REVOKED_MAX = 64;
+const GUSER = /^[a-z][a-z0-9._]{2,19}$/;
 
 export function encodeWire(w: Wire): Uint8Array {
   return strToU8(JSON.stringify(w));
@@ -188,6 +197,19 @@ function parse(v: unknown, outer: boolean): Wire | null {
       if (!outer) return null;
       const h = parseHead(o.h);
       return h ? { v: 1, t: 'kth', h } : null;
+    }
+    case 'gstate': {
+      if (!outer || !Array.isArray(o.admins) || !Array.isArray(o.removed) || !Array.isArray(o.revoked)) return null;
+      if (o.admins.length > GSTATE_ADMINS_MAX || o.removed.length > GSTATE_REMOVED_MAX || o.revoked.length > GSTATE_REVOKED_MAX) return null;
+      if (!o.admins.every((u) => typeof u === 'string' && GUSER.test(u))) return null;
+      if (!o.removed.every((x) => Array.isArray(x) && x.length === 2 && typeof x[0] === 'string' && GUSER.test(x[0]) && Number.isSafeInteger(x[1]) && (x[1] as number) >= 0)) return null;
+      if (!o.revoked.every((k) => typeof k === 'string' && /^[A-Za-z0-9_-]{43}$/.test(k))) return null;
+      // Who joined with each link, as admins' phones counted them (use limits).
+      const used = o.used ?? [];
+      if (!Array.isArray(used) || used.length > GSTATE_REVOKED_MAX) return null;
+      if (!used.every((x) => Array.isArray(x) && x.length === 2 && typeof x[0] === 'string' && /^[A-Za-z0-9_-]{43}$/.test(x[0])
+        && Array.isArray(x[1]) && x[1].length <= 1000 && x[1].every((u: unknown) => typeof u === 'string' && GUSER.test(u)))) return null;
+      return { v: 1, t: 'gstate', admins: [...new Set(o.admins as string[])], removed: o.removed as [string, number][], revoked: [...new Set(o.revoked as string[])], used: used as [string, string[]][] };
     }
     case 'gmeta': {
       if (!outer || !isStr(o.name, GROUP_NAME_MAX) || !o.name.trim()) return null;

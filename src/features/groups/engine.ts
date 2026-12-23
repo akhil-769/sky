@@ -19,6 +19,9 @@
  * - Approvals (ADR-031): an admin's phone adds someone new only with a signed approval
  *   from an admin's device in the group (an invite or an approved request), or proof
  *   that they hold an invite link an admin signed. The member list alone isn't enough.
+ * - Group state on the phones (ADR-032): who the admins are, who was removed when, and
+ *   which links are revoked or used up travel between phones inside MLS (`gstate`),
+ *   from admins only. The server's roles are shown, but this phone's list decides.
  * - Everything a member sends is validated (decodeWire) and only chat kinds are
  *   accepted. Name changes and timers only count from admins. Editing and deleting are
  *   limited to the sender's own messages by the store.
@@ -42,7 +45,7 @@ export type Roster = {
   stale: { device: string; username: string }[];
   requests?: { username: string; at: number }[];
   invites?: string[];
-  links?: { id: string; expires_at: number; uses: number; max_uses: number | null }[];
+  links?: { id: string; expires_at: number; uses: number; max_uses: number | null; auth?: string | null }[];
 };
 
 export type GroupInvite = { id: string; group: string; from: string; expires_at: number };
@@ -83,7 +86,7 @@ export type Deps = {
 };
 
 /** Chat kinds a member may send inside a group. */
-const GROUP_KINDS = new Set<Wire['t']>(['msg', 'react', 'vote', 'edit', 'delete', 'timer', 'gmeta']);
+const GROUP_KINDS = new Set<Wire['t']>(['msg', 'react', 'vote', 'edit', 'delete', 'timer', 'gmeta', 'gstate']);
 const KEY_PACKAGES_LOW = 10;
 const KEY_PACKAGES_BATCH = 25;
 /** When to look again at a device key that wasn't published yet. */
@@ -91,6 +94,20 @@ export const DEVICE_RECHECK_MS = 60_000;
 /** Admins' phones re-sign approvals for current members this often (ADR-031). */
 export const APPROVAL_RENEW_MS = 7 * 86_400_000;
 const RENEW_BATCH = 20;
+/** Admins' phones re-send the group state this often, for phones that missed it. */
+export const STATE_RESEND_MS = 7 * 86_400_000;
+
+/** One group's state as this phone knows it (ADR-032). */
+type GroupState = {
+  /** Null until known: then seeded once from the member list. */
+  admins: string[] | null;
+  /** Revoked links' public keys. */
+  revoked: string[];
+  /** Who joined with each link (by its public key), for use limits. */
+  used: Record<string, string[]>;
+  /** When this phone last sent the state (as an admin). */
+  sentAt: number;
+};
 
 export const gidB64 = (gid: string) => b64url(uuidBytes(gid));
 
@@ -121,6 +138,9 @@ export class GroupEngine {
   private warnedUnapproved = new Set<string>();
   /** People who left the MLS tree, to note as removed once the roster confirms it. */
   private leftTree = new Map<string, Map<string, number>>();
+  private groups: Record<string, GroupState> = {};
+  /** Admins on the server's list that this phone doesn't recognise, already mentioned. */
+  private warnedRoles = new Set<string>();
   /** Signed link keys from resolving links, by token, for the join that follows. */
   private linkApprovals = new Map<string, string | null>();
   private ready = false;
@@ -144,18 +164,87 @@ export class GroupEngine {
   private async loadNotes() {
     try {
       const raw = await this.d.notes?.get();
-      const o = raw ? (JSON.parse(raw) as { removed?: unknown }) : null;
+      const o = raw ? (JSON.parse(raw) as { removed?: unknown; groups?: unknown }) : null;
       if (o && o.removed && typeof o.removed === 'object') this.removed = o.removed as typeof this.removed;
+      if (o && o.groups && typeof o.groups === 'object') this.groups = o.groups as typeof this.groups;
     } catch {
       this.removed = {};
+      this.groups = {};
     }
+  }
+
+  private async saveNotes() {
+    await this.d.notes?.set(JSON.stringify({ removed: this.removed, groups: this.groups })).catch(() => {});
+  }
+
+  private state(gid: string): GroupState {
+    return (this.groups[gid] ??= { admins: null, revoked: [], used: {}, sentAt: 0 });
+  }
+
+  /** Whether this phone counts them as an admin; before it knows, the server's word. */
+  private adminHere(gid: string, username: string, roster?: Roster): boolean {
+    const a = this.state(gid).admins;
+    if (a) return a.includes(username);
+    return !!roster?.members.some((m) => m.username === username && m.role === 'admin');
   }
 
   private async noteRemoved(gid: string, usernames: string[], epoch: number) {
     if (!usernames.length) return;
     const g = (this.removed[gid] ??= {});
-    for (const u of usernames) g[u] = Math.max(g[u] ?? 0, epoch);
-    await this.d.notes?.set(JSON.stringify({ removed: this.removed })).catch(() => {});
+    const st = this.state(gid);
+    for (const u of usernames) {
+      g[u] = Math.max(g[u] ?? 0, epoch);
+      if (st.admins) st.admins = st.admins.filter((x) => x !== u);
+    }
+    await this.saveNotes();
+  }
+
+  /** As an admin (on this phone's list), tell the group's phones the state. */
+  private async shareState(gid: string) {
+    const st = this.state(gid);
+    if (!st.admins?.includes(this.me.username)) return;
+    const removed = Object.entries(this.removed[gid] ?? {}).slice(-512);
+    const used = Object.entries(st.used).slice(-64).map(([k, v]) => [k, v.slice(-1000)] as [string, string[]]);
+    await this.sendNow(gid, { v: 1, t: 'gstate', admins: st.admins.slice(0, 256), removed, revoked: st.revoked.slice(-64), used });
+    st.sentAt = this.now();
+    await this.saveNotes();
+  }
+
+  /** A state from a group member: applied only if they're an admin on my list (or it's me). */
+  private async applyState(gid: string, sender: string, w: Extract<Wire, { t: 'gstate' }>) {
+    const st = this.state(gid);
+    const trusted = sender === this.me.username
+      || (st.admins ? st.admins.includes(sender) : (await this.roleOf(gid, sender)) === 'admin');
+    if (!trusted) return;
+    const before = st.admins;
+    st.admins = w.admins;
+    if (before) {
+      for (const u of w.admins) if (!before.includes(u)) this.d.sink.event(gid, u === this.me.username ? 'You’re now an admin.' : `@${u} is now an admin.`);
+      for (const u of before) if (!w.admins.includes(u)) this.d.sink.event(gid, u === this.me.username ? 'You’re no longer an admin.' : `@${u} is no longer an admin.`);
+    }
+    const g = (this.removed[gid] ??= {});
+    for (const [u, e] of w.removed) g[u] = Math.max(g[u] ?? 0, e);
+    st.revoked = [...new Set([...st.revoked, ...w.revoked])].slice(-64);
+    for (const [k, names] of w.used) st.used[k] = [...new Set([...(st.used[k] ?? []), ...names])];
+    for (const u of w.admins) this.warnedRoles.delete(`${gid}|${u}`);
+    await this.saveNotes();
+  }
+
+  /** Seed the admin list once; then mention admins the server shows that this phone doesn't know. */
+  private checkRoles(gid: string, r: Roster) {
+    const st = this.state(gid);
+    if (!st.admins) {
+      st.admins = r.members.filter((m) => m.role === 'admin').map((m) => m.username);
+      void this.saveNotes();
+      return;
+    }
+    for (const m of r.members) {
+      if (m.role !== 'admin' || st.admins.includes(m.username)) continue;
+      const k = `${gid}|${m.username}`;
+      if (this.warnedRoles.has(k)) continue;
+      this.warnedRoles.add(k);
+      this.d.sink.event(gid, `SKY’s server lists @${m.username} as an admin, but no admin made them one in this group, so this phone doesn’t treat them as one.`);
+    }
   }
 
   private async persist() {
@@ -229,6 +318,7 @@ export class GroupEngine {
       return null;
     }
     this.roles.set(gid, new Map(r.members.map((m) => [m.username, m.role])));
+    this.checkRoles(gid, r);
     this.d.sink.upsert(gid, r);
     this.verifyAdds(gid, r);
     await this.reconcile(r);
@@ -251,6 +341,9 @@ export class GroupEngine {
     await this.d.core('forget', { group_id: gidB64(gid) }).catch(() => {});
     await this.persist();
     this.roles.delete(gid);
+    delete this.groups[gid];
+    delete this.removed[gid];
+    await this.saveNotes();
     this.d.sink.gone(gid, why);
   }
 
@@ -279,6 +372,7 @@ export class GroupEngine {
       const gone = [...new Set(r.stale.map((x) => x.username))].filter((u) => !r.members.some((m) => m.username === u));
       await this.noteRemoved(gid, gone, r.epoch + 1);
       r = { ...r, epoch: r.epoch + 1, stale: [] };
+      if (gone.length) await this.shareState(gid).catch(() => {});
     }
     // Out of the tree and off the roster: removed (or left). Approvals from before
     // don't let them back in. Out of the tree but still a member: lost their devices.
@@ -288,6 +382,7 @@ export class GroupEngine {
       for (const [u, e] of left) if (!r.members.some((m) => m.username === u)) await this.noteRemoved(gid, [u], e);
     }
     const admin = r.role === 'admin';
+    if (admin && this.state(gid).sentAt < this.now() - STATE_RESEND_MS) await this.shareState(gid).catch(() => {});
     const approved = admin ? await this.approvedMembers(gid, r) : null;
     const want = r.members
       .filter((m) => (admin && approved!.has(m.username)) || m.username === this.me.username)
@@ -299,9 +394,10 @@ export class GroupEngine {
     const added = await this.commit(gid, r.epoch, () => this.d.core('add', {
       group_id: gidB64(gid), key_packages: packages.map((p) => p.package),
     }), { adds: packages.map((p) => p.device) });
-    // New members learn the group's name from an admin, inside MLS.
+    // New members learn the group's name and state from an admin, inside MLS.
     const meta = this.d.sink.currentMeta(gid);
     if (added && admin && meta) await this.sendNow(gid, { v: 1, t: 'gmeta', name: meta.name, ...(meta.desc ? { desc: meta.desc } : {}) });
+    if (added && admin) await this.shareState(gid).catch(() => {});
   }
 
   /**
@@ -316,19 +412,28 @@ export class GroupEngine {
       if (typeof k.identity === 'string' && typeof k.signature_key === 'string') tree.set(k.identity, k.signature_key);
     }
     const inTree = new Set([...tree.keys()].map((id) => parseIdentity(id)?.username).filter((u): u is string => !!u));
-    const admins = new Set(r.members.filter((x) => x.role === 'admin').map((x) => x.username));
+    const st = this.state(gid);
     const ok = new Set<string>([this.me.username, ...inTree]);
     const renew: string[] = [];
     for (const member of r.members) {
       if (member.username === this.me.username) continue;
       const ctx = {
         gid, username: member.username, tree, now: this.now(),
-        isAdmin: (u: string) => admins.has(u),
+        isAdmin: (u: string) => this.adminHere(gid, u, r),
         removedAt: this.removed[gid]?.[member.username] ?? 0,
       };
+      let viaLink: string | null = null;
       const newest = Math.max(-1, ...(member.auths ?? []).map((raw) => {
         const a = parseApproval(raw);
-        return a && approves(a, ctx) ? a.at : -1;
+        if (!a || !approves(a, ctx)) return -1;
+        if (a.k === 'join') {
+          // A revoked link, or one already used by as many people as it allows.
+          const used = st.used[a.link.pub] ?? [];
+          if (st.revoked.includes(a.link.pub)) return -1;
+          if (a.link.max && !used.includes(member.username) && used.length >= a.link.max) return -1;
+          viaLink = a.link.pub;
+        }
+        return a.at;
       }));
       if (ok.has(member.username)) {
         // In the group already: keep a fresh approval on file, so that if they lose
@@ -336,8 +441,13 @@ export class GroupEngine {
         if (newest < this.now() - APPROVAL_RENEW_MS && renew.length < RENEW_BATCH) renew.push(member.username);
         continue;
       }
-      if (newest >= 0) ok.add(member.username);
-      else if (member.devices.some((d) => !d.in_group)) {
+      if (newest >= 0) {
+        ok.add(member.username);
+        if (viaLink) {
+          st.used[viaLink] = [...new Set([...(st.used[viaLink] ?? []), member.username])];
+          await this.saveNotes();
+        }
+      } else if (member.devices.some((d) => !d.in_group)) {
         const k = `${gid}|${member.username}`;
         if (!this.warnedUnapproved.has(k)) {
           this.warnedUnapproved.add(k);
@@ -480,8 +590,9 @@ export class GroupEngine {
       const w = decodeWire(fromB64url(r.plaintext as string));
       if (!w || !GROUP_KINDS.has(w.t)) return;
       const from = who.username === this.me.username ? 'me' : who.username;
+      if (w.t === 'gstate') return await this.applyState(gid, who.username, w);
       if (w.t === 'gmeta' || w.t === 'timer') {
-        if (from !== 'me' && (await this.roleOf(gid, who.username)) !== 'admin') return;
+        if (from !== 'me' && !(this.state(gid).admins ? this.adminHere(gid, who.username) : (await this.roleOf(gid, who.username)) === 'admin')) return;
         if (w.t === 'gmeta') return this.d.sink.meta(gid, { name: w.name, ...(w.desc ? { desc: w.desc } : {}) }, from);
       }
       this.d.sink.message(gid, from, w, m.sent_at, m.expires_at);
@@ -580,6 +691,8 @@ export class GroupEngine {
       const r = await this.d.api<Roster>('GET', `/v1/groups/${gid}`);
       this.d.sink.upsert(gid, r);
       this.roles.set(gid, new Map([[this.me.username, 'admin']]));
+      this.state(gid).admins = [this.me.username];
+      await this.saveNotes();
       if (invite.length) {
         await this.authorize(gid, invite);
         await this.d.api('POST', `/v1/groups/${gid}/invites`, { usernames: invite });
@@ -631,8 +744,25 @@ export class GroupEngine {
     await this.syncGroup(gid);
   }
 
+  /** The group's phones hear it from me (inside MLS) before the server changes its list. */
   async setRole(gid: string, username: string, role: Role) {
-    await this.d.api('PUT', `/v1/groups/${gid}/members/${encodeURIComponent(username)}`, { role });
+    await this.serial(async () => {
+      const st = this.state(gid);
+      const before = st.admins;
+      if (before) {
+        st.admins = role === 'admin' ? [...new Set([...before, username])] : before.filter((u) => u !== username);
+        await this.shareState(gid);
+      }
+      try {
+        await this.d.api('PUT', `/v1/groups/${gid}/members/${encodeURIComponent(username)}`, { role });
+      } catch (e) {
+        if (before && before.includes(this.me.username)) {
+          st.admins = before;
+          await this.shareState(gid).catch(() => {});
+        }
+        throw e;
+      }
+    });
     await this.syncGroup(gid);
   }
 
@@ -672,7 +802,7 @@ export class GroupEngine {
     const { sealed, key } = sealPreview(meta);
     // The link's own signing key, signed by this admin device (ADR-031).
     const m = await this.d.core('members', { group_id: gidB64(gid) });
-    const body = { g: gid, by: identityOf(this.me.username, this.me.deviceId), e: Number(m.epoch), pub: linkKeys(key).pub, exp: this.now() + ttlS * 1000 };
+    const body = { g: gid, by: identityOf(this.me.username, this.me.deviceId), e: Number(m.epoch), pub: linkKeys(key).pub, exp: this.now() + ttlS * 1000, max: maxUses ?? 0 };
     const signed = await this.d.core('sign_auth', { payload: linkPayload(body) });
     const auth = JSON.stringify({ v: 1, k: 'link', ...body, sig: signed.signature });
     const r = await this.d.api<{ id: string; token: string; expires_at: number }>('POST', `/v1/groups/${gid}/links`, {
@@ -681,8 +811,19 @@ export class GroupEngine {
     return { id: r.id, link: makeJoinLink(r.token, key), expiresAt: r.expires_at };
   }
 
-  revokeLink(gid: string, linkId: string) {
-    return this.d.api('DELETE', `/v1/groups/${gid}/links/${linkId}`);
+  /** Revoked on the group's phones too (inside MLS), not only on the server. */
+  async revokeLink(gid: string, linkId: string) {
+    const r = await this.d.api<Roster>('GET', `/v1/groups/${gid}`);
+    const link = parseLinkApproval(r.links?.find((l) => l.id === linkId)?.auth);
+    if (link) {
+      await this.serial(async () => {
+        const st = this.state(gid);
+        st.revoked = [...new Set([...st.revoked, link.pub])].slice(-64);
+        await this.saveNotes();
+        await this.shareState(gid);
+      });
+    }
+    await this.d.api('DELETE', `/v1/groups/${gid}/links/${linkId}`);
   }
 
   async resolveLink(raw: string): Promise<{ from: string; members: number; approval: boolean; alreadyMember: boolean; preview: Preview | null }> {

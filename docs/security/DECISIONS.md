@@ -990,7 +990,7 @@ devices, not real accounts.
   `SKY-gauth-v1|add|<group>|<username>|<device identity>|<epoch>|<time>`. It is made when
   an admin invites someone, approves a request, or taps "Approve and add".
 - **A link proof.** Creating an invite link signs the link's public key:
-  `…|link|<group>|<device identity>|<epoch>|<public key>|<expiry>`. That key is derived
+  `…|link|<group>|<device identity>|<epoch>|<public key>|<expiry>|<use limit>`. That key is derived
   from the secret in the link, which the server never sees (as with the preview key,
   ADR-023). Joining signs `…|join|<group>|<username>|<public key>|<time>` with it.
 
@@ -1018,12 +1018,12 @@ older approvals stop counting, so the server can't replay them to put that perso
 20 per sync. Then someone who loses every device can still be added back when their
 new device registers.
 
-**Limits.**
-- Roles are still the server's word. A server working with a member can make that
-  member an admin, and their approvals then count.
-- A phone that wasn't in the group when someone was removed doesn't know about the
-  removal. For that phone, approvals stay valid for at most 30 days.
-- Link revocation and use limits are enforced by the server only.
+**Limits.** The first three were closed by ADR-032:
+- ~~Roles are the server's word~~: phones keep their own admin list.
+- ~~Phones not in the group at a removal don't know of it~~: removals travel in the
+  group state.
+- ~~Link revocation and use limits are server-only~~: the limit is signed, phones count
+  and revoke too.
 - Members added before this change are already in the tree and unaffected. Pending
   invites from before need an admin's "Approve and add".
 
@@ -1035,4 +1035,66 @@ new device registers.
   and other payloads are refused.
 - `server/tests/api.rs`: approvals are admin-only, bounded, and only the newest kept;
   link keys and join proofs are stored.
+
+## ADR-032: Group state on the phones (roles, removals, links)
+
+**Context.** After ADR-031, three facts phones relied on still came from the server
+alone:
+- who the admins are, so a server working with a member could make that member an
+  admin whose approvals count;
+- who was removed, if a phone wasn't in the group at the time;
+- whether a link was revoked or used up.
+
+**Decision.** Each phone keeps, per group, its own:
+- admin list;
+- removal epochs;
+- revoked link keys;
+- for each link, who joined with it.
+These are kept in the encrypted database (`mls/notes/v1`). Admins' phones send them to
+the group inside MLS as a `gstate` message:
+- after each change (role, removal, revocation, adding people);
+- once a week, for phones that missed one.
+
+**Rules.**
+- **Accepting state.** A phone applies a `gstate` only if MLS authenticates its sender
+  as an admin on the phone's own list (or as myself). The new admin list replaces the
+  old one. Removals take the later epoch, and revocations and uses add up.
+- **First admin list.** A phone takes its first list once from the member list: when it
+  creates the group (just me), when it joins, or for a group from before this change.
+  After that, only state messages change it.
+- **Server mismatch.** If the server shows an admin the phone doesn't know of, the chat
+  says so once, and that person's approvals and admin messages (name, timer, state)
+  don't count.
+- **Order of changes.**
+  - Making or removing an admin: the group hears it before the server changes its
+    list. If the server refuses, the previous list is sent again.
+  - Revoking a link: the group hears it before the server deletes the link.
+- **Links.**
+  - The creating admin signs the link's use limit (`…|<expiry>|<max>`).
+  - Admins' phones refuse join proofs for revoked links, and beyond the limit counted
+    across the shared `used` lists.
+  - Expiry was already signed (ADR-031).
+- **Group messages in 1:1 chats.** `gmeta` and `gstate` arriving in a 1:1 chat are
+  ignored.
+
+**Limits.**
+- A phone that joins trusts the server's member list for its first admin list (trust on
+  first use). A server working with a member can make that member an "admin" for
+  people joining from then on, but not for phones already in the group, which say so.
+- Two admins changing roles at the same moment: the later state wins.
+- Use limits are counted on each phone from the shared lists: two admins' phones adding
+  people at the same moment can go over by the number of admin phones.
+- A phone that misses state messages for a while uses its older state until the weekly
+  resend.
+
+**Tests.** `__tests__/groups.test.ts` (group state on the phones):
+- strict parsing;
+- a made-up admin is named, and their approvals refused;
+- promotion from an admin is accepted, but self-promotion is not;
+- a removal learned from another admin stops old approvals;
+- revoked and used-up links;
+- the group hears changes before the server.
+Mutating the engine's admin, removal or revocation checks makes these tests fail.
+`signed_membership_approvals_are_kept_for_admins_only` (server) covers the link keys in
+the admin roster.
 

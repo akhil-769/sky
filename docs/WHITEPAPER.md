@@ -98,7 +98,9 @@ an expired message is never transferred to a new device.
     roots for one epoch are proof of a split view, kept as evidence.
 - **Limits.** Someone with no contacts, or whose contacts all see the same fork,
   depends on outside auditors. Rosters aren't in the log; instead, admins' phones add a
-  new person only with an admin's signed approval or an invite-link proof (ADR-031).
+  new person only with an admin's signed approval or an invite-link proof (ADR-031),
+  and keep their own admin list, removals and link revocations, shared by admins inside
+  MLS (ADR-032).
 
 ## 6. Media
 - **Sending.** Photos are re-encoded on the phone and EXIF/GPS is stripped.

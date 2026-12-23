@@ -6077,6 +6077,9 @@ async fn signed_membership_approvals_are_kept_for_admins_only() {
     assert_eq!(eve_row(&roster)["auths"], json!(["{\"k\":\"join\"}"]));
     let as_eve = srv.get(&format!("/v1/groups/{g}"), &eve.access).await.1;
     assert!(eve_row(&as_eve).get("auths").is_none(), "{as_eve}");
+    // Admins see each link's signed key (to revoke it on members' phones too, ADR-032).
+    assert_eq!(roster["links"][0]["auth"], "{\"k\":\"link\",\"sig\":\"x\"}");
+    assert!(as_eve.get("links").is_none());
 
     // Only admins store approvals; they're bounded, printable, and only the newest kept.
     let put = |who: String, body: Value| {

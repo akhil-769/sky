@@ -676,6 +676,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
         case 'dlv': a.setStatus(peerId(r.from), w.ids, 'delivered'); return;
         case 'retry': resendFor(r.from, w.ids).catch(() => {}); return;
         case 'kth': ktRef.current?.gossip(r.from, w.h).catch(() => {}); return;
+        case 'gmeta': case 'gstate': return; // groups only (inside MLS)
         default:
           apply(r.from, e.sent_at, e.expires_at, w);
           if (r.sealed && w.t === 'msg') queueDelivered(r.from, w.id);

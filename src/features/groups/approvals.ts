@@ -29,12 +29,13 @@ export const APPROVAL_TTL_MS = 30 * 86_400_000;
 const SKEW_MS = 5 * 60_000;
 
 export type AddApproval = { v: 1; k: 'add'; g: string; u: string; by: string; e: number; at: number; sig: string };
-export type LinkApproval = { v: 1; k: 'link'; g: string; by: string; e: number; pub: string; exp: number; sig: string };
+/** `max`: how many people may join with it (0: no limit), counted on admins' phones. */
+export type LinkApproval = { v: 1; k: 'link'; g: string; by: string; e: number; pub: string; exp: number; max: number; sig: string };
 export type JoinProof = { v: 1; k: 'join'; u: string; link: LinkApproval; at: number; sig: string };
 export type Approval = AddApproval | JoinProof;
 
 export const addPayload = (a: Omit<AddApproval, 'v' | 'k' | 'sig'>) => `${AUTH_PREFIX}add|${a.g}|${a.u}|${a.by}|${a.e}|${a.at}`;
-export const linkPayload = (a: Omit<LinkApproval, 'v' | 'k' | 'sig'>) => `${AUTH_PREFIX}link|${a.g}|${a.by}|${a.e}|${a.pub}|${a.exp}`;
+export const linkPayload = (a: Omit<LinkApproval, 'v' | 'k' | 'sig'>) => `${AUTH_PREFIX}link|${a.g}|${a.by}|${a.e}|${a.pub}|${a.exp}|${a.max}`;
 export const joinPayload = (g: string, u: string, pub: string, at: number) => `${AUTH_PREFIX}join|${g}|${u}|${pub}|${at}`;
 
 /** The signing key of an invite link, derived from the secret in the link. */
@@ -58,8 +59,8 @@ const USER = /^[a-z][a-z0-9._]{2,19}$/;
 
 function asLink(o: Record<string, unknown>): LinkApproval | null {
   if (o.v !== 1 || o.k !== 'link' || typeof o.g !== 'string' || !UUID.test(o.g) || !parseIdentity(o.by)) return null;
-  if (!isInt(o.e) || !isInt(o.exp) || !isB64(o.pub, 43) || !isB64(o.sig, 86)) return null;
-  return { v: 1, k: 'link', g: o.g, by: o.by as string, e: o.e, pub: o.pub, exp: o.exp, sig: o.sig };
+  if (!isInt(o.e) || !isInt(o.exp) || !isInt(o.max) || o.max > 1000 || !isB64(o.pub, 43) || !isB64(o.sig, 86)) return null;
+  return { v: 1, k: 'link', g: o.g, by: o.by as string, e: o.e, pub: o.pub, exp: o.exp, max: o.max, sig: o.sig };
 }
 
 export function parseLinkApproval(raw: unknown): LinkApproval | null {
