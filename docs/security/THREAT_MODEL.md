@@ -204,7 +204,7 @@ check for receipts and typing, and the Close Circle check for "active".
 |---|---|
 | The server reads group messages or the group's name | MLS (OpenMLS, ADR-023); the name and description travel inside the group. Link previews are sealed with a key that is only in the link. |
 | A removed member or a revoked device keeps reading | Queued messages deleted and delivery stopped in the same transaction; the next commit changes the keys. Any member online commits a pending removal. |
-| The server, or a malicious member, adds a hidden reader ("ghost member") | Delivery is limited to roster accounts. Clients check every commit's adds against the roster and warn in the chat. Since Phase 12 every device key must be in the public log (ADR-030), so the server can't invent devices; it could still add a real account to the roster, which members see. |
+| The server, or a malicious member, adds a hidden reader ("ghost member") | Delivery is limited to roster accounts. Clients check every commit's adds against the roster and warn in the chat. Since Phase 12 every device key must be in the public log (ADR-030), so the server can't invent devices, and admins' phones add a new person only with an admin's signed approval or a link proof (ADR-031), so the server can't add real accounts by itself either. |
 | Someone else's device joins with a stolen key package or welcome | Key packages are bound to the uploading device and its pinned signature key; the core checks identities and suites; a welcome only opens for its intended key package (tested). |
 | Spam groups and invite floods | Invites from strangers off by default; blocks; group blocks; 10 groups an hour, 30 a day; link expiry, use limits and revocation; optional admin approval. |
 | Abuse in a group goes unreported | Report group, with only the messages the reporter picks; leave and block in one step. |
@@ -255,6 +255,7 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 | An inactive account is deleted without warning | One encrypted reminder push 7 days before, at most once per deadline |
 | The encrypted database ends up in iCloud or Finder backups | Excluded from backup when it opens (iOS); Android already has `allowBackup=false` |
 | Root, jailbreak or hooking tools read SKY's data while unlocked | Heuristic checks, shown as a warning on the privacy dashboard; never blocks (ADR-027) |
+| The server puts a real account on a group's member list | Admins' phones add someone new only with a signed approval from an admin device in the MLS tree, or a proof from an invite link's secret; approvals made before someone was removed don't count; unapproved people are named in the chat (ADR-031) |
 | The server gives someone an extra device to read their groups | MLS device keys logged under `mls:<username>`; devices are added only if logged, others' adds are checked and flagged, the owner's app checks its own key and shows the logged count (ADR-030) |
 | Memory-safety bugs in parsers and decoders | cargo-fuzz with ASan on every core op, the image re-encoders, MLS inspectors and KT verification, in CI |
 
@@ -282,11 +283,17 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 - **Group senders aren't sealed:** the server knows who posts to which group and when.
 - **Group crash desync:** a crash between posting a commit and saving state can leave a
   device behind; it has to leave and rejoin.
-- **Ghost members, narrowed** (ADR-030): MLS device keys are now in the public log, so
-  the server can't give an account an extra device that reads its groups without that
-  key being logged (where the owner sees the count) and checked by every member. The
-  roster itself is still the server's word: it could add a real account to a group;
-  members see the member list and MLS adds that aren't on it are flagged.
+- **Ghost members, closed for honest admins' phones** (ADR-030, ADR-031):
+  - Devices: MLS device keys are in the public log, so the server can't give an
+    account an extra device without that key being logged (where the owner sees the
+    count) and checked by every member.
+  - People: an admin's phone adds someone new only with an approval signed by an admin
+    device in the group's tree, or a proof made with an invite link's secret. The
+    server can't make either.
+  - What's left: roles are still the server's word, so a server working with a member
+    could make that member an admin, whose approvals then count. A malicious admin can
+    add whoever they like, as in any group chat. Members see the member list, and
+    MLS adds of anyone not on it are flagged.
 - **Key transparency gossip is between contacts only** (ADR-028): contacts swap signed
   heads once a day inside encrypted messages, so a fork is caught when two people who
   talk to each other were shown different logs, or when the server rolls one of them

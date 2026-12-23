@@ -52,10 +52,14 @@ Encrypted envelopes and encrypted files, queued until delivered.
   media.
 - Sealed-sender envelopes have no sender field.
 
-### Groups (`groups`, `group_members`, `group_devices`, `group_messages`, `group_deliveries`, `group_invites`, `group_links`, `group_requests`, `group_blocks`)
+### Groups (`groups`, `group_members`, `group_devices`, `group_messages`, `group_deliveries`, `group_invites`, `group_links`, `group_requests`, `group_blocks`, `group_auths`)
 Group IDs, members and roles, the MLS epoch, settings, invites and links (link tokens
 hashed, with an optional encrypted preview), and encrypted group messages until
-delivered or expired (at most 7 days, or the group timer). Group names, pictures and
+delivered or expired (at most 7 days, or the group timer). Signed approvals (ADR-031):
+which admin device approved whom, the group epoch and the time, or that someone joined
+with a link, and the link's public key. At most the four newest per person per group,
+visible to the group's admins, and deleted with the group or the account. The server
+already knows who's in which group; these let admins' phones check it. Group names, pictures and
 message content are inside MLS and never reach the server.
 
 ### Safety (`reports`, `security_events`)

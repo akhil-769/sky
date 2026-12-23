@@ -77,11 +77,15 @@ export default function GroupInfo() {
     }
   };
 
-  const memberSheet = (username: string, role: string) => sheet.sheet({
+  const memberSheet = (username: string, role: string, pending: boolean) => sheet.sheet({
     title: nameOf(peerId(username)),
     render: (close) => (
       <View style={{ gap: 4 }}>
         <T v="small" muted>@{username} · {role === 'admin' ? 'Admin' : 'Member'}</T>
+        {pending ? (
+          <Row label="Approve and add" detail="Only if you meant them to be here. SKY adds people only with an admin’s approval from a phone in the group, so the server can’t add anyone by itself."
+            onPress={() => { close(); run(() => groups.approveMember(gid, username)); }} />
+        ) : null}
         <Row label={role === 'admin' ? 'Remove as admin' : 'Make admin'} onPress={() => { close(); run(() => groups.setRole(gid, username, role === 'admin' ? 'member' : 'admin')); }} />
         <Row label="Remove from group" danger detail="Their access ends now; the group’s keys change without them." onPress={() => { close(); run(() => groups.remove(gid, username)); }} />
       </View>
@@ -155,7 +159,7 @@ export default function GroupInfo() {
           <Row key={m.username} label={me ? 'You' : nameOf(peerId(m.username))}
             detail={`@${m.username}${pending ? ' · joining…' : ''}`}
             right={m.role === 'admin' ? <Tag kind="live" text="Admin" /> : undefined}
-            onPress={admin && !me ? () => memberSheet(m.username, m.role) : undefined} />
+            onPress={admin && !me ? () => memberSheet(m.username, m.role, pending) : undefined} />
         );
       })}
       {admin ? <Row label="Invite friends" detail="They can accept or decline" onPress={inviteSheet} /> : null}

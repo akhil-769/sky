@@ -6026,3 +6026,115 @@ async fn relay_load() {
         "p99 delivery under a second on one machine"
     );
 }
+
+#[tokio::test]
+async fn signed_membership_approvals_are_kept_for_admins_only() {
+    let srv = server().await;
+    let a = register(&srv, "ua").await;
+    let mut alice = mls_user(&srv, a).await;
+    let g = make_group(&srv, &mut alice, json!({ "timer_s": null })).await;
+
+    // A link carries its admin-signed key; a joiner gets it and sends back a proof.
+    let (s, link) = srv
+        .post(
+            &format!("/v1/groups/{g}/links"),
+            Some(&alice.u.access),
+            json!({ "ttl_s": 3600, "auth": "{\"k\":\"link\",\"sig\":\"x\"}" }),
+        )
+        .await;
+    assert_eq!(s, 200, "{link}");
+    let token = link["token"].as_str().unwrap().to_owned();
+    let eve = register(&srv, "ue").await;
+    let v = srv
+        .post(
+            "/v1/group-links/resolve",
+            Some(&eve.access),
+            json!({ "token": token }),
+        )
+        .await
+        .1;
+    assert_eq!(v["auth"], "{\"k\":\"link\",\"sig\":\"x\"}");
+    let (s, _) = srv
+        .post(
+            "/v1/group-links/join",
+            Some(&eve.access),
+            json!({ "token": token, "proof": "{\"k\":\"join\"}" }),
+        )
+        .await;
+    assert_eq!(s, 200);
+
+    // Admins see each member's approvals; members don't.
+    let roster = srv.get(&format!("/v1/groups/{g}"), &alice.u.access).await.1;
+    let eve_row = |r: &Value| {
+        r["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["username"] == eve.name.as_str())
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(eve_row(&roster)["auths"], json!(["{\"k\":\"join\"}"]));
+    let as_eve = srv.get(&format!("/v1/groups/{g}"), &eve.access).await.1;
+    assert!(eve_row(&as_eve).get("auths").is_none(), "{as_eve}");
+
+    // Only admins store approvals; they're bounded, printable, and only the newest kept.
+    let put = |who: String, body: Value| {
+        let srv = &srv;
+        let g = g.clone();
+        async move {
+            srv.post(&format!("/v1/groups/{g}/auths"), Some(&who), body)
+                .await
+                .0
+                .as_u16()
+        }
+    };
+    let frank = register(&srv, "uf").await;
+    assert_ne!(
+        put(
+            eve.access.clone(),
+            json!({ "username": frank.name, "auth": "x" })
+        )
+        .await,
+        200
+    );
+    for bad in ["", "\u{7}", &"a".repeat(2049)] {
+        assert_eq!(
+            put(
+                alice.u.access.clone(),
+                json!({ "username": frank.name, "auth": bad })
+            )
+            .await,
+            400
+        );
+    }
+    assert_eq!(
+        put(
+            alice.u.access.clone(),
+            json!({ "username": "nobody_here", "auth": "x" })
+        )
+        .await,
+        404
+    );
+    for i in 0..6 {
+        assert_eq!(
+            put(
+                alice.u.access.clone(),
+                json!({ "username": eve.name, "auth": format!("a{i}") })
+            )
+            .await,
+            200
+        );
+    }
+    let roster = srv.get(&format!("/v1/groups/{g}"), &alice.u.access).await.1;
+    assert_eq!(eve_row(&roster)["auths"], json!(["a2", "a3", "a4", "a5"]));
+    // Garbage in a link or a join is refused before anything is stored.
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/links"),
+            Some(&alice.u.access),
+            json!({ "ttl_s": 3600, "auth": "" }),
+        )
+        .await;
+    assert_eq!(s, 400);
+}

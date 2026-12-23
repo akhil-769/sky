@@ -74,8 +74,11 @@ Meta's AKD in the WhatsApp configuration (ADR-024). Review:
 - MLS device keys under `mls:<username>` (ADR-030): label/entry binding in `sky-kt`,
   when the server re-publishes the set, and the group engine's checks before adding
   and after commits (`src/features/groups/engine.ts`);
+- signed membership approvals (ADR-031): `src/features/groups/approvals.ts`, the
+  core's `sign_auth` (prefix-restricted signing with the MLS key), link-key derivation,
+  replay after removal (epochs), renewal, and `server/src/routes/groups.rs` storage;
 - what a malicious server can still do without detection (a fork shown consistently to
-  everyone someone talks to; adding a real account to a group's roster).
+  everyone someone talks to; promoting a colluding member to admin).
 
 ### 4. Local key protection
 - **The device identity key.** Ed25519 via `@noble/curves`, stored in the Keystore or

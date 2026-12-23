@@ -16,6 +16,9 @@
  *   signature key is in the public key log for its account; devices others add, and
  *   everyone already there when I join, are checked too, with a warning in the chat for
  *   any that aren't logged. If this phone can't check (no pins, offline), it goes on.
+ * - Approvals (ADR-031): an admin's phone adds someone new only with a signed approval
+ *   from an admin's device in the group (an invite or an approved request), or proof
+ *   that they hold an invite link an admin signed. The member list alone isn't enough.
  * - Everything a member sends is validated (decodeWire) and only chat kinds are
  *   accepted. Name changes and timers only count from admins. Editing and deleting are
  *   limited to the sender's own messages by the store.
@@ -25,6 +28,7 @@ import { secureRandomBytes } from '@/lib/random';
 import { decodeWire, encodeWire, type Wire } from '@/features/messaging/protocol';
 import { identityOf, makeJoinLink, openPreview, parseIdentity, parseJoinLink, sealPreview, type Preview } from './links';
 import { MlsError, type MlsCall } from './mlsCore';
+import { addPayload, approves, linkKeys, linkPayload, parseApproval, parseLinkApproval, proveJoin, type LinkApproval } from './approvals';
 
 export type Role = 'admin' | 'member';
 
@@ -34,7 +38,7 @@ export type Roster = {
   epoch: number;
   timer_s: number | null;
   approval: boolean;
-  members: { username: string; role: Role; joined_at: number; devices: { id: string; in_group: boolean; has_key_packages: boolean }[] }[];
+  members: { username: string; role: Role; joined_at: number; devices: { id: string; in_group: boolean; has_key_packages: boolean }[]; auths?: string[] }[];
   stale: { device: string; username: string }[];
   requests?: { username: string; at: number }[];
   invites?: string[];
@@ -73,6 +77,9 @@ export type Deps = {
   sink: GroupSink;
   /** Key transparency for MLS device keys (ADR-030). Absent: nothing is checked. */
   devices?: (username: string, keys: string[]) => Promise<'logged' | 'unlogged' | 'pending' | 'unknown'>;
+  /** Small engine notes kept with the MLS state: when people were removed (ADR-031). */
+  notes?: { get(): Promise<string | null>; set(v: string): Promise<void> };
+  now?: () => number;
 };
 
 /** Chat kinds a member may send inside a group. */
@@ -81,6 +88,9 @@ const KEY_PACKAGES_LOW = 10;
 const KEY_PACKAGES_BATCH = 25;
 /** When to look again at a device key that wasn't published yet. */
 export const DEVICE_RECHECK_MS = 60_000;
+/** Admins' phones re-sign approvals for current members this often (ADR-031). */
+export const APPROVAL_RENEW_MS = 7 * 86_400_000;
+const RENEW_BATCH = 20;
 
 export const gidB64 = (gid: string) => b64url(uuidBytes(gid));
 
@@ -105,6 +115,14 @@ export class GroupEngine {
   private toVerify = new Map<string, Set<string>>();
   /** Unlogged devices already warned about, per group (`gid|identity`). */
   private warnedDevices = new Set<string>();
+  /** Per group, the epoch after each person was last removed: older approvals don't count. */
+  private removed: Record<string, Record<string, number>> = {};
+  /** People on a member list without an approval, already mentioned (`gid|username`). */
+  private warnedUnapproved = new Set<string>();
+  /** People who left the MLS tree, to note as removed once the roster confirms it. */
+  private leftTree = new Map<string, Map<string, number>>();
+  /** Signed link keys from resolving links, by token, for the join that follows. */
+  private linkApprovals = new Map<string, string | null>();
   private ready = false;
 
   constructor(private d: Deps) {}
@@ -119,6 +137,27 @@ export class GroupEngine {
     return this.d.me;
   }
 
+  private now() {
+    return this.d.now ? this.d.now() : Date.now();
+  }
+
+  private async loadNotes() {
+    try {
+      const raw = await this.d.notes?.get();
+      const o = raw ? (JSON.parse(raw) as { removed?: unknown }) : null;
+      if (o && o.removed && typeof o.removed === 'object') this.removed = o.removed as typeof this.removed;
+    } catch {
+      this.removed = {};
+    }
+  }
+
+  private async noteRemoved(gid: string, usernames: string[], epoch: number) {
+    if (!usernames.length) return;
+    const g = (this.removed[gid] ??= {});
+    for (const u of usernames) g[u] = Math.max(g[u] ?? 0, epoch);
+    await this.d.notes?.set(JSON.stringify({ removed: this.removed })).catch(() => {});
+  }
+
   private async persist() {
     const r = await this.d.core('save');
     await this.d.kv.set(fromB64url(r.state as string));
@@ -127,6 +166,7 @@ export class GroupEngine {
   /** Load the saved state, make this device's MLS identity once, keep key packages topped up. */
   start(): Promise<void> {
     return this.serial(async () => {
+      await this.loadNotes();
       const saved = await this.d.kv.get();
       const id = identityOf(this.me.username, this.me.deviceId);
       try {
@@ -236,11 +276,21 @@ export class GroupEngine {
         group_id: gidB64(gid), identities: r.stale.map((s) => identityOf(s.username, s.device)),
       }), { removes: r.stale.map((s) => s.device) });
       if (!ok) return;
+      const gone = [...new Set(r.stale.map((x) => x.username))].filter((u) => !r.members.some((m) => m.username === u));
+      await this.noteRemoved(gid, gone, r.epoch + 1);
       r = { ...r, epoch: r.epoch + 1, stale: [] };
     }
+    // Out of the tree and off the roster: removed (or left). Approvals from before
+    // don't let them back in. Out of the tree but still a member: lost their devices.
+    const left = this.leftTree.get(gid);
+    if (left) {
+      this.leftTree.delete(gid);
+      for (const [u, e] of left) if (!r.members.some((m) => m.username === u)) await this.noteRemoved(gid, [u], e);
+    }
     const admin = r.role === 'admin';
+    const approved = admin ? await this.approvedMembers(gid, r) : null;
     const want = r.members
-      .filter((m) => admin || m.username === this.me.username)
+      .filter((m) => (admin && approved!.has(m.username)) || m.username === this.me.username)
       .flatMap((m) => m.devices.filter((d) => !d.in_group && d.has_key_packages && d.id !== this.me.deviceId).map((d) => d.id));
     if (!want.length) return;
     const claimed = await this.d.api<{ packages: { device: string; username: string; package: string }[] }>('POST', `/v1/groups/${gid}/key-packages`, { devices: want });
@@ -252,6 +302,63 @@ export class GroupEngine {
     // New members learn the group's name from an admin, inside MLS.
     const meta = this.d.sink.currentMeta(gid);
     if (added && admin && meta) await this.sendNow(gid, { v: 1, t: 'gmeta', name: meta.name, ...(meta.desc ? { desc: meta.desc } : {}) });
+  }
+
+  /**
+   * Who may have devices added (ADR-031): me, anyone with a device already in the MLS
+   * tree, and anyone with an approval that checks out. Anyone else on the member list
+   * is left out, with a note in the chat once.
+   */
+  private async approvedMembers(gid: string, r: Roster): Promise<Set<string>> {
+    const m = await this.d.core('members', { group_id: gidB64(gid) });
+    const tree = new Map<string, string>();
+    for (const k of (m.member_keys as { identity?: unknown; signature_key?: unknown }[] | undefined) ?? []) {
+      if (typeof k.identity === 'string' && typeof k.signature_key === 'string') tree.set(k.identity, k.signature_key);
+    }
+    const inTree = new Set([...tree.keys()].map((id) => parseIdentity(id)?.username).filter((u): u is string => !!u));
+    const admins = new Set(r.members.filter((x) => x.role === 'admin').map((x) => x.username));
+    const ok = new Set<string>([this.me.username, ...inTree]);
+    const renew: string[] = [];
+    for (const member of r.members) {
+      if (member.username === this.me.username) continue;
+      const ctx = {
+        gid, username: member.username, tree, now: this.now(),
+        isAdmin: (u: string) => admins.has(u),
+        removedAt: this.removed[gid]?.[member.username] ?? 0,
+      };
+      const newest = Math.max(-1, ...(member.auths ?? []).map((raw) => {
+        const a = parseApproval(raw);
+        return a && approves(a, ctx) ? a.at : -1;
+      }));
+      if (ok.has(member.username)) {
+        // In the group already: keep a fresh approval on file, so that if they lose
+        // every device, admins' phones can add their new one.
+        if (newest < this.now() - APPROVAL_RENEW_MS && renew.length < RENEW_BATCH) renew.push(member.username);
+        continue;
+      }
+      if (newest >= 0) ok.add(member.username);
+      else if (member.devices.some((d) => !d.in_group)) {
+        const k = `${gid}|${member.username}`;
+        if (!this.warnedUnapproved.has(k)) {
+          this.warnedUnapproved.add(k);
+          this.d.sink.event(gid, `@${member.username} is on the member list, but no admin approved them on a phone in this group, so SKY didn’t add them. If an admin meant them to be here: group info, tap their name, Approve and add.`);
+        }
+      }
+    }
+    if (renew.length) await this.authorize(gid, renew).catch(() => {});
+    return ok;
+  }
+
+  /** My signed approval for these people to join (ADR-031), stored for other admins. */
+  private async authorize(gid: string, usernames: string[]) {
+    const m = await this.d.core('members', { group_id: gidB64(gid) });
+    const by = identityOf(this.me.username, this.me.deviceId);
+    for (const u of usernames) {
+      const body = { g: gid, u, by, e: Number(m.epoch), at: this.now() };
+      const r = await this.d.core('sign_auth', { payload: addPayload(body) });
+      const auth = JSON.stringify({ v: 1, k: 'add', ...body, sig: r.signature });
+      await this.d.api('POST', `/v1/groups/${gid}/auths`, { username: u, auth });
+    }
   }
 
   /**
@@ -397,6 +504,9 @@ export class GroupEngine {
     const stillThere = new Set(names(r.members));
     for (const u of added) this.d.sink.event(gid, u === this.me.username ? 'Your new device joined this group.' : `@${u} joined.`);
     for (const u of removed) if (!stillThere.has(u)) this.d.sink.event(gid, `@${u} left or was removed. They can’t read new messages.`);
+    const left = this.leftTree.get(gid) ?? new Map<string, number>();
+    for (const u of removed) if (!stillThere.has(u)) left.set(u, Number(r.epoch) || 0);
+    if (left.size) this.leftTree.set(gid, left);
     this.noteAdds(gid, r.added as string[]);
     this.checkMembers(gid, r.added_keys);
   }
@@ -470,7 +580,10 @@ export class GroupEngine {
       const r = await this.d.api<Roster>('GET', `/v1/groups/${gid}`);
       this.d.sink.upsert(gid, r);
       this.roles.set(gid, new Map([[this.me.username, 'admin']]));
-      if (invite.length) await this.d.api('POST', `/v1/groups/${gid}/invites`, { usernames: invite });
+      if (invite.length) {
+        await this.authorize(gid, invite);
+        await this.d.api('POST', `/v1/groups/${gid}/invites`, { usernames: invite });
+      }
       await this.reconcile(r); // my own other devices
       return gid;
     });
@@ -484,8 +597,12 @@ export class GroupEngine {
     });
   }
 
+  /** Signs my approval first, so admins' phones can add them once they accept. */
   invite(gid: string, usernames: string[]) {
-    return this.d.api('POST', `/v1/groups/${gid}/invites`, { usernames });
+    return this.serial(async () => {
+      await this.authorize(gid, usernames);
+      await this.d.api('POST', `/v1/groups/${gid}/invites`, { usernames });
+    });
   }
 
   async acceptInvite(id: string) {
@@ -496,6 +613,16 @@ export class GroupEngine {
   async declineInvite(id: string) {
     await this.d.api('DELETE', `/v1/group-invites/${id}`);
     await this.sync();
+  }
+
+  /**
+   * Admin: approve, on this phone, someone already on the member list (ADR-031): for
+   * someone added before approvals existed, or whose approval ran out. Then adds them.
+   */
+  async approveMember(gid: string, username: string) {
+    await this.serial(() => this.authorize(gid, [username]));
+    this.warnedUnapproved.delete(`${gid}|${username}`);
+    await this.syncGroup(gid);
   }
 
   /** Admin: take someone out. Their access ends at once; then the keys move on. */
@@ -531,7 +658,10 @@ export class GroupEngine {
 
   approve(gid: string, username: string, yes: boolean) {
     const path = `/v1/groups/${gid}/requests/${encodeURIComponent(username)}`;
-    return (yes ? this.d.api('POST', `${path}/approve`) : this.d.api('DELETE', path)).then(() => this.syncGroup(gid));
+    const act = yes
+      ? this.serial(() => this.authorize(gid, [username])).then(() => this.d.api('POST', `${path}/approve`))
+      : this.d.api('DELETE', path);
+    return act.then(() => this.syncGroup(gid));
   }
 
   // ---------------------------------------------------------------- links
@@ -540,8 +670,13 @@ export class GroupEngine {
   async createLink(gid: string, ttlS: number, maxUses?: number): Promise<{ id: string; link: string; expiresAt: number }> {
     const meta = this.d.sink.currentMeta(gid) ?? { name: 'SKY group' };
     const { sealed, key } = sealPreview(meta);
+    // The link's own signing key, signed by this admin device (ADR-031).
+    const m = await this.d.core('members', { group_id: gidB64(gid) });
+    const body = { g: gid, by: identityOf(this.me.username, this.me.deviceId), e: Number(m.epoch), pub: linkKeys(key).pub, exp: this.now() + ttlS * 1000 };
+    const signed = await this.d.core('sign_auth', { payload: linkPayload(body) });
+    const auth = JSON.stringify({ v: 1, k: 'link', ...body, sig: signed.signature });
     const r = await this.d.api<{ id: string; token: string; expires_at: number }>('POST', `/v1/groups/${gid}/links`, {
-      ttl_s: ttlS, ...(maxUses ? { max_uses: maxUses } : {}), preview: sealed,
+      ttl_s: ttlS, ...(maxUses ? { max_uses: maxUses } : {}), preview: sealed, auth,
     });
     return { id: r.id, link: makeJoinLink(r.token, key), expiresAt: r.expires_at };
   }
@@ -553,7 +688,8 @@ export class GroupEngine {
   async resolveLink(raw: string): Promise<{ from: string; members: number; approval: boolean; alreadyMember: boolean; preview: Preview | null }> {
     const l = parseJoinLink(raw);
     if (!l) throw new Error('not_a_link');
-    const r = await this.d.api<{ from: string; members: number; approval: boolean; already_member: boolean; preview: string | null }>('POST', '/v1/group-links/resolve', { token: l.token });
+    const r = await this.d.api<{ from: string; members: number; approval: boolean; already_member: boolean; preview: string | null; auth?: string | null }>('POST', '/v1/group-links/resolve', { token: l.token });
+    this.linkApprovals.set(l.token, r.auth ?? null);
     return { from: r.from, members: r.members, approval: r.approval, alreadyMember: r.already_member, preview: r.preview ? openPreview(r.preview, l.key) : null };
   }
 
@@ -561,7 +697,17 @@ export class GroupEngine {
   async joinLink(raw: string, preview: Preview | null): Promise<{ status: 'joined' | 'requested'; group?: string }> {
     const l = parseJoinLink(raw);
     if (!l) throw new Error('not_a_link');
-    const r = await this.d.api<{ status: 'joined' | 'requested'; group?: string }>('POST', '/v1/group-links/join', { token: l.token });
+    // Proof that I hold this link, for admins' phones (ADR-031). An old link, or one
+    // whose signed key doesn't match the link, gets none: then an admin has to invite.
+    let link: LinkApproval | null = parseLinkApproval(this.linkApprovals.get(l.token));
+    if (!this.linkApprovals.has(l.token)) {
+      await this.resolveLink(raw).catch(() => null);
+      link = parseLinkApproval(this.linkApprovals.get(l.token));
+    }
+    const proof = link ? proveJoin(l.key, link, this.me.username, this.now()) : null;
+    const r = await this.d.api<{ status: 'joined' | 'requested'; group?: string }>('POST', '/v1/group-links/join', {
+      token: l.token, ...(proof ? { proof: JSON.stringify(proof) } : {}),
+    });
     if (r.status === 'joined' && r.group) {
       if (preview) this.d.sink.meta(r.group, preview, 'link');
       await this.sync();

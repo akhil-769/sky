@@ -320,3 +320,41 @@ fn signature_keys_are_reported_for_key_transparency_checks() {
             .any(|k| k["identity"] == json!(who) && k["signature_key"] == info["signature_key"])
     );
 }
+
+#[test]
+fn membership_approvals_are_signed_with_the_device_mls_key_and_nothing_else_is() {
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    let mut alice = device("alice", 1);
+    let mut bob = device("bob", 2);
+    group(&mut alice, &mut [&mut bob]);
+    let payload = format!("SKY-gauth-v1|add|{GID}|carol|{}|1|1700000000000", id("alice", 1));
+    let r = ok(alice.call("sign_auth", &json!({ "payload": payload })));
+    assert_eq!(s(&r, "identity"), id("alice", 1));
+
+    // Bob checks it with the key the group's tree has for alice's device (ADR-031).
+    let m = ok(bob.call("members", &json!({ "group_id": GID })));
+    let key = m["member_keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["identity"] == json!(id("alice", 1)))
+        .map(|k| unb64(k["signature_key"].as_str().unwrap()))
+        .unwrap();
+    let vk = VerifyingKey::from_bytes(&key.try_into().unwrap()).unwrap();
+    let sig = Signature::from_slice(&unb64(&s(&r, "signature"))).unwrap();
+    assert!(vk.verify(payload.as_bytes(), &sig).is_ok());
+    assert!(vk.verify(payload.replace("carol", "mallory").as_bytes(), &sig).is_err());
+
+    // Only approval payloads, of bounded size, and only with an identity.
+    for bad in [
+        json!({ "payload": "MLS 1.0 anything" }),
+        json!({ "payload": format!("SKY-gauth-v1|{}", "a".repeat(2000)) }),
+        json!({}),
+    ] {
+        assert_eq!(alice.call("sign_auth", &bad)["error"], "bad_args");
+    }
+    assert_eq!(
+        Core::new().call("sign_auth", &json!({ "payload": "SKY-gauth-v1|x" }))["error"],
+        "no_identity"
+    );
+}

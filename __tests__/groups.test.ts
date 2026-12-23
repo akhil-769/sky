@@ -8,14 +8,36 @@ import { encodeWire, decodeWire, type Wire } from '@/features/messaging/protocol
 import { GroupEngine, gidB64, newGroupId, type GroupSink, type Roster } from '@/features/groups/engine';
 import { MlsError, bridgeMls } from '@/features/groups/mlsCore';
 import { identityOf, makeJoinLink, openPreview, parseIdentity, parseJoinLink, sealPreview } from '@/features/groups/links';
+import { addPayload, APPROVAL_TTL_MS, approves, linkKeys, linkPayload, parseApproval, proveJoin, type LinkApproval } from '@/features/groups/approvals';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { utf8ToBytes } from '@noble/hashes/utils.js';
 
 const ME = { username: 'alice', deviceId: '00000000-0000-4000-8000-00000000000a' };
 const BOB_DEV = '00000000-0000-4000-8000-00000000000b';
 const ALICE_TABLET = '00000000-0000-4000-8000-0000000000a2';
 const GID = '11111111-2222-4333-8444-555555555555';
 
+/** Each pretend device's MLS signing key, derived from its identity. */
+const secretOf = (identity: string) => sha256(utf8ToBytes(`test-key|${identity}`));
+const pubOf = (identity: string) => b64url(ed25519.getPublicKey(secretOf(identity)));
+const signAs = (identity: string, payload: string) => b64url(ed25519.sign(utf8ToBytes(payload), secretOf(identity)));
+const ME_ID = identityOf(ME.username, ME.deviceId);
+/** An admin's approval for `u`, signed by my device (in the tree as the creator). */
+const approval = (u: string, over: { e?: number; at?: number; by?: string } = {}) => {
+  const body = { g: GID, u, by: over.by ?? ME_ID, e: over.e ?? 0, at: over.at ?? Date.now() };
+  return JSON.stringify({ v: 1, k: 'add', ...body, sig: signAs(body.by, addPayload(body)) });
+};
+
 const enc = (o: unknown) => b64url(new TextEncoder().encode(JSON.stringify(o)));
 const dec = (s: string) => JSON.parse(new TextDecoder().decode(fromB64url(s))) as Record<string, unknown>;
+
+/** Test key packages look like `pkg-<device>` (Bob's) or `pkg-<user>:<device>`. */
+const kpIdentity = (kp: string) => {
+  const raw = kp.replace(/^pkg-/, '');
+  const [user, dev] = raw.includes(':') ? raw.split(':') : ['bob', raw];
+  return identityOf(user!, dev!);
+};
 
 /** A pretend MLS core: just enough state to see what the engine asks of it. */
 function fakeCore() {
@@ -32,25 +54,21 @@ function fakeCore() {
       case 'init': identity = identity ?? (a.identity as string); return { identity };
       case 'key_packages': return { packages: Array.from({ length: (a.count as number) + (a.last_resort ? 1 : 0) }, (_, i) => `kp${i}`) };
       case 'create': groups.set(a.group_id as string, { epoch: 0, members: [identity!] }); return { epoch: 0 };
-      case 'members': if (!g) throw new MlsError('unknown_group'); return { epoch: g.epoch, members: g.members };
-      case 'add': g!.pending = { epoch: g!.epoch + 1, members: [...g!.members, ...(a.key_packages as string[])] }; return { commit: 'C-add', welcome: 'W' };
+      case 'members': if (!g) throw new MlsError('unknown_group'); return { epoch: g.epoch, members: g.members, member_keys: g.members.map((m) => ({ identity: m, signature_key: pubOf(m) })) };
+      case 'sign_auth': if (!identity || !String(a.payload).startsWith('SKY-gauth-v1|')) throw new MlsError('bad_args'); return { identity, signature: signAs(identity, a.payload as string) };
+      case 'add': g!.pending = { epoch: g!.epoch + 1, members: [...g!.members, ...(a.key_packages as string[]).map(kpIdentity)] }; return { commit: 'C-add', welcome: 'W' };
       case 'remove': g!.pending = { epoch: g!.epoch + 1, members: g!.members.filter((m) => !(a.identities as string[]).includes(m)) }; return { commit: 'C-rm' };
       case 'confirm': if (!g?.pending) throw new MlsError('no_pending_commit'); g.epoch = g.pending.epoch; g.members = g.pending.members; delete g.pending; return { epoch: g.epoch };
       case 'discard': if (g) delete g.pending; return {};
       case 'encrypt': if (!g) throw new MlsError('unknown_group'); return { message: enc({ app: true, g: a.group_id, e: g.epoch, pt: a.plaintext }) };
       case 'forget': groups.delete(a.group_id as string); return { ok: true };
-      case 'key_package_info': {
-        // Test packages look like `pkg-<device>` (Bob's) or `pkg-<user>:<device>`.
-        const raw = String(a.key_package).replace(/^pkg-/, '');
-        const [user, dev] = raw.includes(':') ? raw.split(':') : ['bob', raw];
-        return { identity: identityOf(user!, dev!), signature_key: `key-${dev}` };
-      }
+      case 'key_package_info': return { identity: kpIdentity(a.key_package as string), signature_key: `key-${parseIdentity(kpIdentity(a.key_package as string))!.device}` };
       case 'join': { const w = dec(a.welcome as string); groups.set(w.g as string, { epoch: w.e as number, members: w.m as string[] }); return { group_id: w.g, epoch: w.e, members: w.m }; }
       case 'process': {
         const m = dec(a.message as string);
         const gg = groups.get(m.g as string);
         if (!gg) throw new MlsError('unknown_group');
-        if (m.kind === 'commit') { gg.epoch += 1; return { kind: 'commit', added: m.added ?? [], added_keys: m.added_keys ?? [], removed: m.removed ?? [], members: m.members ?? gg.members, self_removed: !!m.self }; }
+        if (m.kind === 'commit') { gg.epoch += 1; return { kind: 'commit', epoch: gg.epoch, added: m.added ?? [], added_keys: m.added_keys ?? [], removed: m.removed ?? [], members: m.members ?? gg.members, self_removed: !!m.self }; }
         if (m.garbage) throw new MlsError('invalid');
         return { kind: 'app', sender: m.sender, plaintext: m.pt };
       }
@@ -230,7 +248,7 @@ describe('GroupEngine', () => {
     const r = roster({
       members: [
         { username: 'alice', role: 'admin', joined_at: 1, devices: [{ id: ME.deviceId, in_group: true, has_key_packages: true }] },
-        { username: 'bob', role: 'member', joined_at: 2, devices: [{ id: BOB_DEV, in_group: false, has_key_packages: true }] },
+        { username: 'bob', role: 'member', joined_at: 2, devices: [{ id: BOB_DEV, in_group: false, has_key_packages: true }], auths: [approval('bob', { e: 1 })] },
       ],
       stale: [{ device: 'dddddddd-0000-4000-8000-000000000000', username: 'dave' }],
     });
@@ -366,11 +384,13 @@ describe('GroupEngine', () => {
 
   it('makes links whose preview key stays out of the request', async () => {
     let sent: Record<string, unknown> = {};
-    const { e, out } = engine({
+    const { e, out, core } = engine({
       [`POST /v1/groups/${GID}/links`]: (b) => { sent = b as Record<string, unknown>; return { id: 'l1', token: 'T'.repeat(32), expires_at: 5 }; },
       'POST /v1/group-links/resolve': () => ({ from: 'alice', members: 3, approval: true, already_member: false, preview: sent.preview }),
     });
     out.s.meta = { name: 'Climbing' };
+    await core.call('init', { identity: ME_ID });
+    await core.call('create', { group_id: gidB64(GID) });
     const l = await e.createLink(GID, 3600, 5);
     const key = parseJoinLink(l.link)!.key;
     expect(JSON.stringify(sent)).not.toContain(key);
@@ -442,7 +462,7 @@ describe('GroupEngine and key transparency for device keys (ADR-030)', () => {
     const r = roster({
       members: [
         { username: 'alice', role: 'admin', joined_at: 1, devices: [{ id: ME.deviceId, in_group: true, has_key_packages: true }] },
-        { username: 'bob', role: 'member', joined_at: 2, devices: [{ id: BOB_DEV, in_group: false, has_key_packages: true }] },
+        { username: 'bob', role: 'member', joined_at: 2, devices: [{ id: BOB_DEV, in_group: false, has_key_packages: true }], auths: [approval('bob')] },
       ],
     });
     const t = engine({
@@ -519,3 +539,211 @@ describe('GroupEngine and key transparency for device keys (ADR-030)', () => {
   });
 });
 
+
+describe('signed membership approvals (ADR-031)', () => {
+  const NOW = 1_800_000_000_000;
+  const BOB_ID = identityOf('bob', BOB_DEV);
+  const tree = new Map([[ME_ID, pubOf(ME_ID)], [BOB_ID, pubOf(BOB_ID)]]);
+  const ctx = (over: Partial<Parameters<typeof approves>[1]> = {}) => ({
+    gid: GID, username: 'carol', tree, isAdmin: (u: string) => u === 'alice', removedAt: 0, now: NOW, ...over,
+  });
+  const ok = (raw: string, over: Partial<Parameters<typeof approves>[1]> = {}) => {
+    const a = parseApproval(raw);
+    return !!a && approves(a, ctx(over));
+  };
+  const signedLink = (over: Partial<LinkApproval> = {}, secret = 'K'.repeat(43)): LinkApproval => {
+    const body = { g: GID, by: ME_ID, e: 3, pub: linkKeys(secret).pub, exp: NOW + 3_600_000, ...over };
+    return { v: 1, k: 'link', ...body, sig: signAs(body.by, linkPayload(body)) };
+  };
+
+  it('accepts an admin device’s approval and nothing that differs from it', () => {
+    expect(ok(approval('carol', { at: NOW }))).toBe(true);
+    expect(ok(approval('carol', { at: NOW }), { username: 'mallory' })).toBe(false);
+    expect(ok(approval('carol', { at: NOW }), { gid: '99999999-2222-4333-8444-555555555555' })).toBe(false);
+    // Signed by a member who isn't an admin, or by a device that isn't in the tree.
+    expect(ok(approval('carol', { at: NOW, by: BOB_ID }))).toBe(false);
+    expect(ok(approval('carol', { at: NOW, by: identityOf('alice', ALICE_TABLET) }))).toBe(false);
+    // Made before carol was last removed, too old, or from the future.
+    expect(ok(approval('carol', { at: NOW, e: 4 }), { removedAt: 5 })).toBe(false);
+    expect(ok(approval('carol', { at: NOW, e: 5 }), { removedAt: 5 })).toBe(true);
+    expect(ok(approval('carol', { at: NOW - APPROVAL_TTL_MS - 1 }))).toBe(false);
+    expect(ok(approval('carol', { at: NOW + 3_600_000 }))).toBe(false);
+    // Tampered.
+    const t = JSON.parse(approval('carol', { at: NOW })) as Record<string, unknown>;
+    expect(ok(JSON.stringify({ ...t, u: 'mallory' }), { username: 'mallory' })).toBe(false);
+    expect(ok(JSON.stringify({ ...t, e: 99 }))).toBe(false);
+    for (const junk of ['', 'null', '[]', '{"v":1}', JSON.stringify({ ...t, k: 'other' }), JSON.stringify({ ...t, sig: 'x' }), 'x'.repeat(3000)]) {
+      expect(parseApproval(junk)).toBeNull();
+    }
+  });
+
+  it('accepts a join proof only from the holder of an admin-signed link, while the link lasts', () => {
+    const link = signedLink();
+    const proof = proveJoin('K'.repeat(43), link, 'carol', NOW)!;
+    expect(ok(JSON.stringify(proof))).toBe(true);
+    // Someone else's name, a different link secret, an unsigned or non-admin link.
+    expect(ok(JSON.stringify({ ...proof, u: 'mallory' }), { username: 'mallory' })).toBe(false);
+    expect(proveJoin('L'.repeat(43), link, 'carol', NOW)).toBeNull();
+    expect(ok(JSON.stringify({ ...proof, link: { ...link, exp: link.exp + 1 } }))).toBe(false);
+    expect(ok(JSON.stringify(proveJoin('K'.repeat(43), signedLink({ by: BOB_ID }), 'carol', NOW)))).toBe(false);
+    // Joined after the link ran out; a link made before carol was removed.
+    expect(ok(JSON.stringify(proveJoin('K'.repeat(43), signedLink({ exp: NOW - 3_600_000 }), 'carol', NOW)))).toBe(false);
+    expect(ok(JSON.stringify(proof), { removedAt: 4 })).toBe(false);
+  });
+
+  const setup = (bob: Partial<Roster['members'][number]>, routes: Record<string, Route> = {}) => {
+    const core = fakeCore();
+    const posted: unknown[] = [];
+    const auths: unknown[] = [];
+    let r = roster({
+      members: [
+        { username: 'alice', role: 'admin', joined_at: 1, devices: [{ id: ME.deviceId, in_group: true, has_key_packages: true }] },
+        { username: 'bob', role: 'member', joined_at: 2, devices: [{ id: BOB_DEV, in_group: false, has_key_packages: true }], ...bob },
+      ],
+    });
+    const t = engine({
+      'GET /v1/groups/inbox': () => ({ messages: [] }),
+      'GET /v1/groups': () => ({ groups: [{ id: GID }], invites: [], requests: [] }),
+      [`GET /v1/groups/${GID}`]: () => r,
+      [`POST /v1/groups/${GID}/commit`]: (b) => { posted.push(b); return { epoch: posted.length }; },
+      [`POST /v1/groups/${GID}/key-packages`]: (b) => ({ packages: (b as { devices: string[] }).devices.map((d) => ({ device: d, username: 'bob', package: `pkg-${d}` })) }),
+      [`POST /v1/groups/${GID}/messages`]: () => ({ id: 'x' }),
+      [`POST /v1/groups/${GID}/auths`]: (b) => { auths.push(b); return { ok: true }; },
+      ...routes,
+    }, core);
+    return { ...t, posted, auths, setRoster: (x: Roster) => { r = x; }, roster: () => r };
+  };
+  const run = async (t: ReturnType<typeof setup>) => {
+    await t.e.start();
+    await t.core.call('create', { group_id: gidB64(GID) });
+    await t.e.sync();
+  };
+
+  it('an admin’s phone doesn’t add someone the server put on the list without an approval', async () => {
+    const t = setup({});
+    await run(t);
+    expect(t.posted).toEqual([]);
+    expect(t.out.s.events.map(([, x]) => x)).toEqual([
+      '@bob is on the member list, but no admin approved them on a phone in this group, so SKY didn’t add them. If an admin meant them to be here: group info, tap their name, Approve and add.',
+    ]);
+    await t.e.sync();
+    expect(t.out.s.events).toHaveLength(1);
+    // A forged or someone else's approval changes nothing.
+    const u = setup({ auths: ['{"v":1}', approval('carol'), approval('bob', { by: BOB_DEV })] });
+    await run(u);
+    expect(u.posted).toEqual([]);
+  });
+
+  it('with an approval it adds them; once they’re in, it keeps a fresh approval on file', async () => {
+    const t = setup({ auths: [approval('bob')] });
+    await run(t);
+    expect(t.posted).toEqual([{ epoch: 0, commit: 'C-add', welcome: 'W', adds: [BOB_DEV] }]);
+    // Bob now in the tree with only an old approval: renewed.
+    t.setRoster(roster({ epoch: 1, members: [
+      t.roster().members[0]!,
+      { username: 'bob', role: 'member', joined_at: 2, devices: [{ id: BOB_DEV, in_group: true, has_key_packages: true }], auths: [approval('bob', { at: Date.now() - 8 * 86_400_000 })] },
+    ] }));
+    await t.e.sync();
+    expect(t.auths).toHaveLength(1);
+    const renewed = (t.auths[0] as { username: string; auth: string });
+    expect(renewed.username).toBe('bob');
+    expect(approves(parseApproval(renewed.auth)!, { gid: GID, username: 'bob', tree: new Map([[ME_ID, pubOf(ME_ID)]]), isAdmin: () => true, removedAt: 0, now: Date.now() })).toBe(true);
+  });
+
+  it('an approval from before someone was removed doesn’t let the server put them back', async () => {
+    const core = fakeCore();
+    const old = approval('bob', { e: 0 });
+    let inbox: unknown[] = [];
+    let r = roster({ epoch: 0 });
+    const posted: unknown[] = [];
+    const { e, out } = engine({
+      'GET /v1/groups/inbox': () => { const m = inbox; inbox = []; return { messages: m }; },
+      'POST /v1/groups/ack': () => ({}),
+      'GET /v1/groups': () => ({ groups: [{ id: GID }], invites: [], requests: [] }),
+      [`GET /v1/groups/${GID}`]: () => r,
+      [`POST /v1/groups/${GID}/commit`]: (b) => { posted.push(b); return { epoch: 9 }; },
+      [`POST /v1/groups/${GID}/key-packages`]: () => ({ packages: [{ device: BOB_DEV, username: 'bob', package: `pkg-${BOB_DEV}` }] }),
+      [`POST /v1/groups/${GID}/auths`]: () => ({ ok: true }),
+    }, core);
+    await e.start();
+    await core.call('create', { group_id: gidB64(GID) });
+    out.s.known = [GID];
+    // Another admin's commit removes bob (epoch 0 -> 1); the roster agrees he's gone.
+    inbox = [{ id: 'c1', group: GID, kind: 'commit', epoch: 0, sent_at: 1, expires_at: 2, body: enc({ kind: 'commit', g: gidB64(GID), removed: [identityOf('bob', BOB_DEV)], members: [ME_ID] }) }];
+    r = roster({ epoch: 1 });
+    await e.sync();
+    // Later the server puts bob back with his old approval.
+    r = roster({ epoch: 1, members: [
+      roster().members[0]!,
+      { username: 'bob', role: 'member', joined_at: 3, devices: [{ id: BOB_DEV, in_group: false, has_key_packages: true }], auths: [old] },
+    ] });
+    await e.sync();
+    expect(posted).toEqual([]);
+    expect(out.s.events.some(([, x]) => x.startsWith('@bob is on the member list'))).toBe(true);
+  });
+
+  it('signs before inviting or approving, so other admins can add the person', async () => {
+    const order: string[] = [];
+    const t = setup({}, {
+      [`POST /v1/groups/${GID}/invites`]: () => { order.push('invite'); return { ok: true }; },
+      [`POST /v1/groups/${GID}/requests/dave/approve`]: () => { order.push('approve'); return { ok: true }; },
+      [`POST /v1/groups/${GID}/auths`]: (b) => { order.push(`auth:${(b as { username: string }).username}`); return { ok: true }; },
+    });
+    await run(t);
+    await t.e.invite(GID, ['carol']);
+    await t.e.approve(GID, 'dave', true);
+    expect(order.filter((x) => x !== 'auth:bob')).toEqual(['auth:carol', 'invite', 'auth:dave', 'approve']);
+  });
+
+  it('a link carries its signed key; joining with it sends a proof admins accept', async () => {
+    let created: Record<string, unknown> = {};
+    let joined: Record<string, unknown> = {};
+    const t = setup({}, {
+      [`POST /v1/groups/${GID}/links`]: (b) => { created = b as Record<string, unknown>; return { id: 'l1', token: 'T'.repeat(32), expires_at: 5 }; },
+      'POST /v1/group-links/resolve': () => ({ from: 'alice', members: 1, approval: false, already_member: false, preview: created.preview, auth: created.auth }),
+      'POST /v1/group-links/join': (b) => { joined = b as Record<string, unknown>; return { status: 'requested' }; },
+    });
+    await run(t);
+    const l = await t.e.createLink(GID, 3600);
+    const key = parseJoinLink(l.link)!.key;
+    expect(JSON.stringify(created)).not.toContain(key);
+    // As the joiner (the same engine, for the test): resolve, then join.
+    await t.e.joinLink(l.link, null);
+    const proof = parseApproval(joined.proof)!;
+    expect(proof).toMatchObject({ k: 'join', u: 'alice' });
+    expect(approves(proof, { gid: GID, username: 'alice', tree: new Map([[ME_ID, pubOf(ME_ID)]]), isAdmin: () => true, removedAt: 0, now: Date.now() })).toBe(true);
+    // A link whose signed key isn't this link's: no proof is sent.
+    const other = setup({}, {
+      'POST /v1/group-links/resolve': () => ({ from: 'alice', members: 1, approval: false, already_member: false, preview: null, auth: created.auth }),
+      'POST /v1/group-links/join': (b) => { joined = b as Record<string, unknown>; return { status: 'requested' }; },
+    });
+    await other.e.joinLink(makeJoinLink('T'.repeat(32), 'Z'.repeat(43)), null);
+    expect(joined.proof).toBeUndefined();
+  });
+});
+
+describe('approving someone already on the list (ADR-031)', () => {
+  it('signs an approval, then the same phone adds them', async () => {
+    const core = fakeCore();
+    const posted: unknown[] = [];
+    let auths: string[] = [];
+    const { e } = engine({
+      'GET /v1/groups/inbox': () => ({ messages: [] }),
+      'GET /v1/groups': () => ({ groups: [{ id: GID }], invites: [], requests: [] }),
+      [`GET /v1/groups/${GID}`]: () => roster({ members: [
+        roster().members[0]!,
+        { username: 'bob', role: 'member', joined_at: 2, devices: [{ id: BOB_DEV, in_group: false, has_key_packages: true }], auths },
+      ] }),
+      [`POST /v1/groups/${GID}/auths`]: (b) => { auths = [...auths, (b as { auth: string }).auth]; return { ok: true }; },
+      [`POST /v1/groups/${GID}/commit`]: (b) => { posted.push(b); return { epoch: 1 }; },
+      [`POST /v1/groups/${GID}/key-packages`]: () => ({ packages: [{ device: BOB_DEV, username: 'bob', package: `pkg-${BOB_DEV}` }] }),
+      [`POST /v1/groups/${GID}/messages`]: () => ({ id: 'x' }),
+    }, core);
+    await e.start();
+    await core.call('create', { group_id: gidB64(GID) });
+    await e.sync();
+    expect(posted).toEqual([]);
+    await e.approveMember(GID, 'bob');
+    expect(posted).toEqual([{ epoch: 0, commit: 'C-add', welcome: 'W', adds: [BOB_DEV] }]);
+  });
+});

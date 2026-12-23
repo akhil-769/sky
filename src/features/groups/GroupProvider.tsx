@@ -28,6 +28,7 @@ import { onGroupFrame, setGroupSender, viewingChat } from './groupBus';
 import type { Preview } from './links';
 
 const STATE_KEY = 'mls/state/v1';
+const NOTES_KEY = 'mls/notes/v1';
 /** Body kinds groups carry (media needs a group access rule on the server first). */
 const GROUP_BODIES = new Set(['text', 'sticker', 'avatarSticker', 'poll']);
 
@@ -48,6 +49,8 @@ export type Groups = {
   setRole: (gid: string, username: string, role: Role) => Promise<void>;
   settings: (gid: string, patch: { approval?: boolean; timerS?: number | null }) => Promise<void>;
   approve: (gid: string, username: string, yes: boolean) => Promise<void>;
+  /** Sign this phone's approval for someone already on the member list (ADR-031). */
+  approveMember: (gid: string, username: string) => Promise<void>;
   leave: (gid: string, block?: boolean) => Promise<void>;
   report: (gid: string, reason: string, evidence?: string) => Promise<void>;
   createLink: (gid: string, ttlS: number, maxUses?: number) => Promise<{ id: string; link: string; expiresAt: number }>;
@@ -145,6 +148,14 @@ export function GroupProvider({ children }: { children: React.ReactNode }) {
       me: { username: acct.username, deviceId: acct.deviceId },
       sink,
       devices: (u, keys) => ktDevicesRef.current(u, keys),
+      // Who was removed from which group, when (ADR-031): in the encrypted database.
+      notes: {
+        get: async () => {
+          const v = (await (await openEncryptedDb()).first<{ v: Uint8Array }>('SELECT v FROM kv WHERE k = ?', [NOTES_KEY]))?.v;
+          return v ? new TextDecoder().decode(v) : null;
+        },
+        set: async (v) => { await (await openEncryptedDb()).run('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', [NOTES_KEY, new TextEncoder().encode(v)]); },
+      },
     });
     engine.current = e;
     setGroupSender((chatId, wire, trackId) => {
@@ -191,6 +202,7 @@ export function GroupProvider({ children }: { children: React.ReactNode }) {
     setRole: (gid, u, r) => need().setRole(gid, u, r),
     settings: (gid, p) => need().settings(gid, p),
     approve: async (gid, u, yes) => { await need().approve(gid, u, yes); },
+    approveMember: (gid, u) => need().approveMember(gid, u),
     leave: (gid, block) => need().leave(gid, block),
     report: async (gid, reason, evidence) => { await need().report(gid, reason, evidence); },
     createLink: (gid, ttl, max) => need().createLink(gid, ttl, max),

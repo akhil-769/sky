@@ -687,7 +687,7 @@ guide says how to start over if they were.
 - **First contact** trusts whatever is logged at that moment. KT makes later swaps
   visible; it can't prove the first key belongs to the person (safety numbers do that).
 - ~~MLS device keys aren't in the log~~: they are since Phase 12 (ADR-030). Group
-  rosters still aren't.
+  rosters still aren't; admins' phones check signed approvals instead (ADR-031).
 - **Lookups reveal who looks up whom** to the server (connections only, rate limited).
 - **Pending window:** a new key is "pending" until the next epoch (about 10 s).
 
@@ -977,4 +977,62 @@ keys (Ed25519) of the account's live devices.
   cache, rollback and split on device answers, self-check.
 - `__tests__/groups.test.ts`: added only when logged or uncheckable, refused with one
   warning, pending waits, foreign key packages skipped, others' unlogged adds flagged.
+
+## ADR-031: Signed membership approvals for groups
+
+**Context.** The server keeps each group's member list. Admins' phones add the devices of
+everyone on it (ADR-023), so a malicious server could put a real account on the list and
+an honest admin's phone would let that account read the group. ADR-030 stopped invented
+devices, not real accounts.
+
+**Decision.** An admin's phone adds someone new only with one of these.
+- **An approval** signed by an admin's device with its MLS signature key:
+  `SKY-gauth-v1|add|<group>|<username>|<device identity>|<epoch>|<time>`. It is made when
+  an admin invites someone, approves a request, or taps "Approve and add".
+- **A link proof.** Creating an invite link signs the link's public key:
+  `…|link|<group>|<device identity>|<epoch>|<public key>|<expiry>`. That key is derived
+  from the secret in the link, which the server never sees (as with the preview key,
+  ADR-023). Joining signs `…|join|<group>|<username>|<public key>|<time>` with it.
+
+**Checks.** Before adding someone who has no device in the tree yet, the phone requires:
+- the signing device is in the MLS tree, with the key the tree has for it;
+- its account is an admin on the roster;
+- the approval names this group and this person;
+- it's under 30 days old, and not more than 5 minutes in the future;
+- for a link, the join came before the link's expiry.
+Approvals that fail are ignored, and the person is named in the chat once.
+
+**Signing.** The core signs only payloads with the `SKY-gauth-v1|` prefix, up to
+1,024 bytes (`sign_auth`). MLS signs labelled, length-prefixed structures, so these
+can't be confused with anything MLS accepts.
+
+**Storage.** The server stores approvals as opaque text (`group_auths`, migration 0016):
+at most four per person per group, readable by admins only. A link's signed key is
+stored with the link and given to whoever resolves it.
+
+**Removal.** Each approval names the group's epoch when it was made. When someone
+leaves the tree and the roster confirms they're gone, the phone notes the epoch, and
+older approvals stop counting, so the server can't replay them to put that person back.
+
+**Renewal.** Admins' phones re-sign approvals for current members once a week, up to
+20 per sync. Then someone who loses every device can still be added back when their
+new device registers.
+
+**Limits.**
+- Roles are still the server's word. A server working with a member can make that
+  member an admin, and their approvals then count.
+- A phone that wasn't in the group when someone was removed doesn't know about the
+  removal. For that phone, approvals stay valid for at most 30 days.
+- Link revocation and use limits are enforced by the server only.
+- Members added before this change are already in the tree and unaffected. Pending
+  invites from before need an admin's "Approve and add".
+
+**Tests.**
+- `__tests__/groups.test.ts`: forged, tampered, non-admin, out-of-tree, stale and
+  future approvals refused; link proofs; replay after removal; renewal; signing before
+  invite and approve; approve-and-add.
+- `native/sky-mls/tests/flows.rs`: `sign_auth` signatures check against the tree's key,
+  and other payloads are refused.
+- `server/tests/api.rs`: approvals are admin-only, bounded, and only the newest kept;
+  link keys and join proofs are stored.
 

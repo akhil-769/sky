@@ -162,6 +162,7 @@ fn small() -> Router<Shared> {
             post(groups::claim_key_packages),
         )
         .route("/v1/groups/{id}/invites", post(groups::invite))
+        .route("/v1/groups/{id}/auths", post(groups::put_auth))
         .route(
             "/v1/groups/{id}/invites/{username}",
             delete(groups::revoke_invite),

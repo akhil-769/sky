@@ -7,6 +7,7 @@ use libfuzzer_sys::fuzz_target;
 use serde_json::{Value, json};
 
 const OPS: &[&str] = &[
+    "sign_auth",
     "jpeg_reencode",
     "anim_reencode",
     "load",

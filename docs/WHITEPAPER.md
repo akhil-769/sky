@@ -97,9 +97,8 @@ an expired message is never transferred to a new device.
   - Gossip: contacts swap signed heads inside encrypted messages once a day. Two signed
     roots for one epoch are proof of a split view, kept as evidence.
 - **Limits.** Someone with no contacts, or whose contacts all see the same fork,
-  depends on outside auditors. Rosters themselves aren't logged: the log stops the
-  server adding devices people don't have, not adding a real person to a group (every
-  member sees who is on the member list, and MLS adds that aren't are flagged).
+  depends on outside auditors. Rosters aren't in the log; instead, admins' phones add a
+  new person only with an admin's signed approval or an invite-link proof (ADR-031).
 
 ## 6. Media
 - **Sending.** Photos are re-encoded on the phone and EXIF/GPS is stripped.

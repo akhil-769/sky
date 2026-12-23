@@ -687,6 +687,26 @@ pub async fn get(
                 .collect::<Vec<_>>()
         );
         out["invites"] = json!(invites);
+        // Signed approvals (ADR-031), for members not yet in the MLS tree to be checked.
+        let auths: Vec<(String, String)> = sqlx::query_as(
+            "SELECT a.username, x.auth FROM group_auths x JOIN accounts a ON a.id = x.account_id
+              WHERE x.group_id = $1 ORDER BY x.id",
+        )
+        .bind(group)
+        .fetch_all(&mut *tx)
+        .await?;
+        if let Some(list) = out["members"].as_array_mut() {
+            for m in list {
+                let name = m["username"].as_str().unwrap_or_default().to_owned();
+                m["auths"] = json!(
+                    auths
+                        .iter()
+                        .filter(|(n, _)| *n == name)
+                        .map(|(_, a)| a)
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
         out["links"] =
             json!(links.iter().map(|(id, exp, uses, max)| json!({ "id": id, "expires_at": ms(*exp), "uses": uses, "max_uses": max })).collect::<Vec<_>>());
     }
@@ -877,6 +897,9 @@ pub struct LinkReq {
     /// Group name/picture encrypted by the app with a key that only travels in the
     /// link's fragment; the server can't read it.
     preview: Option<String>,
+    /// The link's public key, signed by the creating admin's device (ADR-031). Opaque
+    /// here: admins' phones check it.
+    auth: Option<String>,
 }
 
 pub async fn create_link(
@@ -901,6 +924,7 @@ pub async fn create_link(
                 .ok_or(ApiError::BadRequest("bad_preview"))
         })
         .transpose()?;
+    let auth = req.auth.as_deref().map(check_auth).transpose()?;
     let mut tx = db::begin_as(&st.db, me.account).await?;
     require_admin(&mut tx, group, me.account).await?;
     db::elevate(&mut tx).await?;
@@ -916,8 +940,8 @@ pub async fn create_link(
     let token: [u8; 24] = random_bytes();
     let id = Uuid::new_v4();
     let exp: OffsetDateTime = sqlx::query_scalar(
-        "INSERT INTO group_links (id, group_id, creator, token_hash, preview, max_uses, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7)) RETURNING expires_at",
+        "INSERT INTO group_links (id, group_id, creator, token_hash, preview, max_uses, expires_at, auth)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7), $8) RETURNING expires_at",
     )
     .bind(id)
     .bind(group)
@@ -926,6 +950,7 @@ pub async fn create_link(
     .bind(preview)
     .bind(req.max_uses)
     .bind(req.ttl_s as f64)
+    .bind(auth)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -955,6 +980,69 @@ pub async fn revoke_link(
 #[serde(deny_unknown_fields)]
 pub struct TokenReq {
     token: String,
+    /// On join: the joiner's proof that they hold the link (ADR-031). Opaque here.
+    #[serde(default)]
+    proof: Option<String>,
+}
+
+/// A signed approval is opaque to the server: printable, bounded.
+fn check_auth(a: &str) -> ApiResult<&str> {
+    if a.is_empty() || a.len() > AUTH_MAX || !a.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return Err(ApiError::BadRequest("bad_auth"));
+    }
+    Ok(a)
+}
+
+const AUTH_MAX: usize = 2048;
+/// Approvals kept per person per group (the newest).
+const AUTHS_KEPT: i64 = 4;
+
+async fn store_auth(tx: &mut Tx, group: Uuid, account: Uuid, auth: &str) -> ApiResult<()> {
+    db::elevate(tx).await?;
+    sqlx::query("INSERT INTO group_auths (group_id, account_id, auth) VALUES ($1, $2, $3)")
+        .bind(group)
+        .bind(account)
+        .bind(auth)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(
+        "DELETE FROM group_auths WHERE group_id = $1 AND account_id = $2 AND id NOT IN
+           (SELECT id FROM group_auths WHERE group_id = $1 AND account_id = $2 ORDER BY id DESC LIMIT $3)",
+    )
+    .bind(group)
+    .bind(account)
+    .bind(AUTHS_KEPT)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthReq {
+    username: String,
+    auth: String,
+}
+
+/// An admin's signed approval for someone to be in the group (ADR-031): an invite or
+/// an approved request. Other admins' phones check it before adding the person.
+pub async fn put_auth(
+    State(st): State<Shared>,
+    me: Authed,
+    Path(group): Path<Uuid>,
+    Json(req): Json<AuthReq>,
+) -> ApiResult<Json<Value>> {
+    let auth = check_auth(&req.auth)?;
+    st.limiter
+        .hit(&format!("gauth:{}", me.account), 120, HOUR)?;
+    let mut tx = db::begin_as(&st.db, me.account).await?;
+    require_admin(&mut tx, group, me.account).await?;
+    let peer = account_by_name(&mut tx, &req.username)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    store_auth(&mut tx, group, peer, auth).await?;
+    tx.commit().await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 struct LinkRow {
@@ -963,6 +1051,7 @@ struct LinkRow {
     creator: Uuid,
     preview: Option<Vec<u8>>,
     approval: bool,
+    auth: Option<String>,
 }
 
 /// A live, unexhausted link the caller may use. Expired, used up, revoked, blocked:
@@ -972,15 +1061,15 @@ async fn usable_link(tx: &mut Tx, me: Uuid, token: &str) -> ApiResult<LinkRow> {
         .filter(|t| t.len() == 24)
         .ok_or(ApiError::NotFound)?;
     db::elevate(tx).await?;
-    type Row = (Uuid, Uuid, Uuid, Option<Vec<u8>>, bool);
+    type Row = (Uuid, Uuid, Uuid, Option<Vec<u8>>, bool, Option<String>);
     let row: Option<Row> = sqlx::query_as(
-        "SELECT l.id, l.group_id, l.creator, l.preview, g.approval FROM group_links l JOIN groups g ON g.id = l.group_id
+        "SELECT l.id, l.group_id, l.creator, l.preview, g.approval, l.auth FROM group_links l JOIN groups g ON g.id = l.group_id
           WHERE l.token_hash = $1 AND l.expires_at > now() AND (l.max_uses IS NULL OR l.uses < l.max_uses)",
     )
     .bind(sha256(&[b"sky-group-link", &raw]).as_slice())
     .fetch_optional(&mut **tx)
     .await?;
-    let (id, group, creator, preview, approval) = row.ok_or(ApiError::NotFound)?;
+    let (id, group, creator, preview, approval, auth) = row.ok_or(ApiError::NotFound)?;
     if db::blocked_between(tx, me, creator).await? || group_blocked(tx, me, group).await? {
         return Err(ApiError::NotFound);
     }
@@ -990,6 +1079,7 @@ async fn usable_link(tx: &mut Tx, me: Uuid, token: &str) -> ApiResult<LinkRow> {
         creator,
         preview,
         approval,
+        auth,
     })
 }
 
@@ -1017,6 +1107,7 @@ pub async fn resolve_link(
     Ok(Json(json!({
         "from": from, "members": members, "approval": l.approval, "already_member": member,
         "preview": l.preview.as_deref().map(b64),
+        "auth": l.auth,
     })))
 }
 
@@ -1026,6 +1117,7 @@ pub async fn join_link(
     Json(req): Json<TokenReq>,
 ) -> ApiResult<Json<Value>> {
     st.limiter.hit(&format!("gjoin:{}", me.account), 20, HOUR)?;
+    let proof = req.proof.as_deref().map(check_auth).transpose()?;
     let mut tx = db::begin_as(&st.db, me.account).await?;
     let l = usable_link(&mut tx, me.account, &req.token).await?;
     db::elevate(&mut tx).await?;
@@ -1037,6 +1129,9 @@ pub async fn join_link(
         .bind(l.id)
         .execute(&mut *tx)
         .await?;
+    if let Some(p) = proof {
+        store_auth(&mut tx, l.group, me.account, p).await?;
+    }
     if l.approval {
         sqlx::query("INSERT INTO group_requests (group_id, account_id, link_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
             .bind(l.group)

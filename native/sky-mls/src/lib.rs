@@ -60,6 +60,10 @@ pub struct Error(pub &'static str);
 
 type R<T> = Result<T, Error>;
 
+/// Membership approvals (ADR-031) start with this; nothing else is signed by `sign_auth`.
+const AUTH_PREFIX: &str = "SKY-gauth-v1|";
+const AUTH_MAX: usize = 1024;
+
 fn b64(b: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(b)
 }
@@ -385,6 +389,7 @@ impl Core {
             "kt_history" => kt_verify(a, true),
             "kt_head" => kt_head(a),
             "key_package_info" => key_package_info(a),
+            "sign_auth" => self.sign_auth(a),
             _ => Err(Error("unknown_op")),
         }
     }
@@ -432,6 +437,20 @@ impl Core {
             },
             kp,
         ))
+    }
+
+    /// Signs a group membership approval with this device's MLS signature key
+    /// (ADR-031), so other admins' phones can check that an admin let someone in.
+    /// Only payloads with SKY's approval prefix are signed: this can't be used to sign
+    /// anything MLS would accept (MLS signs labelled, length-prefixed structures).
+    fn sign_auth(&self, a: &Value) -> R<Value> {
+        let payload = arg_str(a, "payload")?;
+        if !payload.starts_with(AUTH_PREFIX) || payload.len() > AUTH_MAX {
+            return Err(Error("bad_args"));
+        }
+        let (id, kp) = self.signer()?;
+        let sig = openmls_traits::signatures::Signer::sign(&kp, payload.as_bytes()).map_err(|_| Error("sign"))?;
+        Ok(json!({ "identity": id, "signature": b64(&sig) }))
     }
 
     /// Make (once) this device's MLS signing key for `identity`.
