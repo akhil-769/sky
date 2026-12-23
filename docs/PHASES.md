@@ -23,7 +23,8 @@ Work goes one phase at a time, with a review stop at the end of each.
 | §33 verification matrix: every requirement mapped to its tests and marked Automated, Partial or Not done | `docs/security/VERIFICATION.md` |
 | Gap tests and the fixes they found: microphone explanation before the first prompt, release invariants, logs checked for secrets, usernames and IPs, no presence in any API, secret scan of the production bundle | `__tests__/releaseInvariants.test.ts`, `server/tests/api.rs`, `scripts/scan-bundle.mjs` |
 | DAST in CI: OWASP API Top 10 (2023) against the live server binary (BOLA/BFLA, auth, mass assignment, limits, SSRF, 280 malformed requests, never a 5xx) | `server/tests/dast.rs` |
-| Release build in CI: R8 and Hermes; the APK is checked (flags, pins, exported components, native libraries, R8 ran); MobSF static scan with triage; optional signing | `scripts/check-apk.sh`, `scripts/mobsf-scan.sh`, `tools/mobsf/` |
+| Release build in CI: R8 and Hermes; the APK is checked (flags, pins, exported components, native libraries, R8 ran, minSdk); MobSF static scan, failing on untriaged high findings, with evidence named through the R8 mapping; optional signing that rejects SHA-1 keys | `scripts/check-apk.sh`, `scripts/mobsf-scan.sh`, `tools/mobsf/` |
+| MobSF baseline: four high findings. **minSdk raised to 29** (Android 10) instead of triaging "unpatched Android 7"; debug-certificate and CBC (media3 HLS, Glide) triaged with evidence | `docs/security/MASVS.md` |
 | MASVS v2 L2+R self-assessment | `docs/security/MASVS.md` |
 | Performance: relay load test (2,945 msg/s, p99 39 ms). **Found and fixed a pool deadlock** that would have taken the relay down at about 20 concurrent senders | `docs/PERFORMANCE.md`, migration 0014 |
 | Received photos, GIFs and WebP re-encoded by pure-Rust decoders before display (zero-click image route closed) | `native/sky-mls` `jpeg_reencode`, `anim_reencode` (ADR-026) |
