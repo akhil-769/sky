@@ -646,7 +646,7 @@ pub async fn get(
     // Leaves that should no longer be there (left, removed or revoked): to be removed.
     let stale: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT d.device_id, a.username FROM sky_group_devices($1) d JOIN accounts a ON a.id = d.account_id
-          WHERE d.in_group AND (d.revoked OR NOT d.member)",
+          WHERE (d.in_group AND (d.revoked OR NOT d.member)) OR d.rejoining",
     )
     .bind(group)
     .fetch_all(&mut *tx)
@@ -1414,7 +1414,7 @@ pub async fn commit(
         let stale: i64 = sqlx::query_scalar(
             "SELECT count(DISTINCT gd.device_id) FROM group_devices gd JOIN devices d ON d.id = gd.device_id
               WHERE gd.group_id = $1 AND gd.device_id = ANY($2) AND gd.device_id <> $3
-                AND (d.revoked_at IS NOT NULL
+                AND (d.revoked_at IS NOT NULL OR gd.rejoin
                   OR NOT EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = $1 AND gm.account_id = gd.account_id))",
         )
         .bind(group)
@@ -1683,5 +1683,37 @@ pub async fn report(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// This device lost its MLS state for the group (ADR-035): mark its leaf for removal
+/// and re-adding. Only for my own device, only while I'm a member and it's a leaf.
+pub async fn rejoin(
+    State(st): State<Shared>,
+    me: Authed,
+    Path(group): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    st.limiter.hit(
+        &format!("grejoin:{}", me.device),
+        10,
+        Duration::from_secs(3600),
+    )?;
+    let mut tx = db::begin_as(&st.db, me.account).await?;
+    require_member(&mut tx, group, me.account).await?;
+    db::elevate(&mut tx).await?;
+    let n = sqlx::query(
+        "UPDATE group_devices SET rejoin = true WHERE group_id = $1 AND device_id = $2",
+    )
+    .bind(group)
+    .bind(me.device)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(ApiError::Conflict("not_in_group"));
+    }
+    let members = member_accounts(&mut tx, group).await?;
+    tx.commit().await?;
+    notify(&st, &members, group);
     Ok(Json(json!({ "ok": true })))
 }

@@ -82,11 +82,16 @@ export type Deps = {
   devices?: (username: string, keys: string[]) => Promise<'logged' | 'unlogged' | 'pending' | 'unknown'>;
   /** Small engine notes kept with the MLS state: when people were removed (ADR-031). */
   notes?: { get(): Promise<string | null>; set(v: string): Promise<void> };
+  /** The last saved state that loaded: tried if the current one can't be (ADR-035). */
+  backup?: { get(): Promise<Uint8Array | null>; set(v: Uint8Array): Promise<void> };
   now?: () => number;
 };
 
+/** A group this phone is behind on, after everything queued was processed, twice this far apart: stuck. */
+export const STUCK_MS = 60_000;
+
 /** Chat kinds a member may send inside a group. */
-const GROUP_KINDS = new Set<Wire['t']>(['msg', 'react', 'vote', 'edit', 'delete', 'timer', 'gmeta', 'gstate']);
+const GROUP_KINDS = new Set<Wire['t']>(['msg', 'react', 'vote', 'edit', 'delete', 'timer', 'gmeta', 'gstate', 'read', 'typing']);
 const KEY_PACKAGES_LOW = 10;
 const KEY_PACKAGES_BATCH = 25;
 /** When to look again at a device key that wasn't published yet. */
@@ -144,6 +149,12 @@ export class GroupEngine {
   /** Signed link keys from resolving links, by token, for the join that follows. */
   private linkApprovals = new Map<string, string | null>();
   private ready = false;
+
+  /** The device key was lost (start over): groups can't work on this device id. */
+  private keyLost = false;
+  /** Per group: when this phone was first seen behind with nothing left to process. */
+  private behindSince = new Map<string, number>();
+  private rejoined = new Set<string>();
 
   constructor(private d: Deps) {}
 
@@ -258,11 +269,22 @@ export class GroupEngine {
       await this.loadNotes();
       const saved = await this.d.kv.get();
       const id = identityOf(this.me.username, this.me.deviceId);
+      let loaded = false;
       try {
         await this.d.core('load', saved ? { state: b64url(saved) } : {});
+        loaded = !!saved;
       } catch {
-        await this.d.core('load', {}); // unreadable state: start over (groups re-add this device)
+        // Unreadable: the last state that loaded keeps this device's key, so groups it's
+        // behind on can be rejoined. With neither, start over: a new device key, which
+        // the server refuses for this device (pinned, ADR-030).
+        const prev = await this.d.backup?.get().catch(() => null);
+        try {
+          await this.d.core('load', prev ? { state: b64url(prev) } : {});
+        } catch {
+          await this.d.core('load', {});
+        }
       }
+      if (loaded && saved) await this.d.backup?.set(saved).catch(() => {});
       const have = await this.d.core('identity');
       if (have.identity && have.identity !== id) await this.d.core('load', {}); // another account on this install
       await this.d.core('init', { identity: id });
@@ -279,10 +301,19 @@ export class GroupEngine {
     const r = await this.d.core('key_packages', { count, last_resort: !c.last_resort });
     const pk = r.packages as string[];
     await this.persist(); // their private keys are stored before anyone can use them
-    await this.d.api('PUT', '/v1/mls/key-packages', {
-      packages: pk.slice(0, count),
-      ...(c.last_resort ? {} : { last_resort: pk[count] }),
-    });
+    try {
+      await this.d.api('PUT', '/v1/mls/key-packages', {
+        packages: pk.slice(0, count),
+        ...(c.last_resort ? {} : { last_resort: pk[count] }),
+      });
+    } catch (e) {
+      if (this.d.failure(e)?.code !== 'signature_key_changed') throw e;
+      // This phone's group key is gone for good. Say so once per group, plainly.
+      if (!this.keyLost) {
+        this.keyLost = true;
+        for (const gid of this.d.sink.known()) this.d.sink.event(gid, 'This phone lost its group encryption keys, so it can’t read this group any more. To use groups here again, link this phone again as a new device (Settings, Devices).');
+      }
+    }
   }
 
   /** Catch up: queued MLS messages in order, then rosters (and membership fixes). */
@@ -347,6 +378,33 @@ export class GroupEngine {
     this.d.sink.gone(gid, why);
   }
 
+  /**
+   * Crash recovery (ADR-035). The server says this device is in the group, but this
+   * phone has no state for it or is behind, after processing everything queued, twice
+   * a minute apart: drop what's left of it and ask to be added back. Another
+   * member's phone removes the old leaf; an admin's (or my other device's) adds it again.
+   */
+  private async maybeRejoin(gid: string, r: Roster, epoch: number | null) {
+    if (this.keyLost || this.rejoined.has(gid)) return;
+    const mine = r.members.find((m) => m.username === this.me.username)?.devices.find((d) => d.id === this.me.deviceId);
+    if (!mine?.in_group) return; // not added yet: nothing is lost
+    // Seen twice a minute apart, so a welcome or commit still on its way isn't mistaken for loss.
+    const since = this.behindSince.get(gid);
+    if (since === undefined) { this.behindSince.set(gid, this.now()); return; }
+    if (this.now() - since < STUCK_MS) return;
+    this.rejoined.add(gid);
+    this.behindSince.delete(gid);
+    await this.d.core('forget', { group_id: gidB64(gid) }).catch(() => {});
+    await this.persist();
+    try {
+      await this.d.api('POST', `/v1/groups/${gid}/rejoin`, {});
+    } catch (e) {
+      this.rejoined.delete(gid);
+      throw e;
+    }
+    this.d.sink.event(gid, 'This phone lost its place in the group’s encryption, so it asked to be added back. Messages sent until then can’t be read here.');
+  }
+
   private async epochOf(gid: string): Promise<number | null> {
     try {
       return (await this.d.core('members', { group_id: gidB64(gid) })).epoch as number;
@@ -360,7 +418,12 @@ export class GroupEngine {
   private async reconcile(r: Roster) {
     const gid = r.id;
     const epoch = await this.epochOf(gid);
-    if (epoch === null || epoch !== r.epoch) return; // not added yet, or still catching up
+    if (epoch === null || epoch < r.epoch) {
+      await this.maybeRejoin(gid, r, epoch);
+      return;
+    }
+    this.behindSince.delete(gid);
+    if (epoch !== r.epoch) return; // still catching up
     // Nothing of ours is in flight here (one operation at a time): a pending commit
     // left by a crash is stale, so drop it before making a new one.
     await this.d.core('discard', { group_id: gidB64(gid) }).catch(() => {});

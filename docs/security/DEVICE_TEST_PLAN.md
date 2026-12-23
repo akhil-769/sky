@@ -189,3 +189,12 @@ This records what an attacker with a rooted phone *can* do. SKY doesn't claim to
    build. **Pass:** `ffprobe` shows no location, make, model or creation time.
 5. Close the player mid-play and kill SKY. **Pass:** nothing is left in SKY's cache
    folder (`sky-video`) after the next start.
+
+## D-17: Group receipts, typing and recovery (ADR-035)
+1. In a group of three, turn on "Share read receipts and typing" on two phones only.
+2. **Pass:** those two see each other's "typing…" and "read by"; the third sees neither,
+   and its reads never show up.
+3. On one phone, clear SKY's group state with a debug build (or restore an old backup of
+   the app's database). Wait two minutes with SKY open.
+4. **Pass:** the chat says it asked to be added back; after an admin's phone syncs, new
+   messages arrive and can be sent again.

@@ -225,7 +225,7 @@ export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: 
         {mine && m.status ? (
           <T v="mono" color={m.status === 'failed' ? p.accent : p.meta} style={{ fontSize: 11 }}
             onPress={m.status === 'failed' && ctx.onRetry ? () => ctx.onRetry!(m) : undefined}
-            accessibilityRole={m.status === 'failed' ? 'button' : 'text'}>· {STATUS_TEXT[m.status]}</T>
+            accessibilityRole={m.status === 'failed' ? 'button' : 'text'}>· {m.readBy?.length && m.status !== 'failed' ? `read by ${m.readBy.length}` : STATUS_TEXT[m.status]}</T>
         ) : null}
       </View>
     </View>

@@ -17,6 +17,8 @@ type Base = {
   fx?: 'confetti' | 'hearts';
   /** Real chats only, my messages: how far it got. Never shown unless Ghost Mode allows (`read`). */
   status?: MessageStatus;
+  /** Groups, my messages: members who said they read it (only when I share too, ADR-035). */
+  readBy?: Sender[];
 };
 
 export type VibeStatus = 'prototype-not-sent' | 'sending' | 'sent' | 'delivered' | 'failed' | 'received';
@@ -81,4 +83,9 @@ export type GroupInfo = {
   pending?: boolean;
   /** Removed, or I left: the chat stays readable until its messages expire, but is closed. */
   left?: boolean;
+  /**
+   * My choice for this group (off by default): send read receipts and typing, inside
+   * MLS. Reciprocal: only while it's on do I see others' (ADR-035).
+   */
+  share?: boolean;
 };

@@ -1179,3 +1179,47 @@ capture time removed; a subtitle track removed and its text zeroed; the result i
 idempotent; fragmented files, unknown codecs and bad sizes are refused; random
 corruptions never throw. Cleaned files were checked with ffmpeg: they still decode,
 with no location or device tags. Device test D-16.
+
+## ADR-035: Group receipts and typing, and group crash recovery
+
+**Context.** Groups sent no read receipts or typing at all (Ghost Mode by default).
+A phone that lost or fell behind on its MLS state for a group stayed stuck: the server
+still listed its device as in the group, so no one added it back.
+
+**Decision: receipts and typing.**
+- Per group, my choice, off by default: "Share read receipts and typing".
+- When on, both go inside MLS as ordinary group messages (`read` with message ids,
+  and a bare `typing`). The server can't tell them from other messages.
+- Reciprocal: only while it's on do I see others'. Receipts from my own devices
+  don't count. A typing signal older than 6 seconds (queued while offline) is dropped.
+- My messages show "read by N". Presence ("active now") is never sent in groups.
+
+**Decision: crash recovery.**
+- The last MLS state that loaded at startup is kept as a backup in the encrypted
+  database. If the current state can't be read, the backup is loaded: it keeps the
+  device key and the groups, possibly a few epochs behind.
+- A phone that the server lists as in a group, but that has no state for it or is
+  behind after processing everything queued, checked twice a minute apart, forgets its
+  copy and calls `POST /v1/groups/{id}/rejoin`. That marks its leaf (migration 0018):
+  the roster lists it as stale, so any member's phone removes the old leaf, and as not
+  in the group, so an admin's phone (or one of my other devices) adds it back with a
+  fresh key package. The usual checks apply: approvals (ADR-031) and KT (ADR-030).
+- Only for my own device, only while I'm a member and it's a leaf; rate limited.
+- If even the backup is unreadable, the device key is gone. The server keeps the
+  pinned key (ADR-030), so the phone can't quietly rejoin under the same device: it says
+  so in each group and asks the person to link the phone again as a new device.
+
+**Limits.**
+- Messages sent while a phone was out of the group can't be read there (MLS forward
+  secrecy; by design).
+- Turning sharing on tells the group when you read, which is the point; turn it off
+  and they stop at once.
+
+**Tests.** Server: `a_device_that_lost_its_group_state_rejoins_and_reads_again` (real
+OpenMLS cores: forget, rejoin, stale removal by a non-admin, re-add by the admin, read
+and write again; a changed device key is refused; removing a healthy device still is).
+DAST covers the rejoin endpoint. App: reciprocal receipts survive roster refreshes;
+rejoin happens only after two checks a minute apart, never for a device not yet added,
+and once; a stuck phone that catches up in time doesn't rejoin; an unreadable state
+falls back to the backup; a lost device key is reported once. Mutating the two-check
+rule, the not-yet-added check or the backup fallback makes these fail. Device test D-17.

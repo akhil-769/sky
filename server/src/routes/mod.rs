@@ -170,6 +170,7 @@ fn small() -> Router<Shared> {
         )
         .route("/v1/groups/{id}/invites", post(groups::invite))
         .route("/v1/groups/{id}/auths", post(groups::put_auth))
+        .route("/v1/groups/{id}/rejoin", post(groups::rejoin))
         .route("/v1/group-blobs/{id}/open", post(group_blobs::open))
         .route(
             "/v1/group-blobs/{id}",

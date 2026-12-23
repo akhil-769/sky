@@ -220,9 +220,22 @@ export function makeActions(set: Set) {
           members: r.members.map(peerId),
           admins: [...(r.meAdmin ? ['me'] : []), ...r.admins.map(peerId)] as Chat['admins'],
           ttlMs: (r.timerS ?? 7 * 86_400) * 1000,
-          group: { id: gid, role: r.role, approval: r.approval, timerS: r.timerS, pending: r.pending, left: false },
+          group: { id: gid, role: r.role, approval: r.approval, timerS: r.timerS, pending: r.pending, left: false, ...(base.group?.share ? { share: true } : {}) },
         };
         return { ...s, chats: { ...s.chats, [id]: chat }, messages: { ...s.messages, [id]: s.messages[id] ?? [] } };
+      }),
+    /**
+     * A member read my group messages. Kept only while I share in this group myself
+     * (reciprocal, ADR-035); my own other devices' reads aren't receipts.
+     */
+    groupRead: (chatId: string, ids: string[], who: Sender) =>
+      set((s) => {
+        const chat = s.chats[chatId];
+        if (!chat?.group?.share || who === 'me') return s;
+        const want = new Set(ids);
+        const list = s.messages[chatId];
+        if (!list?.some((m) => m.from === 'me' && want.has(m.id))) return s;
+        return { ...s, messages: { ...s.messages, [chatId]: list.map((m) => (m.from === 'me' && want.has(m.id) && !m.readBy?.includes(who) ? { ...m, readBy: [...(m.readBy ?? []), who] } : m)) } };
       }),
     groupMeta: (gid: string, name: string, description: string | undefined) => patchChat(groupChatId(gid), { name, description }),
     /** Removed or left: no more sending; what's there stays until it expires. */

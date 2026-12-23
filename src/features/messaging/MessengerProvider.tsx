@@ -326,9 +326,9 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   const deliver = useCallback(async (chatId: string, wire: Wire, kind: 'message' | 'receipt', trackId?: string) => {
     const chat = stateRef.current.chats[chatId];
-    // Real groups go through MLS (features/groups). No receipts there: Ghost Mode by default.
+    // Real groups go through MLS (features/groups). Receipts only if I share in this group (ADR-035).
     if (chat?.group) {
-      if (kind === 'receipt' || chat.group.left || chat.group.pending) { if (trackId) a.setStatus(chatId, [trackId], 'failed'); return; }
+      if ((kind === 'receipt' && !chat.group.share) || chat.group.left || chat.group.pending) { if (trackId) a.setStatus(chatId, [trackId], 'failed'); return; }
       if (!sendToGroup(chatId, wire, trackId) && trackId) a.setStatus(chatId, [trackId], 'failed');
       return;
     }
@@ -544,6 +544,14 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const setTyping = useCallback((chatId: string, on: boolean) => {
     const s = stateRef.current;
     const chat = s.chats[chatId];
+    if (chat?.group) {
+      // Inside MLS, only "on", at most every 4 s; it fades on its own at the other end.
+      if (!on || !chat.group.share || chat.group.left || chat.group.pending) return;
+      if (Date.now() - (typingSentAt.current.get(chatId) ?? 0) < 4000) return;
+      typingSentAt.current.set(chatId, Date.now());
+      sendToGroup(chatId, { v: 1, t: 'typing' });
+      return;
+    }
     if (!chat?.peer || !enabledFor(s.ghost.typing, chatId)) return;
     const last = typingSentAt.current.get(chatId) ?? 0;
     if (on && Date.now() - last < 3000) return;
@@ -554,12 +562,12 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const markSeen = useCallback((chatId: string) => {
     const s = stateRef.current;
     const chat = s.chats[chatId];
-    if (!chat?.peer) return;
+    if (!chat?.peer && !chat?.group) return;
     const ids = (s.messages[chatId] ?? []).filter((m) => m.from !== 'me' && m.kind !== 'event' && !receipted.current.has(m.id)).map((m) => m.id);
     if (!ids.length) return;
     // Seen while invisible stays unreceipted forever: turning receipts on later never reveals past reads.
     ids.forEach((id) => receipted.current.add(id));
-    if (!enabledFor(s.ghost.readReceipts, chatId)) return;
+    if (chat.group ? !chat.group.share : !enabledFor(s.ghost.readReceipts, chatId)) return;
     deliver(chatId, { v: 1, t: 'read', ids: ids.slice(-200) }, 'receipt');
   }, [deliver]);
 

@@ -16,10 +16,10 @@ verified on a device. Status is updated as work lands; see the dated log at the 
 | 5 | Secure profiles and contact discovery | **Complete** (CI): exact-username discovery (can be turned off), QR and pairing codes, requests, blocks; profile fields per audience |
 | 6 | Image, video, document, voice sharing | **Done**: images, GIFs, documents, voice notes and video, in 1:1 chats and groups (ADR-034: group blobs for members only, per-member view limits, video metadata removed). Device test D-16 |
 | 7 | Reliable push notifications | **Partial**: server FCM/APNs senders, encrypted payloads, client channels. **Needs a Firebase project** (`google-services.json`, service account); never delivered for real |
-| 8 | Delivery and read receipts | **Partial**: 1:1 (mutual opt-in, end-to-end encrypted). **Missing in groups** |
+| 8 | Delivery and read receipts | **Done**: 1:1 (mutual opt-in, end-to-end encrypted) and groups (opt-in per group, reciprocal, inside MLS; ADR-035) |
 | 9 | Offline messaging and sync | **Partial**: server queues for offline devices; multi-device self-sync. Sending while offline marks the message failed (manual resend); no automatic outbox |
-| 10 | Voice and video calls | **Missing** |
-| 11 | Group chats | **Complete for text** (CI): MLS, roles, invites, links, signed approvals, phone-side state (ADR-023, 031, 032). Missing media, receipts and typing |
+| 10 | Voice and video calls | **Removed from scope** by the owner (2026-12-23). Not built; no call code, permissions or servers in the app |
+| 11 | Group chats | **Done** (CI): MLS, roles, invites, links, signed approvals, phone-side state, media, receipts, typing, crash recovery (ADR-023, 031, 032, 034, 035) |
 | 12 | Biometric app lock and privacy controls | **Complete** (CI): app PIN (Argon2id), biometrics, auto-lock, decoy PIN, locked chats, Vault, Ghost Mode, privacy dashboard. **Missing: incognito keyboard** |
 | 13 | Multi-device | **Complete** (CI): up to 5 devices, linking by QR, revoke, self-sync |
 | 14 | Disappearing messages, view-once media | **Complete** (CI): per-chat timers, server-enforced expiry, view limits counted by the server with signed tickets |
@@ -44,15 +44,14 @@ Everything marked Complete above, plus:
   - a signing key.
 - **Push notifications**: code complete, but no Firebase project, so not deliverable.
 - **Offline sending**: no automatic retry queue when there's no connection.
-- **Groups**: text only; no media, receipts or typing.
-- **Group crash recovery**: if the saved MLS state can't be read, the phone starts over
-  and must be re-added to every group.
+- ~~Group crash recovery~~: done (ADR-035): backup state, automatic rejoin of lost or
+  stuck groups. A lost device key still needs the phone linked again (by design).
 
 ## Missing
-1. Voice and video calls.
+1. ~~Voice and video calls~~: removed from scope by the owner.
 2. ~~Video sharing~~: done (ADR-034).
 3. ~~Photos, voice notes and files in groups~~: done (ADR-034).
-4. Group receipts and typing indicators.
+4. ~~Group receipts and typing indicators~~: done (ADR-035), opt-in per group.
 5. ~~Incognito keyboard~~: done (ADR-033); device test D-15.
 6. Production AAB in CI (only the APK is built).
 7. Play Integrity (needs a Play Console account and a Google Cloud project).
@@ -70,7 +69,6 @@ Everything marked Complete above, plus:
 | TLS reverse proxy (Caddy) | TLS 1.3, HSTS | In `deploy/` |
 | Domain + DNS | Certificate and the app's server address | Owner to provide (a DuckDNS name works) |
 | Firebase Cloud Messaging | Push wake-ups on Android | Owner to create the project |
-| TURN server (coturn) | Calls behind NAT, relayed without exposing IPs | To add with calls |
 | Encrypted backups (age) | Database recovery | In `deploy/` |
 | GIF provider key | GIF search through the server proxy | Optional |
 
@@ -102,3 +100,5 @@ Everything marked Complete above, plus:
 - 2026-12-23: incognito keyboard on every text field (ADR-033).
 - 2026-12-23: photos, voice notes, files and GIFs in groups (migration 0017, `group_blobs`).
 - 2026-12-23: video sharing in 1:1 and groups, metadata removed and checked on both phones (ADR-034).
+- 2026-12-23: group read receipts and typing (opt-in, inside MLS) and group crash recovery (ADR-035).
+- 2026-12-23: voice and video calls removed from scope at the owner's request.

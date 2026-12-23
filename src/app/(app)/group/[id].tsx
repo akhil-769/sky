@@ -208,6 +208,10 @@ export default function GroupInfo() {
       ) : null}
 
       <SectionLabel>You</SectionLabel>
+      {!g.left ? (
+        <Row label="Share read receipts and typing" detail={g.share ? 'On: members see when you’ve read and when you’re typing, and you see theirs. Sent end-to-end inside the group’s encryption' : 'Off (Ghost Mode): nobody here sees when you read or type, and you don’t see theirs'}
+          right={<Toggle label="Share read receipts and typing" value={!!g.share} onChange={(v) => a.patchChat(id, { group: { ...g, share: v } })} />} />
+      ) : null}
       <Row label={chat.muted ? 'Unmute' : 'Mute'} detail={chat.muted ? 'No alerts from this group' : 'Alerts on'} onPress={() => a.patchChat(id, { muted: !chat.muted })} />
       {!g.left ? (
         <>

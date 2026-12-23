@@ -58,6 +58,8 @@ export type Wire =
   | { v: 1; t: 'delete'; id: string }
   | { v: 1; t: 'timer'; ttlMs: number }
   | { v: 1; t: 'read'; ids: string[] }
+  /** Groups only (inside MLS): "I'm typing", shown for a few seconds. */
+  | { v: 1; t: 'typing' }
   /** My sealed-sender access key, for my connections only (ADR-018). */
   | { v: 1; t: 'ak'; k: string }
   /** End-to-end delivery receipt for message ids (sealed sends get no relay receipt). */
@@ -185,6 +187,8 @@ function parse(v: unknown, outer: boolean): Wire | null {
       return isId(o.id) ? { v: 1, t: 'delete', id: o.id } : null;
     case 'timer':
       return typeof o.ttlMs === 'number' && o.ttlMs >= 5_000 && o.ttlMs <= 7 * 86_400_000 ? { v: 1, t: 'timer', ttlMs: Math.round(o.ttlMs) } : null;
+    case 'typing':
+      return { v: 1, t: 'typing' };
     case 'read':
       return Array.isArray(o.ids) && o.ids.length > 0 && o.ids.length <= 200 && o.ids.every(isId) ? { v: 1, t: 'read', ids: o.ids as string[] } : null;
     case 'ak':

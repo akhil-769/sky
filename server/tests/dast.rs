@@ -275,6 +275,11 @@ async fn dast_owasp_api_top_10() {
         ),
         (Method::DELETE, format!("/v1/group-blobs/{gblob_id}"), None),
         (
+            Method::POST,
+            format!("/v1/groups/{gid}/rejoin"),
+            Some(json!({})),
+        ),
+        (
             Method::DELETE,
             format!("/v1/devices/{}", alice.device),
             Some(json!({})),

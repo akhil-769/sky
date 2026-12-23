@@ -6,7 +6,9 @@
  *   database); elsewhere `available` is false and the group screens say so.
  * - Catches up whenever the socket (re)connects or the server says a group changed,
  *   coalescing bursts.
- * - Ghost Mode in groups: no read receipts, typing or presence are sent at all.
+ * - Ghost Mode in groups: no read receipts, typing or presence unless I turn on
+ *   sharing for that group; then they go inside MLS, and only then do I see others'
+ *   (ADR-035). Presence is never sent.
  *   Alias Mode: members show under my private names for them, as everywhere.
  * - Groups carry text, stickers, avatar stickers, polls, reactions, edits, deletes and
  *   timers, and photos, videos, voice notes, files and GIFs. Media are group blobs (server
@@ -30,6 +32,8 @@ import type { Preview } from './links';
 
 const STATE_KEY = 'mls/state/v1';
 const NOTES_KEY = 'mls/notes/v1';
+/** The last MLS state that loaded at startup (ADR-035). */
+const BACKUP_KEY = 'mls/state/prev/v1';
 /** Body kinds groups carry (media needs a group access rule on the server first). */
 // Media carries only a blob id and its key; the bytes are a group blob only members can open.
 const GROUP_BODIES = new Set(['text', 'sticker', 'avatarSticker', 'poll', 'image', 'voice', 'file', 'gif', 'video']);
@@ -59,7 +63,12 @@ export type Groups = {
   revokeLink: (gid: string, linkId: string) => Promise<void>;
   resolveLink: GroupEngine['resolveLink'];
   joinLink: GroupEngine['joinLink'];
+  /** chat id → username → typing until (ms). Only while I share in that group (ADR-035). */
+  typing: Record<string, Record<string, number>>;
 };
+
+/** How long "typing…" shows after a signal, and the oldest signal still shown. */
+export const GROUP_TYPING_MS = 6000;
 
 const Ctx = createContext<Groups | null>(null);
 
@@ -72,6 +81,7 @@ export function GroupProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [invites, setInvites] = useState<GroupInvite[]>([]);
   const [requested, setRequested] = useState<string[]>([]);
+  const [typing, setTyping] = useState<Record<string, Record<string, number>>>({});
   const stateRef = useRef<State>(state);
   useLayoutEffect(() => { stateRef.current = state; }, [state]);
   const sessionRef = useRef(session);
@@ -110,7 +120,21 @@ export function GroupProvider({ children }: { children: React.ReactNode }) {
       const c = stateRef.current.chats[groupChatId(gid)];
       return c?.name ? { name: c.name, ...(c.description ? { desc: c.description } : {}) } : null;
     },
-    message: (gid, from, w, sentAt, expiresAt) => applyGroupWire(a, groupChatId(gid), from, w, sentAt, expiresAt),
+    message: (gid, from, w, sentAt, expiresAt) => {
+      const cid = groupChatId(gid);
+      if (w.t === 'typing') {
+        // Reciprocal, never my own devices, and a stale one (queued while offline) is dropped.
+        if (from === 'me' || !stateRef.current.chats[cid]?.group?.share || Date.now() - sentAt > GROUP_TYPING_MS) return;
+        const until = Date.now() + GROUP_TYPING_MS;
+        setTyping((t) => ({ ...t, [cid]: { ...t[cid], [from]: until } }));
+        return;
+      }
+      if (w.t === 'msg' && from !== 'me') {
+        // Their message ends their "typing…".
+        setTyping((t) => (t[cid]?.[from] ? { ...t, [cid]: { ...t[cid], [from]: 0 } } : t));
+      }
+      applyGroupWire(a, cid, from, w, sentAt, expiresAt);
+    },
     event: (gid, text) => a.addEvent(groupChatId(gid), 'joined', text),
     gone: (gid, why) => a.groupGone(gid, why === 'left' ? 'You left this group.' : 'You’re no longer in this group. Nothing new reaches you.'),
     invites: (list, req) => { setInvites(list); setRequested(req); },
@@ -146,6 +170,10 @@ export function GroupProvider({ children }: { children: React.ReactNode }) {
       kv: {
         get: async () => (await (await openEncryptedDb()).first<{ v: Uint8Array }>('SELECT v FROM kv WHERE k = ?', [STATE_KEY]))?.v ?? null,
         set: async (v) => { await (await openEncryptedDb()).run('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', [STATE_KEY, v]); },
+      },
+      backup: {
+        get: async () => (await (await openEncryptedDb()).first<{ v: Uint8Array }>('SELECT v FROM kv WHERE k = ?', [BACKUP_KEY]))?.v ?? null,
+        set: async (v) => { await (await openEncryptedDb()).run('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', [BACKUP_KEY, v]); },
       },
       me: { username: acct.username, deviceId: acct.deviceId },
       sink,
@@ -211,7 +239,8 @@ export function GroupProvider({ children }: { children: React.ReactNode }) {
     revokeLink: async (gid, id) => { await need().revokeLink(gid, id); },
     resolveLink: (raw) => need().resolveLink(raw),
     joinLink: (raw, preview) => need().joinLink(raw, preview),
-  }), [available, ready, invites, requested, need]);
+    typing,
+  }), [available, ready, invites, requested, need, typing]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -241,5 +270,6 @@ export function applyGroupWire(a: StoreActions, chatId: string, from: string, w:
     case 'edit': return a.remoteEdit(chatId, w.id, who, w.text);
     case 'delete': return a.remoteDelete(chatId, w.id, who);
     case 'timer': return who === 'me' ? a.setTimer(chatId, w.ttlMs) : a.remoteTimer(chatId, w.ttlMs, who, `@${from}`);
+    case 'read': return a.groupRead(chatId, w.ids, who);
   }
 }

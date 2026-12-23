@@ -6304,3 +6304,123 @@ async fn group_media_is_for_current_members_with_views_counted_per_member() {
     assert_eq!(del(&alice.u).await.unwrap().status(), 204);
     assert_eq!(fetch_group_blob(&srv, &b, &open_id).await.0, 404);
 }
+
+#[tokio::test]
+async fn a_device_that_lost_its_group_state_rejoins_and_reads_again() {
+    let srv = server().await;
+    let (a, b) = pair_bare(&srv).await;
+    let c = register(&srv, "rj").await;
+    let d = register(&srv, "rx").await;
+    connect(&srv, &a, &c).await;
+    let mut alice = mls_user(&srv, a).await;
+    let bob = mls_user(&srv, b).await;
+    let mut carol = mls_user(&srv, c).await;
+    let g = make_group(&srv, &mut alice, json!({})).await;
+    srv.post(
+        &format!("/v1/groups/{g}/invites"),
+        Some(&alice.u.access),
+        json!({ "usernames": [bob.u.name, carol.u.name] }),
+    )
+    .await;
+    accept_invite(&srv, &bob.u, &g).await;
+    accept_invite(&srv, &carol.u, &g).await;
+    assert_eq!(add_pending(&srv, &mut alice, &g).await, 200);
+    let mut bob = bob;
+    gsync(&srv, &mut bob).await;
+    gsync(&srv, &mut carol).await;
+
+    // Bob's phone loses this group's state (its device key survives, ADR-035).
+    bob.op("forget", json!({ "group_id": gid_b64(&g) }));
+    let gone = bob.try_op(
+        "encrypt",
+        json!({ "group_id": gid_b64(&g), "plaintext": b64(b"x") }),
+    );
+    assert_eq!(gone["error"], "unknown_group");
+    // A fresh core would mean a new device key: the server keeps the pinned one.
+    let mut other = sky_mls::Core::new();
+    other.call("init", &json!({ "identity": bob.identity() }));
+    let p = other.call("key_packages", &json!({ "count": 1, "last_resort": false }));
+    let (s, v) = srv
+        .call(
+            "PUT",
+            "/v1/mls/key-packages",
+            Some(&bob.u.access),
+            Some(json!({ "packages": p["packages"] })),
+        )
+        .await;
+    assert_eq!(
+        (s.as_u16(), v["error"].as_str()),
+        (409, Some("signature_key_changed"))
+    );
+    let rejoin_path = format!("/v1/groups/{g}/rejoin");
+    let rejoin = |access: String| {
+        let path = rejoin_path.clone();
+        let srv = &srv;
+        async move { srv.post(&path, Some(&access), json!({})).await }
+    };
+    // Only members, only for a device that's a leaf.
+    assert_eq!(rejoin(d.access.clone()).await.0, 404);
+    assert_eq!(rejoin(bob.u.access.clone()).await.0, 200);
+    assert_eq!(
+        rejoin(bob.u.access.clone()).await.0,
+        200,
+        "asking again is harmless"
+    );
+
+    // Everyone sees Bob's old leaf as stale, and his device as not in the group.
+    let roster = srv.get(&format!("/v1/groups/{g}"), &carol.u.access).await.1;
+    assert!(
+        roster["stale"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["device"] == bob.u.device.as_str()),
+        "{roster}"
+    );
+    let bobs = roster["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["username"] == bob.u.name.as_str())
+        .unwrap();
+    assert_eq!(bobs["devices"][0]["in_group"], false);
+
+    // Any member's phone removes the old leaf (Carol isn't an admin)...
+    assert_eq!(remove_stale(&srv, &mut carol, &g).await, 200);
+    gsync(&srv, &mut alice).await;
+    // ...and the admin's phone adds the device back with its fresh key package.
+    assert_eq!(add_pending(&srv, &mut alice, &g).await, 200);
+    gsync(&srv, &mut carol).await;
+    let (_, joined) = gsync(&srv, &mut bob).await;
+    assert!(
+        joined
+            .iter()
+            .any(|j| j["members"].as_array().is_some_and(|m| m.len() == 3)),
+        "{joined:?}"
+    );
+    let roster = srv.get(&format!("/v1/groups/{g}"), &bob.u.access).await.1;
+    assert!(roster["stale"].as_array().unwrap().is_empty(), "{roster}");
+
+    // Bob reads and writes again.
+    let (s, _, _) = gsend(&srv, &mut alice, &g, "welcome back").await;
+    assert_eq!(s, 200);
+    assert_eq!(gsync(&srv, &mut bob).await.0, vec!["welcome back"]);
+    assert_eq!(gsync(&srv, &mut carol).await.0, vec!["welcome back"]);
+    let (s, _, _) = gsend(&srv, &mut bob, &g, "thanks").await;
+    assert_eq!(s, 200);
+    assert_eq!(gsync(&srv, &mut alice).await.0, vec!["thanks"]);
+    // Removal of a healthy member's device is still refused.
+    let roster = srv.get(&format!("/v1/groups/{g}"), &alice.u.access).await.1;
+    let r = alice.op(
+        "remove",
+        json!({ "group_id": gid_b64(&g), "identities": [carol.identity()] }),
+    );
+    let (s, _) = srv
+        .post(
+            &format!("/v1/groups/{g}/commit"),
+            Some(&alice.u.access),
+            json!({ "epoch": roster["epoch"], "commit": r["commit"], "removes": [carol.u.device] }),
+        )
+        .await;
+    assert_eq!(s, 403);
+}

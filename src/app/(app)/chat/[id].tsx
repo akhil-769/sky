@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, KeyboardAvoidingView, Platform, ScrollView, TextInput, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { pickPhoto } from '@/features/media/photo';
+import { useGroups } from '@/features/groups/GroupProvider';
 import { pickVideo, videoFile, type VideoFile } from '@/features/media/video';
 import { VideoViewer } from '@/features/media/VideoViewer';
 import { StickerTray } from '@/features/stickers/StickerTray';
@@ -13,7 +14,7 @@ import { viewLabel } from '@/features/messaging/preview';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { BounceIn, FadeIn, ZoomIn } from 'react-native-reanimated';
 import { StatusBar } from 'expo-status-bar';
-import { useActions, useAppState, useContactName } from '@/state/store';
+import { peerId, useActions, useAppState, useContactName } from '@/state/store';
 import type { Message } from '@/features/messaging/types';
 import { CUSTOM_TTL_MAX_MS, EXPIRY_PRESETS, clampCustomTtl, ttlLabel } from '@/features/messaging/expiry';
 import { MessageBubble, type BubbleCtx } from '@/features/messaging/components/MessageBubble';
@@ -69,6 +70,7 @@ export default function ChatScreen() {
   const [recording, setRecording] = useState(false);
   const [listenOnce, setListenOnce] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const groupTyping = useGroups().typing[id];
   const [playing, setPlaying] = useState<VideoFile | null>(null);
   // The decrypted copy exists only while it plays.
   useEffect(() => () => playing?.dispose(), [playing]);
@@ -208,9 +210,10 @@ export default function ChatScreen() {
   }
 
   const title = isGroup ? chat.name! : nameOf(chat.members[0]!);
-  const peerTyping = real && (msgr.typing[chat.peer!] ?? 0) > now;
+  const typers = realGroup ? Object.entries(groupTyping ?? {}).filter(([, until]) => until > now).map(([u]) => nameOf(peerId(u))) : [];
+  const peerTyping = realGroup ? typers.length > 0 : real && (msgr.typing[chat.peer!] ?? 0) > now;
   const peerActive = real && msgr.active.includes(chat.peer!);
-  const subtitle = peerTyping ? 'typing…' : peerActive ? `active now · @${contact?.username}` : isGroup ? chat.members.map((m) => nameOf(m)).join(', ') + ', you' : contact?.alias ? `your alias for @${contact.username}` : `@${contact?.username}`;
+  const subtitle = peerTyping ? (typers.length ? `${typers.slice(0, 2).join(', ')}${typers.length > 2 ? ` +${typers.length - 2}` : ''} typing…` : 'typing…') : peerActive ? `active now · @${contact?.username}` : isGroup ? chat.members.map((m) => nameOf(m)).join(', ') + ', you' : contact?.alias ? `your alias for @${contact.username}` : `@${contact?.username}`;
   const reversed = [...messages].reverse();
 
 

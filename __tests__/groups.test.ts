@@ -414,6 +414,28 @@ describe('group chats in the store', () => {
   }
   const roster = { role: 'member' as const, approval: true, timerS: 3600, members: ['bob', 'carol'], admins: ['carol'], meAdmin: false, pending: false };
   const cid = chatIdOf(GID);
+
+  it('group read receipts are reciprocal and survive roster refreshes (ADR-035)', () => {
+    const { a, get } = store();
+    a.upsertGroup(GID, roster);
+    const now = Date.now();
+    applyGroupWire(a, cid, 'me', { v: 1, t: 'msg', id: 'MMMMMMMMMMMMMMMMMMMMMM', body: { kind: 'text', text: 'hi' } }, now, now + 3_600_000);
+    const readBy = () => get().messages[cid]!.find((m) => m.id === 'MMMMMMMMMMMMMMMMMMMMMM')!.readBy;
+    // Not sharing myself: their receipt is ignored.
+    applyGroupWire(a, cid, 'bob', { v: 1, t: 'read', ids: ['MMMMMMMMMMMMMMMMMMMMMM'] }, now, now);
+    expect(readBy()).toBeUndefined();
+    a.patchChat(cid, { group: { ...get().chats[cid]!.group!, share: true } });
+    a.upsertGroup(GID, roster); // the server's roster refresh keeps my choice
+    expect(get().chats[cid]!.group!.share).toBe(true);
+    applyGroupWire(a, cid, 'bob', { v: 1, t: 'read', ids: ['MMMMMMMMMMMMMMMMMMMMMM'] }, now, now);
+    applyGroupWire(a, cid, 'bob', { v: 1, t: 'read', ids: ['MMMMMMMMMMMMMMMMMMMMMM'] }, now, now);
+    applyGroupWire(a, cid, 'carol', { v: 1, t: 'read', ids: ['MMMMMMMMMMMMMMMMMMMMMM', 'unknown'] }, now, now);
+    applyGroupWire(a, cid, 'me', { v: 1, t: 'read', ids: ['MMMMMMMMMMMMMMMMMMMMMM'] }, now, now); // my tablet isn't a reader
+    expect(readBy()).toEqual(['u_bob', 'u_carol']);
+    // Typing is a bare signal on the wire: nothing in it but the kind.
+    expect(decodeWire(encodeWire({ v: 1, t: 'typing' }))).toEqual({ v: 1, t: 'typing' });
+  });
+
   const msg = (id: string, text: string): Wire => ({ v: 1, t: 'msg', id, body: { kind: 'text', text } });
 
   it('builds the chat from the roster, applies members’ messages, and keeps it on restart', () => {
@@ -871,5 +893,91 @@ describe('group state on the phones (ADR-032)', () => {
     await w.e.setRole(GID, 'bob', 'admin');
     await w.e.revokeLink(GID, 'l1');
     expect(w.order).toEqual(['state', 'role', 'state', 'revoke']);
+  });
+});
+
+describe('group crash recovery (ADR-035)', () => {
+  function rig(r: () => Roster, opts: { saved?: Uint8Array | null; backup?: Uint8Array | null; kpCount?: number; putKp?: () => unknown } = {}) {
+    let now = 1_000_000;
+    const core = fakeCore();
+    const server = fakeServer({
+      'GET /v1/mls/key-packages/count': () => ({ one_time: opts.kpCount ?? 30, last_resort: true }),
+      'PUT /v1/mls/key-packages': opts.putKp ?? (() => ({ ok: true })),
+      'GET /v1/groups/inbox': () => ({ messages: [] }),
+      'GET /v1/groups': () => ({ groups: [{ id: GID }], invites: [], requests: [] }),
+      [`GET /v1/groups/${GID}`]: r,
+      [`POST /v1/groups/${GID}/rejoin`]: () => ({ ok: true }),
+    });
+    const out = sink();
+    out.s.known.push(GID);
+    let backup = opts.backup ?? null;
+    const e = new GroupEngine({
+      core: core.call, api: server.api,
+      failure: (x) => (x instanceof ApiErr ? { status: x.status, code: x.code } : null),
+      kv: { get: async () => opts.saved ?? null, set: async () => {} },
+      backup: { get: async () => backup, set: async (v) => { backup = v; } },
+      me: ME, sink: out.api, now: () => now,
+    });
+    const rejoins = () => server.calls.filter((c) => c.path.endsWith('/rejoin')).length;
+    return { e, core, out, rejoins, tick: (ms: number) => { now += ms; }, backup: () => backup };
+  }
+
+  it('a group this phone has no state for is rejoined, after two checks a minute apart', async () => {
+    const t = rig(() => roster({ epoch: 3 }));
+    await t.e.start();
+    await t.e.sync();
+    expect(t.rejoins()).toBe(0); // could be a welcome on its way
+    t.tick(30_000); await t.e.sync();
+    expect(t.rejoins()).toBe(0);
+    t.tick(31_000); await t.e.sync();
+    expect(t.rejoins()).toBe(1);
+    expect(t.out.s.events.some(([, txt]) => txt.includes('asked to be added back'))).toBe(true);
+    t.tick(120_000); await t.e.sync();
+    expect(t.rejoins()).toBe(1); // once per session
+  });
+
+  it('not added yet is not loss: nothing to rejoin', async () => {
+    const t = rig(() => roster({ epoch: 3, members: [{ username: 'alice', role: 'admin', joined_at: 1, devices: [{ id: ME.deviceId, in_group: false, has_key_packages: true }] }] }));
+    await t.e.start();
+    for (let i = 0; i < 3; i++) { await t.e.sync(); t.tick(61_000); }
+    expect(t.rejoins()).toBe(0);
+  });
+
+  it('a phone stuck behind drops its copy of the group and rejoins; catching up in time cancels it', async () => {
+    let epoch = 3;
+    const t = rig(() => roster({ epoch }));
+    await t.e.start();
+    t.core.groups.set(gidB64(GID), { epoch: 1, members: [identityOf(ME.username, ME.deviceId)] });
+    await t.e.sync();
+    t.tick(30_000);
+    // It catches up (a commit arrived): no longer behind, the clock resets.
+    t.core.groups.get(gidB64(GID))!.epoch = 3;
+    await t.e.sync();
+    epoch = 5;
+    t.tick(40_000); await t.e.sync();
+    t.tick(40_000); await t.e.sync();
+    expect(t.rejoins()).toBe(0); // first seen behind only 40 s ago
+    t.tick(30_000); await t.e.sync();
+    expect(t.rejoins()).toBe(1);
+    expect(t.core.groups.has(gidB64(GID))).toBe(false);
+  });
+
+  it('an unreadable saved state falls back to the backup, keeping the device key', async () => {
+    const good = new TextEncoder().encode(JSON.stringify({ identity: identityOf(ME.username, ME.deviceId), groups: { [gidB64(GID)]: { epoch: 2, members: [identityOf(ME.username, ME.deviceId)] } } }));
+    const t = rig(() => roster(), { saved: new TextEncoder().encode('not json'), backup: new Uint8Array(fromB64url(b64url(good))) });
+    // The fake core reads state as base64url JSON: the garbage one throws on load.
+    await t.e.start();
+    expect(t.core.log.filter((x) => x === 'load').length).toBe(2);
+    expect(await t.core.call('identity')).toEqual({ identity: identityOf(ME.username, ME.deviceId) });
+    // The backup's state (device key and groups) is what's loaded, not a fresh start.
+    expect(t.core.epoch(GID)).toBe(2);
+  });
+
+  it('a lost device key is said plainly, once, and doesn’t stop the engine', async () => {
+    const t = rig(() => roster(), { kpCount: 0, putKp: () => { throw new ApiErr(409, 'signature_key_changed'); } });
+    await t.e.start();
+    await t.e.sync();
+    const notes = t.out.s.events.filter(([, txt]) => txt.includes('link this phone again'));
+    expect(notes.length).toBe(1);
   });
 });
