@@ -231,7 +231,7 @@ function ConnectionSheet({ p, close, onChange }: { p: Profile; close: () => void
       <View style={{ padding: 14, borderRadius: radius.m, backgroundColor: t.surfaceAlt, gap: 4 }}>
         <T v="label" muted>SKY ID</T>
         <T v="mono" selectable>{p.sky_id}</T>
-        <T v="small" muted>Compare it in person to be sure you found the right account, not a lookalike name. It stays the same if they restore on a new phone, so it can’t show that. SKY warns you in the chat when their security key changes; safety numbers come in Phase 4.</T>
+        <T v="small" muted>Compare it in person to be sure you found the right account, not a lookalike name. It stays the same if they restore on a new phone, so it can’t show that. SKY warns you in the chat when their security key changes, and checks it against SKY’s public key log. To be sure no one is in the middle, compare safety numbers in the chat’s ••• menu.</T>
       </View>
       {p.bio ? <T>{p.bio}</T> : null}
       {!confirm ? <Button label={`Message @${p.username}`} icon="send" full onPress={message} /> : null}

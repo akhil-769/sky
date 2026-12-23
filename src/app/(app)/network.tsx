@@ -73,7 +73,7 @@ export default function NetworkProtection() {
       <T v="small" muted>• Fails closed: if the proxy stops, SKY stops connecting instead of going around it.</T>
       <T v="small" muted>• Name lookups go through the proxy too (SOCKS), and encryption stays end to end to SKY, with certificate pinning.</T>
       <T v="small" muted>• It doesn’t hide your account: SKY still knows it’s you, and when you’re online. A custom proxy’s operator sees that you connect to SKY.</T>
-      <T v="small" muted>• Messages arrive more slowly over Tor, and push notifications (Phase 8) may be delayed.</T>
+      <T v="small" muted>• Messages arrive more slowly over Tor. Push notifications don’t go through Tor: they come through Google Play services, which sees only that a push arrived.</T>
       <T v="small" muted>• It isn’t anonymity. Nothing is.</T>
     </Screen>
   );

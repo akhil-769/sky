@@ -136,7 +136,7 @@ export default function LockSettings() {
         if (r === 'not_empty') sheet.show({ title: 'Not yet', kind: 'notice', body: 'Move your locked chats back to the inbox and empty the Vault first, so nothing is lost by accident.' });
         else router.back();
       }} />
-      <T v="small" muted style={{ marginTop: 18 }}>Honest limits: this protects against someone using your phone. It isn’t protection against forensic tools with full access to the phone: a 6-digit PIN can be guessed offline with enough effort. Notifications for locked chats come with push (Phase 8) and will never show a preview.</T>
+      <T v="small" muted style={{ marginTop: 18 }}>Honest limits: this protects against someone using your phone. It isn’t protection against forensic tools with full access to the phone: a 6-digit PIN can be guessed offline with enough effort. Notifications never show message text, and a VIBE from someone in a locked chat says only “Someone”.</T>
     </Screen>
   );
 }
