@@ -111,6 +111,18 @@ jobs:
           "$aapt" dump permissions "$APK" | tee perms-release.txt
           grep -q DETECT_SCREEN_CAPTURE perms-release.txt # sanity: the list was read
           ! grep -E "$deny" perms-release.txt
+      # The Android build leaves too little disk for the MobSF image (about 6 GB).
+      # Remove toolchains this job doesn't use and Gradle's intermediates; the APK
+      # and the R8 mapping under android/app/build/outputs stay.
+      - name: Free disk for MobSF
+        run: |
+          df -h / | tail -1
+          (cd android && ./gradlew --stop) || true
+          rm -rf android/app/build/intermediates android/app/build/tmp android/app/build/generated android/build
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/swift /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium
+          docker image prune -af > /dev/null
+          df -h / | tail -1
       - name: MobSF static analysis
         run: |
           docker run -d --name mobsf -p 8000:8000 -e MOBSF_API_KEY=ci-only-local-key \
