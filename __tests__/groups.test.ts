@@ -39,12 +39,18 @@ function fakeCore() {
       case 'discard': if (g) delete g.pending; return {};
       case 'encrypt': if (!g) throw new MlsError('unknown_group'); return { message: enc({ app: true, g: a.group_id, e: g.epoch, pt: a.plaintext }) };
       case 'forget': groups.delete(a.group_id as string); return { ok: true };
+      case 'key_package_info': {
+        // Test packages look like `pkg-<device>` (Bob's) or `pkg-<user>:<device>`.
+        const raw = String(a.key_package).replace(/^pkg-/, '');
+        const [user, dev] = raw.includes(':') ? raw.split(':') : ['bob', raw];
+        return { identity: identityOf(user!, dev!), signature_key: `key-${dev}` };
+      }
       case 'join': { const w = dec(a.welcome as string); groups.set(w.g as string, { epoch: w.e as number, members: w.m as string[] }); return { group_id: w.g, epoch: w.e, members: w.m }; }
       case 'process': {
         const m = dec(a.message as string);
         const gg = groups.get(m.g as string);
         if (!gg) throw new MlsError('unknown_group');
-        if (m.kind === 'commit') { gg.epoch += 1; return { kind: 'commit', added: m.added ?? [], removed: m.removed ?? [], members: m.members ?? gg.members, self_removed: !!m.self }; }
+        if (m.kind === 'commit') { gg.epoch += 1; return { kind: 'commit', added: m.added ?? [], added_keys: m.added_keys ?? [], removed: m.removed ?? [], members: m.members ?? gg.members, self_removed: !!m.self }; }
         if (m.garbage) throw new MlsError('invalid');
         return { kind: 'app', sender: m.sender, plaintext: m.pt };
       }
@@ -91,7 +97,8 @@ function sink() {
   return { s, api };
 }
 
-function engine(routes: Record<string, Route>, core = fakeCore()) {
+type DeviceAnswer = 'logged' | 'unlogged' | 'pending' | 'unknown';
+function engine(routes: Record<string, Route>, core = fakeCore(), devices?: (u: string, keys: string[]) => Promise<DeviceAnswer>) {
   const server = fakeServer({
     'GET /v1/mls/key-packages/count': () => ({ one_time: 30, last_resort: true }),
     ...routes,
@@ -106,6 +113,7 @@ function engine(routes: Record<string, Route>, core = fakeCore()) {
     kv: { get: async () => saved, set: async (v) => { saved = v; kvLog.push(`saved@${server.calls.length}`); } },
     me: ME,
     sink: out.api,
+    ...(devices ? { devices } : {}),
   });
   return { e, core, server, out, kvLog };
 }
@@ -424,3 +432,90 @@ describe('group chats in the store', () => {
     expect(get().messages[cid]!.filter((m) => m.kind === 'event')).toHaveLength(1);
   });
 });
+
+describe('GroupEngine and key transparency for device keys (ADR-030)', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  const setup = (answer: (u: string, keys: string[]) => DeviceAnswer, pkg: (d: string) => string = (d) => `pkg-${d}`) => {
+    const core = fakeCore();
+    const posted: unknown[] = [];
+    const asked: [string, string[]][] = [];
+    const r = roster({
+      members: [
+        { username: 'alice', role: 'admin', joined_at: 1, devices: [{ id: ME.deviceId, in_group: true, has_key_packages: true }] },
+        { username: 'bob', role: 'member', joined_at: 2, devices: [{ id: BOB_DEV, in_group: false, has_key_packages: true }] },
+      ],
+    });
+    const t = engine({
+      'GET /v1/groups/inbox': () => ({ messages: [] }),
+      'GET /v1/groups': () => ({ groups: [{ id: GID }], invites: [], requests: [] }),
+      [`GET /v1/groups/${GID}`]: () => r,
+      [`POST /v1/groups/${GID}/commit`]: (b) => { posted.push(b); return { epoch: posted.length }; },
+      [`POST /v1/groups/${GID}/key-packages`]: (b) => ({ packages: (b as { devices: string[] }).devices.map((d) => ({ device: d, username: 'bob', package: pkg(d) })) }),
+      [`POST /v1/groups/${GID}/messages`]: () => ({ id: 'x' }),
+    }, core, async (u, keys) => { asked.push([u, keys]); return answer(u, keys); });
+    return { ...t, posted, asked };
+  };
+  const run = async (t: ReturnType<typeof setup>) => {
+    await t.e.start();
+    await t.core.call('create', { group_id: gidB64(GID) });
+    await t.e.sync();
+  };
+
+  it('adds a device only when its key is logged, or when this phone cannot check', async () => {
+    for (const answer of ['logged', 'unknown'] as const) {
+      const t = setup(() => answer);
+      await run(t);
+      expect(t.asked).toEqual([['bob', [`key-${BOB_DEV}`]]]);
+      expect(t.posted).toEqual([{ epoch: 0, commit: 'C-add', welcome: 'W', adds: [BOB_DEV] }]);
+    }
+  });
+
+  it('refuses an unlogged device with a warning, once; waits on a pending one', async () => {
+    const t = setup(() => 'unlogged');
+    await run(t);
+    expect(t.posted).toEqual([]);
+    expect(t.out.s.events.map(([, x]) => x)).toEqual(['SKY didn’t add a device of @bob: its key isn’t in SKY’s public key log.']);
+    await t.e.sync();
+    expect(t.out.s.events).toHaveLength(1);
+    const p = setup(() => 'pending');
+    await run(p);
+    expect(p.posted).toEqual([]);
+    expect(p.out.s.events).toEqual([]);
+  });
+
+  it('skips a key package that belongs to someone else than the server says', async () => {
+    const t = setup(() => 'logged', (d) => `pkg-mallory:${d}`);
+    await run(t);
+    expect(t.asked).toEqual([]);
+    expect(t.posted).toEqual([]);
+  });
+
+  it('checks devices someone else added and warns about an unlogged one', async () => {
+    const core = fakeCore();
+    const ghost = identityOf('bob', BOB_DEV);
+    let inbox: unknown[] = [{
+      id: 'c1', group: GID, kind: 'commit', epoch: 0, sent_at: 1, expires_at: 2,
+      body: enc({ kind: 'commit', g: gidB64(GID), added: [ghost], added_keys: [{ identity: ghost, signature_key: 'GHOSTKEY' }] }),
+    }];
+    const asked: [string, string[]][] = [];
+    const { e, out } = engine({
+      'GET /v1/groups/inbox': () => { const m = inbox; inbox = []; return { messages: m }; },
+      'POST /v1/groups/ack': () => ({}),
+      'GET /v1/groups': () => ({ groups: [{ id: GID }], invites: [], requests: [] }),
+      [`GET /v1/groups/${GID}`]: () => roster({ epoch: 1, members: [
+        { username: 'alice', role: 'admin', joined_at: 1, devices: [{ id: ME.deviceId, in_group: true, has_key_packages: true }] },
+        { username: 'bob', role: 'member', joined_at: 2, devices: [{ id: BOB_DEV, in_group: true, has_key_packages: true }] },
+      ] }),
+    }, core, async (u, keys) => { asked.push([u, keys]); return 'unlogged'; });
+    await e.start();
+    await core.call('create', { group_id: gidB64(GID) });
+    out.s.known = [GID];
+    await e.sync();
+    for (let i = 0; i < 5; i++) await tick();
+    expect(asked[0]).toEqual(['bob', ['GHOSTKEY']]);
+    expect(out.s.events.map(([, x]) => x).filter((x) => x.includes('public key log'))).toEqual([
+      'Warning: a device of @bob in this group has a key that isn’t in SKY’s public key log. Someone may be listening in. If you can’t check with them, leave the group.',
+    ]);
+  });
+});
+

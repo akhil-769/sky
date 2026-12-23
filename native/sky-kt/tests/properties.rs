@@ -17,7 +17,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
     #[test]
-    fn entries_decode_or_refuse(raw in proptest::collection::vec(any::<u8>(), 0..80)) {
+    fn entries_decode_or_refuse(raw in proptest::collection::vec(any::<u8>(), 0..140)) {
         if let Some(e) = Entry::decode(&raw) {
             // Anything accepted is canonical: it encodes back to the same bytes.
             prop_assert_eq!(e.encode(), raw);

@@ -408,6 +408,7 @@ pub async fn logout(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Valu
     let mut tx = db::begin_system(&st.db).await?;
     revoke_session(&mut tx, me.session, "logout").await?;
     let mut sessions = super::devices::revoke_device(&mut tx, me.device, "signed_out").await?;
+    crate::kt::enqueue_devices(&mut tx, me.account).await?;
     tx.commit().await?;
     sessions.push(me.session);
     st.hub.drop_sessions(&sessions);
@@ -579,6 +580,8 @@ pub async fn recover(
         })?;
     let (_, tokens) = auth::open_session(&mut tx, account, device).await?;
     let frame = super::devices::record_event(&mut tx, account, "recovered", None).await?;
+    // The lost devices' MLS keys leave the public log (ADR-030).
+    crate::kt::enqueue_devices(&mut tx, account).await?;
     tx.commit().await?;
     st.hub.drop_sessions(&sessions);
     super::devices::announce(&st, account, &frame);

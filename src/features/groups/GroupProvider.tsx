@@ -21,7 +21,7 @@ import { groupChatId, peerId, useActions, useRawAppState } from '@/state/store';
 import type { State } from '@/state/types';
 import type { Message } from '@/features/messaging/types';
 import type { Wire } from '@/features/messaging/protocol';
-import { messageBodyOf } from '@/features/messaging/MessengerProvider';
+import { messageBodyOf, useMessenger } from '@/features/messaging/MessengerProvider';
 import { GroupEngine, type GroupInvite, type GroupSink, type Role, type Roster } from './engine';
 import { nativeMls } from './mlsCore';
 import { onGroupFrame, setGroupSender, viewingChat } from './groupBus';
@@ -71,6 +71,11 @@ export function GroupProvider({ children }: { children: React.ReactNode }) {
   useLayoutEffect(() => { stateRef.current = state; }, [state]);
   const sessionRef = useRef(session);
   useLayoutEffect(() => { sessionRef.current = session; }, [session]);
+  // Key transparency for MLS device keys lives in the messenger's KT instance (ADR-030).
+  const msgr = useMessenger();
+  const ktDevicesRef = useRef(msgr.ktDevices);
+  const ktSetKeyRef = useRef(msgr.ktSetMyDeviceKey);
+  useLayoutEffect(() => { ktDevicesRef.current = msgr.ktDevices; ktSetKeyRef.current = msgr.ktSetMyDeviceKey; }, [msgr.ktDevices, msgr.ktSetMyDeviceKey]);
   const engine = useRef<GroupEngine | null>(null);
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const available = groupAvailable();
@@ -139,6 +144,7 @@ export function GroupProvider({ children }: { children: React.ReactNode }) {
       },
       me: { username: acct.username, deviceId: acct.deviceId },
       sink,
+      devices: (u, keys) => ktDevicesRef.current(u, keys),
     });
     engine.current = e;
     setGroupSender((chatId, wire, trackId) => {
@@ -149,7 +155,14 @@ export function GroupProvider({ children }: { children: React.ReactNode }) {
       if (f.type === 'group_event') e.syncGroup(f.group).catch(() => {});
       else scheduleSync();
     });
-    e.start().then(() => { if (alive) { setReady(true); scheduleSync(); } }).catch(() => {});
+    e.start().then(async () => {
+      if (!alive) return;
+      setReady(true);
+      scheduleSync();
+      // My own MLS device key must be in the public log (ADR-030).
+      const me = await core('identity').catch(() => null);
+      if (alive && typeof me?.signature_key === 'string') ktSetKeyRef.current(me.signature_key);
+    }).catch(() => {});
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active') scheduleSync(); });
     return () => { alive = false; sub.remove(); setGroupSender(null); onGroupFrame(null); engine.current = null; };
   }, [signedIn, available, sink, scheduleSync]);

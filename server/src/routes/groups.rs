@@ -345,7 +345,8 @@ pub async fn put_key_packages(
         .map(|p| check(p))
         .collect::<ApiResult<_>>()?;
     let last = req.last_resort.as_deref().map(&mut check).transpose()?;
-    if pinned.is_none() {
+    let newly_pinned = pinned.is_none();
+    if newly_pinned {
         sqlx::query("UPDATE devices SET mls_signature_key = $2 WHERE id = $1")
             .bind(me.device)
             .bind(&sig)
@@ -380,6 +381,10 @@ pub async fn put_key_packages(
             .bind(p)
             .execute(&mut *tx)
             .await?;
+    }
+    if newly_pinned {
+        // The new device's MLS key goes into the public log (ADR-030).
+        crate::kt::enqueue_devices(&mut tx, me.account).await?;
     }
     tx.commit().await?;
     Ok(Json(json!({ "stored": one_time.len().min(room) })))

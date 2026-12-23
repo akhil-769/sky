@@ -50,7 +50,7 @@ malware; a recipient photographing the screen; global passive adversaries agains
 | Push / Remote Vibe | Spoofed Vibe → server-sent only, consent table | — | — | Content in push → wake-up only payloads | **Vibe spam** → mutual consent, cooldown, flood limits | Bypass DND → never; OS-respecting channels |
 | Chat lock / Vault / decoy | — | Lockout tampering → state in keystore-protected storage | — | Decoy revealing real data → separate keys; documented limit vs forensics | Wipe-on-failure misuse → off by default | PIN brute force → Argon2id + escalating delays |
 | Multi-device / transfer | Rogue device link → primary approval + contact notice | Transfer tampering → authenticated encryption + verification code | Device list | History leak → not copied by default | — | Revoked device access → immediate session revocation |
-| Key transparency | Split-view attacks → existing KT design with gossip/auditing | Log rewrite → append-only proofs | Public log | — | — | — |
+| Key transparency | Split-view attacks → gossip between contacts (ADR-028) and public auditing; ghost devices → device keys logged (ADR-030) | Log rewrite → append-only proofs | Public log | — | — | — |
 | Account lifecycle | Takeover via recovery → Registration Lock + rate limits + alerts | — | Security alerts to all devices | Deletion leaks reason → "deleted" only | — | — |
 | Client hardening | Repackaged app → Play Integrity / App Attest as risk signals | OTA tampering → signed updates or OTA disabled | — | Backups, logs, caches, clipboard → allowBackup=false, no sensitive logs, clipboard auto-clear | — | Deep-link injection → strict validation |
 
@@ -204,7 +204,7 @@ check for receipts and typing, and the Close Circle check for "active".
 |---|---|
 | The server reads group messages or the group's name | MLS (OpenMLS, ADR-023); the name and description travel inside the group. Link previews are sealed with a key that is only in the link. |
 | A removed member or a revoked device keeps reading | Queued messages deleted and delivery stopped in the same transaction; the next commit changes the keys. Any member online commits a pending removal. |
-| The server, or a malicious member, adds a hidden reader ("ghost member") | Delivery is limited to roster accounts. Clients check every commit's adds against the roster and warn in the chat. The server can still lie about the roster itself: key transparency (Phase 10) logs 1:1 identity keys, not rosters, so this stays a tracked gap. |
+| The server, or a malicious member, adds a hidden reader ("ghost member") | Delivery is limited to roster accounts. Clients check every commit's adds against the roster and warn in the chat. Since Phase 12 every device key must be in the public log (ADR-030), so the server can't invent devices; it could still add a real account to the roster, which members see. |
 | Someone else's device joins with a stolen key package or welcome | Key packages are bound to the uploading device and its pinned signature key; the core checks identities and suites; a welcome only opens for its intended key package (tested). |
 | Spam groups and invite floods | Invites from strangers off by default; blocks; group blocks; 10 groups an hour, 30 a day; link expiry, use limits and revocation; optional admin approval. |
 | Abuse in a group goes unreported | Report group, with only the messages the reporter picks; leave and block in one step. |
@@ -255,6 +255,7 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 | An inactive account is deleted without warning | One encrypted reminder push 7 days before, at most once per deadline |
 | The encrypted database ends up in iCloud or Finder backups | Excluded from backup when it opens (iOS); Android already has `allowBackup=false` |
 | Root, jailbreak or hooking tools read SKY's data while unlocked | Heuristic checks, shown as a warning on the privacy dashboard; never blocks (ADR-027) |
+| The server gives someone an extra device to read their groups | MLS device keys logged under `mls:<username>`; devices are added only if logged, others' adds are checked and flagged, the owner's app checks its own key and shows the logged count (ADR-030) |
 | Memory-safety bugs in parsers and decoders | cargo-fuzz with ASan on every core op, the image re-encoders, MLS inspectors and KT verification, in CI |
 
 ## 6. Known gaps (tracked)
@@ -281,8 +282,11 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 - **Group senders aren't sealed:** the server knows who posts to which group and when.
 - **Group crash desync:** a crash between posting a commit and saving state can leave a
   device behind; it has to leave and rejoin.
-- **Ghost members:** clients warn, but the roster itself is the server's word. Key
-  transparency (Phase 10) covers 1:1 identity keys, not group rosters or MLS device keys.
+- **Ghost members, narrowed** (ADR-030): MLS device keys are now in the public log, so
+  the server can't give an account an extra device that reads its groups without that
+  key being logged (where the owner sees the count) and checked by every member. The
+  roster itself is still the server's word: it could add a real account to a group;
+  members see the member list and MLS adds that aren't on it are flagged.
 - **Key transparency gossip is between contacts only** (ADR-028): contacts swap signed
   heads once a day inside encrypted messages, so a fork is caught when two people who
   talk to each other were shown different logs, or when the server rolls one of them

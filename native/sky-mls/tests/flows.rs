@@ -282,3 +282,41 @@ fn the_c_abi_round_trips() {
         assert!(sky_mls::sky_mls_call(std::ptr::null(), args.as_ptr()).is_null());
     }
 }
+
+#[test]
+fn signature_keys_are_reported_for_key_transparency_checks() {
+    let mut alice = device("alice", 1);
+    let mut bob = device("bob", 2);
+    let mut carol = device("carol", 3);
+    group(&mut alice, &mut [&mut bob]);
+
+    // A key package's owner and key, as the app checks them before adding (ADR-030).
+    let carol_kp = kp(&mut carol);
+    let info = ok(alice.call("key_package_info", &json!({ "key_package": carol_kp })));
+    let (who, key) = inspect_key_package(&unb64(&carol_kp)).unwrap();
+    assert_eq!(s(&info, "identity"), who);
+    assert_eq!(unb64(&s(&info, "signature_key")), key);
+    assert_eq!(key.len(), 32);
+    assert_eq!(
+        alice.call("key_package_info", &json!({ "key_package": b64("junk") }))["error"],
+        "bad_key_package"
+    );
+
+    // A commit that adds carol tells bob her identity and the same key.
+    let add = ok(alice.call("add", &json!({ "group_id": GID, "key_packages": [carol_kp] })));
+    ok(alice.call("confirm", &json!({ "group_id": GID })));
+    let c = ok(read(&mut bob, &s(&add, "commit")));
+    assert_eq!(
+        c["added_keys"],
+        json!([{ "identity": who, "signature_key": s(&info, "signature_key") }])
+    );
+
+    // Every member's key is in the summary.
+    let m = ok(bob.call("members", &json!({ "group_id": GID })));
+    let keys = m["member_keys"].as_array().unwrap();
+    assert_eq!(keys.len(), 3);
+    assert!(
+        keys.iter()
+            .any(|k| k["identity"] == json!(who) && k["signature_key"] == info["signature_key"])
+    );
+}

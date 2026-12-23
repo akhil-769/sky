@@ -120,6 +120,8 @@ fn small() -> Router<Shared> {
         .route("/v1/kt/keys", get(kt::keys))
         .route("/v1/kt/lookup/{username}", get(kt::lookup))
         .route("/v1/kt/history", get(kt::history))
+        .route("/v1/kt/lookup/{username}/devices", get(kt::lookup_devices))
+        .route("/v1/kt/history/devices", get(kt::history_devices))
         .route("/v1/kt/heads", get(kt::heads))
         .route("/v1/kt/audit", get(kt::audit))
         .route("/v1/messages/ack", post(messaging::ack))

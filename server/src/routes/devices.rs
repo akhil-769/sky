@@ -429,6 +429,7 @@ pub async fn revoke(
     };
     let sessions = revoke_device(&mut tx, target, "revoked_by_device").await?;
     let frame = record_event(&mut tx, me.account, "device_revoked", name.as_deref()).await?;
+    crate::kt::enqueue_devices(&mut tx, me.account).await?;
     tx.commit().await?;
     st.hub.drop_sessions(&sessions);
     announce(&st, me.account, &frame);

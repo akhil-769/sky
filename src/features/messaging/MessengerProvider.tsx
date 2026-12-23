@@ -58,7 +58,7 @@ import { isVibePattern } from '@/features/push/pushPayload';
 import type { Stashed } from '@/features/lock/sealedSpace';
 import type { PreparedPhoto } from '@/features/media/photo';
 import { SealedSender, pinnedTrustRoot } from './sealedSender';
-import { KeyTransparency, pinnedKtKeys, type ContactKt, type KtAlert, type KtAnswer, type SelfKt } from '@/features/kt/transparency';
+import { KeyTransparency, pinnedKtKeys, type ContactKt, type DeviceCheck, type KtAlert, type KtAnswer, type SelfDevices, type SelfKt } from '@/features/kt/transparency';
 import { nativeMls } from '@/features/groups/mlsCore';
 import { emitGroupFrame, sendToGroup, setViewingChat } from '@/features/groups/groupBus';
 import { SentLog, remainingTtl } from './sentLog';
@@ -128,7 +128,11 @@ export type Messenger = {
   /** Approve the new device whose link QR was scanned (hands over keys and chats). */
   linkDevice: (qr: string) => Promise<{ history: 'full' | 'trimmed' | 'none' }>;
   /** Key transparency (ADR-024): my own entry in the public key log, and its alerts. */
-  kt: { self: SelfKt; alerts: KtAlert[]; acknowledge: (i: number) => void; checkSelf: () => void };
+  kt: { self: SelfKt; selfDevices: SelfDevices | null; alerts: KtAlert[]; acknowledge: (i: number) => void; checkSelf: () => void };
+  /** Are these MLS device keys of @username in the public key log? (ADR-030) */
+  ktDevices: (username: string, keys: string[]) => Promise<DeviceCheck>;
+  /** This phone's MLS device key (from the group engine): checked with my own entry. */
+  ktSetMyDeviceKey: (myKey: string) => void;
   /** Check someone's key against the public key log. */
   ktContact: (username: string) => Promise<ContactKt>;
 };
@@ -149,6 +153,8 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const [e2ee, setE2ee] = useState<E2eeState>(() => (e2eeAvailable() ? 'starting' : 'unavailable'));
   const [securityAlerts, setSecurityAlerts] = useState<SecurityAlert[]>([]);
   const [ktSelf, setKtSelf] = useState<SelfKt>({ state: 'unknown' });
+  const [ktSelfDevices, setKtSelfDevices] = useState<SelfDevices | null>(null);
+  const myDeviceKey = useRef<string | null>(null);
   const [ktAlerts, setKtAlerts] = useState<KtAlert[]>([]);
   const ktRef = useRef<KeyTransparency | null>(null);
   const ktChecked = useRef(new Map<string, number>());
@@ -215,6 +221,8 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
             keys: () => sessionRef.current.call('GET', '/v1/kt/keys'),
             lookup: (u) => sessionRef.current.call<KtAnswer>('GET', `/v1/kt/lookup/${encodeURIComponent(u)}`),
             history: () => sessionRef.current.call<KtAnswer>('GET', '/v1/kt/history'),
+            devices: (u) => sessionRef.current.call<KtAnswer>('GET', `/v1/kt/lookup/${encodeURIComponent(u)}/devices`),
+            deviceHistory: () => sessionRef.current.call<KtAnswer>('GET', '/v1/kt/history/devices'),
           }, core ? (op, args) => core(op, args) : null, m.kv, pinnedKtKeys(), __DEV__, me);
           kt.onAlerts = (list) => setKtAlerts([...list]);
           ktRef.current = kt;
@@ -830,6 +838,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     const mine = m.localIdentityKey();
     if (!kt || !mine) return;
     setKtSelf(await kt.checkSelf(b64url(mine)));
+    if (myDeviceKey.current) setKtSelfDevices(await kt.checkSelfDevices(myDeviceKey.current));
   }, [getSignal]);
 
   // My own entry now and every 6 hours; contacts not checked in the last day, a few at a time.
@@ -852,8 +861,17 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   const ktAcknowledge = useCallback((i: number) => { ktRef.current?.acknowledge(i).catch(() => {}); }, []);
   const kt = useMemo(() => ({
-    self: ktSelf, alerts: ktAlerts, acknowledge: ktAcknowledge, checkSelf: () => { ktCheckSelf().catch(() => {}); },
-  }), [ktSelf, ktAlerts, ktAcknowledge, ktCheckSelf]);
+    self: ktSelf, selfDevices: ktSelfDevices, alerts: ktAlerts, acknowledge: ktAcknowledge, checkSelf: () => { ktCheckSelf().catch(() => {}); },
+  }), [ktSelf, ktSelfDevices, ktAlerts, ktAcknowledge, ktCheckSelf]);
+  const ktDevices = useCallback(async (username: string, keys: string[]): Promise<DeviceCheck> => {
+    await getSignal().catch(() => null); // the KT instance is made with the Signal store
+    return ktRef.current ? ktRef.current.checkDevices(username, keys) : 'unknown';
+  }, [getSignal]);
+  const ktSetMyDeviceKey = useCallback((myKey: string) => {
+    if (myDeviceKey.current === myKey) return;
+    myDeviceKey.current = myKey;
+    ktCheckSelf().catch(() => {});
+  }, [ktCheckSelf]);
 
   const safety = useCallback(async (username: string): Promise<SafetyInfo | null> => {
     const m = await getSignal();
@@ -899,8 +917,8 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<Messenger>(() => ({
     status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, sendFile, loadFile, reportScreenshot, savePrefs, setDuo,
-    setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice, kt, ktContact,
-  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, sendFile, loadFile, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice, kt, ktContact]);
+    setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice, kt, ktContact, ktDevices, ktSetMyDeviceKey,
+  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, sendFile, loadFile, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice, kt, ktContact, ktDevices, ktSetMyDeviceKey]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

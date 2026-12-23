@@ -1,6 +1,7 @@
 //! Key transparency (ADR-024): an Auditable Key Directory (Meta's AKD) over Postgres.
 //!
-//! - Label: the username. Value: `sky_kt::Entry`, the account's Signal identity key or a
+//! - Labels: the username, and `mls:<username>` for its MLS device keys (ADR-030).
+//!   Value: `sky_kt::Entry`, the account's Signal identity key, its device keys, or a
 //!   tombstone. Queued in `kt_pending` by the request that changes it, in its own
 //!   transaction; published in batches by `publish_pending` (one epoch per batch).
 //! - Each epoch's root hash is signed (Ed25519, `sky_kt::head_message`) and kept in
@@ -396,6 +397,19 @@ async fn backfill(db: &PgPool) -> Result<u64, KtError> {
     .execute(&mut *tx)
     .await?
     .rows_affected();
+    // Accounts with MLS device keys but no `mls:` entry yet (ADR-030).
+    let missing: Vec<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT a.id FROM accounts a JOIN devices d ON d.account_id = a.id
+          WHERE d.revoked_at IS NULL AND d.mls_signature_key IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM kt_values v WHERE v.label = convert_to('mls:' || a.username, 'UTF8'))
+            AND NOT EXISTS (SELECT 1 FROM kt_pending p WHERE p.label = convert_to('mls:' || a.username, 'UTF8'))",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for account in &missing {
+        enqueue_devices(&mut tx, *account).await?;
+    }
+    let n = n + missing.len() as u64;
     tx.commit().await?;
     if n > 0 {
         tracing::info!(
@@ -425,6 +439,35 @@ async fn check_keys(db: &PgPool, signing: &[u8; 32], vrf: &[u8; 32]) -> Result<(
         ));
     }
     Ok(())
+}
+
+/// Queues the account's current MLS device keys under `mls:<username>` (ADR-030):
+/// every live device that has registered one. Call last: it elevates the transaction.
+pub async fn enqueue_devices(tx: &mut Tx, account: uuid::Uuid) -> Result<(), sqlx::Error> {
+    db::elevate(tx).await?;
+    let username: Option<String> =
+        sqlx::query_scalar("SELECT username FROM accounts WHERE id = $1")
+            .bind(account)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let Some(username) = username else {
+        return Ok(()); // deleted in this transaction: the caller queues the tombstone
+    };
+    let keys: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT mls_signature_key FROM devices
+          WHERE account_id = $1 AND revoked_at IS NULL AND mls_signature_key IS NOT NULL",
+    )
+    .bind(account)
+    .fetch_all(&mut **tx)
+    .await?;
+    let keys: Vec<[u8; 32]> = keys.into_iter().filter_map(|k| k.try_into().ok()).collect();
+    enqueue(tx, &sky_kt::mls_label(&username), &Entry::MlsDevices(keys)).await
+}
+
+/// Queues tombstones for both of a deleted account's labels.
+pub async fn enqueue_deleted(tx: &mut Tx, username: &str) -> Result<(), sqlx::Error> {
+    enqueue(tx, username, &Entry::Deleted).await?;
+    enqueue(tx, &sky_kt::mls_label(username), &Entry::Deleted).await
 }
 
 /// Queues `entry` for `username` in the caller's transaction (elevates it: call last).

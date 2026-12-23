@@ -28,6 +28,7 @@ const OPS: &[&str] = &[
     "kt_lookup",
     "kt_history",
     "kt_head",
+    "key_package_info",
 ];
 
 const IDENTITY: &str = "sky:fuzzer:00000000-0000-4000-8000-000000000001";

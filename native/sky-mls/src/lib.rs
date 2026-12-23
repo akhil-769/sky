@@ -241,6 +241,14 @@ fn webp_to_gif(raw: &[u8]) -> R<(u16, u16, u32, Vec<u8>)> {
     Ok((w16, h16, frames, out))
 }
 
+/// Who a key package belongs to and its signature key, after checking its signature:
+/// the app checks the key against key transparency before adding the device (ADR-030).
+fn key_package_info(a: &Value) -> R<Value> {
+    let raw = arg_bytes(a, "key_package")?;
+    let (identity, key) = inspect_key_package(&raw).ok_or(Error("bad_key_package"))?;
+    Ok(json!({ "identity": identity, "signature_key": b64(&key) }))
+}
+
 /// A signed head on its own, as a contact gossips it (Phase 12): checks the server's
 /// signature only, so a contact can't forge one to raise a false alarm.
 fn kt_head(a: &Value) -> R<Value> {
@@ -274,6 +282,7 @@ fn kt_verify(a: &Value, history: bool) -> R<Value> {
         let entry = match &v.entry {
             sky_kt::Entry::Identity(k) => json!({ "kind": "identity", "key": b64(k) }),
             sky_kt::Entry::Deleted => json!({ "kind": "deleted" }),
+            sky_kt::Entry::MlsDevices(keys) => json!({ "kind": "mls_devices", "keys": keys.iter().map(|k| b64(k)).collect::<Vec<_>>() }),
         };
         json!({ "version": v.version, "epoch": v.epoch, "entry": entry })
     };
@@ -375,6 +384,7 @@ impl Core {
             "kt_lookup" => kt_verify(a, false),
             "kt_history" => kt_verify(a, true),
             "kt_head" => kt_head(a),
+            "key_package_info" => key_package_info(a),
             _ => Err(Error("unknown_op")),
         }
     }
@@ -513,7 +523,12 @@ impl Core {
 
     fn summary(g: &MlsGroup) -> Value {
         let members: Vec<String> = g.members().map(|m| identity_of(&m.credential)).collect();
-        json!({ "group_id": b64(g.group_id().as_slice()), "epoch": g.epoch().as_u64(), "members": members })
+        // Each device's signature key, to check against key transparency (ADR-030).
+        let keys: Vec<Value> = g
+            .members()
+            .map(|m| json!({ "identity": identity_of(&m.credential), "signature_key": b64(&m.signature_key) }))
+            .collect();
+        json!({ "group_id": b64(g.group_id().as_slice()), "epoch": g.epoch().as_u64(), "members": members, "member_keys": keys })
     }
 
     fn create(&mut self, a: &Value) -> R<Value> {
@@ -690,6 +705,13 @@ impl Core {
                     .add_proposals()
                     .map(|p| identity_of(p.add_proposal().key_package().leaf_node().credential()))
                     .collect();
+                let added_keys: Vec<Value> = staged
+                    .add_proposals()
+                    .map(|p| {
+                        let leaf = p.add_proposal().key_package().leaf_node();
+                        json!({ "identity": identity_of(leaf.credential()), "signature_key": b64(leaf.signature_key().as_slice()) })
+                    })
+                    .collect();
                 let removed_leaves: Vec<LeafNodeIndex> = staged.remove_proposals().map(|p| p.remove_proposal().removed()).collect();
                 let removed: Vec<String> = g
                     .members()
@@ -702,6 +724,7 @@ impl Core {
                 out["kind"] = json!("commit");
                 out["sender"] = json!(sender);
                 out["added"] = json!(added);
+                out["added_keys"] = json!(added_keys);
                 out["removed"] = json!(removed);
                 out["self_removed"] = json!(self_removed);
                 Ok(out)

@@ -12,6 +12,10 @@
  *   any member removes leaves that are no longer entitled (left, removed, revoked);
  *   admins add the devices of people on the roster, members add their own new devices.
  *   Anyone MLS adds who isn't on the roster is shown as a warning in the chat.
+ * - Device keys and key transparency (ADR-030): a device is added only if its MLS
+ *   signature key is in the public key log for its account; devices others add, and
+ *   everyone already there when I join, are checked too, with a warning in the chat for
+ *   any that aren't logged. If this phone can't check (no pins, offline), it goes on.
  * - Everything a member sends is validated (decodeWire) and only chat kinds are
  *   accepted. Name changes and timers only count from admins. Editing and deleting are
  *   limited to the sender's own messages by the store.
@@ -67,12 +71,16 @@ export type Deps = {
   kv: { get(): Promise<Uint8Array | null>; set(v: Uint8Array): Promise<void> };
   me: { username: string; deviceId: string };
   sink: GroupSink;
+  /** Key transparency for MLS device keys (ADR-030). Absent: nothing is checked. */
+  devices?: (username: string, keys: string[]) => Promise<'logged' | 'unlogged' | 'pending' | 'unknown'>;
 };
 
 /** Chat kinds a member may send inside a group. */
 const GROUP_KINDS = new Set<Wire['t']>(['msg', 'react', 'vote', 'edit', 'delete', 'timer', 'gmeta']);
 const KEY_PACKAGES_LOW = 10;
 const KEY_PACKAGES_BATCH = 25;
+/** When to look again at a device key that wasn't published yet. */
+export const DEVICE_RECHECK_MS = 60_000;
 
 export const gidB64 = (gid: string) => b64url(uuidBytes(gid));
 
@@ -95,6 +103,8 @@ export class GroupEngine {
   private roles = new Map<string, Map<string, Role>>();
   /** People MLS added, to check against the roster once it's fetched. */
   private toVerify = new Map<string, Set<string>>();
+  /** Unlogged devices already warned about, per group (`gid|identity`). */
+  private warnedDevices = new Set<string>();
   private ready = false;
 
   constructor(private d: Deps) {}
@@ -234,13 +244,77 @@ export class GroupEngine {
       .flatMap((m) => m.devices.filter((d) => !d.in_group && d.has_key_packages && d.id !== this.me.deviceId).map((d) => d.id));
     if (!want.length) return;
     const claimed = await this.d.api<{ packages: { device: string; username: string; package: string }[] }>('POST', `/v1/groups/${gid}/key-packages`, { devices: want });
-    if (!claimed.packages.length) return;
+    const packages = await this.loggedOnly(gid, claimed.packages);
+    if (!packages.length) return;
     const added = await this.commit(gid, r.epoch, () => this.d.core('add', {
-      group_id: gidB64(gid), key_packages: claimed.packages.map((p) => p.package),
-    }), { adds: claimed.packages.map((p) => p.device) });
+      group_id: gidB64(gid), key_packages: packages.map((p) => p.package),
+    }), { adds: packages.map((p) => p.device) });
     // New members learn the group's name from an admin, inside MLS.
     const meta = this.d.sink.currentMeta(gid);
     if (added && admin && meta) await this.sendNow(gid, { v: 1, t: 'gmeta', name: meta.name, ...(meta.desc ? { desc: meta.desc } : {}) });
+  }
+
+  /**
+   * Key packages whose device key is in the public log (ADR-030). Unlogged ones are left
+   * out with a warning; pending ones wait for the next sync; if this phone can't check,
+   * they all go ahead as before.
+   */
+  private async loggedOnly<T extends { username: string; package: string }>(gid: string, list: T[]): Promise<T[]> {
+    if (!this.d.devices || !list.length) return list;
+    const out: T[] = [];
+    for (const p of list) {
+      let info: { identity?: string; signature_key?: string };
+      try {
+        info = await this.d.core('key_package_info', { key_package: p.package }) as typeof info;
+      } catch {
+        continue; // not a valid key package: the core would refuse it anyway
+      }
+      const who = info.identity ? parseIdentity(info.identity) : null;
+      if (!who || who.username !== p.username || !info.signature_key) continue; // someone else's package
+      const r = await this.d.devices(p.username, [info.signature_key]).catch(() => 'unknown' as const);
+      if (r === 'logged' || r === 'unknown') out.push(p);
+      else if (r === 'unlogged') this.warnDevice(gid, p.username, info.identity!, 'not added');
+    }
+    return out;
+  }
+
+  private warnDevice(gid: string, username: string, identity: string, what: 'not added' | 'added') {
+    const k = `${gid}|${identity}`;
+    if (this.warnedDevices.has(k)) return;
+    this.warnedDevices.add(k);
+    const who = username === this.me.username ? 'one of your own devices' : `a device of @${username}`;
+    this.d.sink.event(gid, what === 'not added'
+      ? `SKY didn’t add ${who}: its key isn’t in SKY’s public key log.`
+      : `Warning: ${who} in this group has a key that isn’t in SKY’s public key log. Someone may be listening in. If you can’t check with them, leave the group.`);
+  }
+
+  /**
+   * Devices that are already in the group (someone else added them, or they were there
+   * when I joined): checked in the background, warned about if unlogged. A device that
+   * just registered may be pending; it's checked again after the grace period.
+   */
+  private checkMembers(gid: string, keys: unknown, attempt = 0) {
+    if (!this.d.devices || !Array.isArray(keys)) return;
+    const byUser = new Map<string, { identity: string; key: string }[]>();
+    for (const k of keys as { identity?: unknown; signature_key?: unknown }[]) {
+      if (typeof k?.identity !== 'string' || typeof k.signature_key !== 'string') continue;
+      const who = parseIdentity(k.identity);
+      if (!who || k.identity === identityOf(this.me.username, this.me.deviceId)) continue;
+      byUser.set(who.username, [...(byUser.get(who.username) ?? []), { identity: k.identity, key: k.signature_key }]);
+    }
+    const retry: { identity: string; signature_key: string }[] = [];
+    void (async () => {
+      for (const [username, list] of byUser) {
+        const r = await this.d.devices!(username, list.map((x) => x.key)).catch(() => 'unknown' as const);
+        if (r === 'pending') retry.push(...list.map((x) => ({ identity: x.identity, signature_key: x.key })));
+        if (r !== 'unlogged') continue;
+        // Find which device(s): ask one at a time (the set is cached for a minute).
+        for (const x of list) {
+          if ((await this.d.devices!(username, [x.key]).catch(() => 'unknown')) === 'unlogged') this.warnDevice(gid, username, x.identity, 'added');
+        }
+      }
+      if (retry.length && attempt < 3) setTimeout(() => this.checkMembers(gid, retry, attempt + 1), DEVICE_RECHECK_MS);
+    })();
   }
 
   /** Post one commit; confirm it if the server took it, discard it if not. */
@@ -288,6 +362,7 @@ export class GroupEngine {
         this.d.sink.upsert(gid, null);
         this.d.sink.event(gid, 'You joined. Messages sent before you joined can’t be read on this phone.');
         this.noteAdds(gid, r.members as string[]);
+        this.checkMembers(gid, r.member_keys);
         return;
       }
       const r = await this.d.core('process', { message: m.body });
@@ -323,6 +398,7 @@ export class GroupEngine {
     for (const u of added) this.d.sink.event(gid, u === this.me.username ? 'Your new device joined this group.' : `@${u} joined.`);
     for (const u of removed) if (!stillThere.has(u)) this.d.sink.event(gid, `@${u} left or was removed. They can’t read new messages.`);
     this.noteAdds(gid, r.added as string[]);
+    this.checkMembers(gid, r.added_keys);
   }
 
   private noteAdds(gid: string, ids: string[] | undefined) {

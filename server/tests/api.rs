@@ -5024,6 +5024,118 @@ async fn key_changes_and_deletion_stay_in_the_log() {
 }
 
 #[tokio::test]
+async fn mls_device_keys_are_logged_and_follow_linking_removal_and_deletion() {
+    let srv = server().await;
+    let keys = kt_keys(&srv).await;
+    let (a, b) = pair_bare(&srv).await;
+    let a2 = link_device(&srv, &a, "Tablet").await;
+    let c = register(&srv, "kd").await;
+    let mls = sky_kt::mls_label(&a.name);
+    let mut alice = mls_user(&srv, a).await;
+    let mut tablet = mls_user(&srv, a2).await;
+    let key_of = |m: &mut Mls| -> [u8; 32] {
+        let v = m.op("identity", json!({}));
+        unb64(v["signature_key"].as_str().unwrap())
+            .try_into()
+            .unwrap()
+    };
+    let (k1, k2) = (key_of(&mut alice), key_of(&mut tablet));
+    kt_publish(&srv, &[&mls]).await;
+    let path = format!("/v1/kt/lookup/{}/devices", alice.u.name);
+    let devices_seen_by = |u: &User| {
+        let path = path.clone();
+        let access = u.access.clone();
+        let srv = &srv;
+        let keys = keys.clone();
+        let mls = mls.clone();
+        async move {
+            let (s, v) = srv.get(&path, &access).await;
+            if s != 200 {
+                return Err(s);
+            }
+            Ok(sky_kt::verify_lookup(
+                &keys,
+                &kt_head(&v["head"]),
+                &mls,
+                &unb64(v["proof"].as_str().unwrap()),
+            )
+            .unwrap()
+            .entry)
+        }
+    };
+
+    // A connection sees both of Alice's devices, verified against the signed head.
+    assert_eq!(
+        devices_seen_by(&b).await,
+        Ok(sky_kt::Entry::MlsDevices(vec![k1.min(k2), k1.max(k2)]))
+    );
+    // A stranger can't; someone in a group with her can.
+    assert_eq!(devices_seen_by(&c).await, Err(StatusCode::NOT_FOUND));
+    let g = make_group(&srv, &mut alice, json!({})).await;
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    sqlx::query("INSERT INTO group_members (group_id, account_id) SELECT $1::uuid, id FROM accounts WHERE username = $2")
+        .bind(uuid::Uuid::parse_str(&g).unwrap())
+        .bind(&c.name)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(devices_seen_by(&c).await.is_ok());
+
+    // Removing the tablet takes its key out of the log.
+    let (cid, nonce) = srv.challenge("revoke").await;
+    let sig = b64(&alice
+        .u
+        .key
+        .sign(&msg(&["revoke", &nonce, &tablet.u.device]))
+        .to_bytes());
+    let (s, v) = srv
+        .call(
+            "DELETE",
+            &format!("/v1/devices/{}", tablet.u.device),
+            Some(&alice.u.access),
+            Some(json!({ "challenge_id": cid, "signature": sig })),
+        )
+        .await;
+    assert_eq!(s, 200, "{v}");
+    kt_publish(&srv, &[&mls]).await;
+    assert_eq!(
+        devices_seen_by(&b).await,
+        Ok(sky_kt::Entry::MlsDevices(vec![k1]))
+    );
+
+    // Alice sees every version of her own device set.
+    let (s, v) = srv.get("/v1/kt/history/devices", &alice.u.access).await;
+    assert_eq!(s, 200, "{v}");
+    let h = sky_kt::verify_history(
+        &keys,
+        &kt_head(&v["head"]),
+        &mls,
+        &unb64(v["proof"].as_str().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(h[0].entry, sky_kt::Entry::MlsDevices(vec![k1]));
+    assert!(h.len() >= 2, "linking and removal are both versions: {h:?}");
+
+    // Deleting the account leaves a tombstone under both labels.
+    assert_eq!(delete_account(&srv, &alice.u).await, 200);
+    kt_publish(&srv, &[&mls, &alice.u.name]).await;
+    let kt = srv.state.kt().await.unwrap();
+    let (head, proof) = kt.lookup(&mls).await.unwrap();
+    let head = sky_kt::Head {
+        epoch: head.epoch,
+        root: head.root,
+        signature: head.signature,
+    };
+    assert_eq!(
+        sky_kt::verify_lookup(&keys, &head, &mls, &proof)
+            .unwrap()
+            .entry,
+        sky_kt::Entry::Deleted
+    );
+}
+
+#[tokio::test]
 async fn anyone_can_audit_that_the_log_only_grows() {
     let srv = server().await;
     let keys = kt_keys(&srv).await;

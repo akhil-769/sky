@@ -47,6 +47,7 @@ async fn the_core_verifies_lookups_and_histories_and_refuses_lies() {
         ("alice", Entry::Identity(key(1))),
         ("alice", Entry::Identity(key(2))),
         ("bob", Entry::Deleted),
+        ("mls:alice", Entry::MlsDevices(vec![[3u8; 32], [4u8; 32]])),
     ] {
         dir.publish(vec![(label(u), akd::AkdValue(e.encode()))]).await.unwrap();
     }
@@ -61,7 +62,7 @@ async fn the_core_verifies_lookups_and_histories_and_refuses_lies() {
     assert_eq!(v["entry"], json!({ "kind": "identity", "key": b64(&key(2)) }), "{v}");
     assert_eq!(
         (v["version"].as_u64(), v["epoch"].as_u64(), v["head_epoch"].as_u64()),
-        (Some(2), Some(2), Some(3))
+        (Some(2), Some(2), Some(4))
     );
 
     let (p, h) = dir.key_history(&label("alice"), HistoryParams::Complete).await.unwrap();
@@ -80,10 +81,17 @@ async fn the_core_verifies_lookups_and_histories_and_refuses_lies() {
         "deleted"
     );
 
+    // Alice's MLS device keys (ADR-030).
+    let (p, h) = dir.lookup(label("mls:alice")).await.unwrap();
+    assert_eq!(
+        core.call("kt_lookup", &args(head(h), "mls:alice", sky_kt::encode_lookup(&p)))["entry"],
+        json!({ "kind": "mls_devices", "keys": [b64(&[3u8; 32]), b64(&[4u8; 32])] })
+    );
+
     // A head alone (gossiped by a contact): the signature is all that's checked.
     let sk = json!(b64(signer.verifying_key().as_bytes()));
     let hv = a["head"].clone();
-    assert_eq!(core.call("kt_head", &json!({ "signing_key": sk, "head": hv }))["epoch"], 3);
+    assert_eq!(core.call("kt_head", &json!({ "signing_key": sk, "head": hv }))["epoch"], 4);
     let mut other_root = hv.clone();
     other_root["root"] = json!(b64(&[9u8; 32]));
     assert_eq!(

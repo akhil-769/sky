@@ -2,8 +2,9 @@
 //!
 //! The directory is Meta's Auditable Key Directory (AKD), with WhatsApp's production
 //! configuration. This crate adds no cryptography of its own. It only fixes:
-//! - the label (the username) and the value (the account's Signal identity key, or a
-//!   tombstone once the account is deleted);
+//! - the labels and values: under the username, the account's Signal identity key; under
+//!   `mls:<username>`, the MLS signature keys of its devices (Phase 12, ADR-030); a
+//!   tombstone under both once the account is deleted;
 //! - the signed epoch head: the server signs `(epoch, root hash)` with its Ed25519
 //!   key, so a phone that is shown two different roots for one epoch holds proof;
 //! - the wire encoding of proofs (AKD's own protobuf messages);
@@ -22,6 +23,12 @@ pub use akd_core::{AkdLabel as Label, AkdValue as Value};
 const TAG: &[u8] = b"SKY-KT1";
 const IDENTITY: u8 = 0;
 const DELETED: u8 = 1;
+const MLS_DEVICES: u8 = 2;
+/// Most MLS device keys one entry may hold (accounts have up to 5 devices).
+pub const MAX_MLS_DEVICES: usize = 16;
+/// Prefix of the label holding an account's MLS device keys. Usernames can't contain
+/// ':', so these labels never collide with a username.
+pub const MLS_PREFIX: &str = "mls:";
 /// libsignal identity keys: a type byte (0x05) and 32 bytes.
 pub const IDENTITY_LEN: usize = 33;
 /// Largest proof the phone will try to parse.
@@ -34,6 +41,9 @@ pub enum Entry {
     Identity([u8; IDENTITY_LEN]),
     /// The account was deleted.
     Deleted,
+    /// The MLS signature keys (Ed25519) of the account's current devices, sorted
+    /// ascending with no repeats (one canonical encoding per set).
+    MlsDevices(Vec<[u8; 32]>),
 }
 
 impl Entry {
@@ -45,6 +55,16 @@ impl Entry {
                 v.extend_from_slice(k);
             }
             Entry::Deleted => v.push(DELETED),
+            Entry::MlsDevices(keys) => {
+                let mut keys = keys.clone();
+                keys.sort_unstable();
+                keys.dedup();
+                v.push(MLS_DEVICES);
+                v.push(keys.len().min(MAX_MLS_DEVICES) as u8);
+                for k in keys.iter().take(MAX_MLS_DEVICES) {
+                    v.extend_from_slice(k);
+                }
+            }
         }
         v
     }
@@ -54,14 +74,44 @@ impl Entry {
         match rest.split_first()? {
             (&IDENTITY, k) if k.len() == IDENTITY_LEN && k[0] == 0x05 => Some(Entry::Identity(k.try_into().ok()?)),
             (&DELETED, []) => Some(Entry::Deleted),
+            (&MLS_DEVICES, rest) => {
+                let (&n, keys) = rest.split_first()?;
+                let n = usize::from(n);
+                if n > MAX_MLS_DEVICES || keys.len() != n * 32 {
+                    return None;
+                }
+                let (chunks, rest) = keys.as_chunks::<32>();
+                if !rest.is_empty() {
+                    return None;
+                }
+                let keys: Vec<[u8; 32]> = chunks.to_vec();
+                // Only the canonical form: strictly ascending.
+                keys.windows(2).all(|w| w[0] < w[1]).then_some(Entry::MlsDevices(keys))
+            }
             _ => None,
         }
     }
 }
 
-/// The directory label for a username (usernames never change in SKY).
+/// The directory label for a username (usernames never change in SKY), or for
+/// `mls:<username>`.
 pub fn label(username: &str) -> AkdLabel {
     AkdLabel::from(username)
+}
+
+/// The label holding `username`'s MLS device keys.
+pub fn mls_label(username: &str) -> String {
+    format!("{MLS_PREFIX}{username}")
+}
+
+/// Which entries a label may hold: identity keys under a username, device keys under
+/// `mls:`, tombstones under both. Anything else is refused as `bad_value`.
+fn fits(label: &str, e: &Entry) -> bool {
+    match e {
+        Entry::Deleted => true,
+        Entry::Identity(_) => !label.starts_with(MLS_PREFIX),
+        Entry::MlsDevices(_) => label.starts_with(MLS_PREFIX),
+    }
 }
 
 /// The bytes the server signs for an epoch head.
@@ -125,8 +175,8 @@ pub struct Version {
     pub entry: Entry,
 }
 
-fn entry(v: &AkdValue) -> Result<Entry, Error> {
-    Entry::decode(&v.0).ok_or(Error::BadValue)
+fn entry(label: &str, v: &AkdValue) -> Result<Entry, Error> {
+    Entry::decode(&v.0).filter(|e| fits(label, e)).ok_or(Error::BadValue)
 }
 
 pub fn encode_lookup(p: &LookupProof) -> Vec<u8> {
@@ -169,7 +219,7 @@ pub fn verify_lookup(keys: &Keys, head: &Head, username: &str, proof: &[u8]) -> 
     Ok(Version {
         version: r.version,
         epoch: r.epoch,
-        entry: entry(&r.value)?,
+        entry: entry(username, &r.value)?,
     })
 }
 
@@ -187,7 +237,7 @@ pub fn verify_history(keys: &Keys, head: &Head, username: &str, proof: &[u8]) ->
             Ok(Version {
                 version: r.version,
                 epoch: r.epoch,
-                entry: entry(&r.value)?,
+                entry: entry(username, &r.value)?,
             })
         })
         .collect()

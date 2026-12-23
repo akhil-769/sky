@@ -393,7 +393,7 @@ pub async fn sweep(db: &PgPool) -> Result<(), sqlx::Error> {
     .fetch_all(&mut *tx)
     .await?;
     for username in &gone {
-        kt::enqueue(&mut tx, username, &kt::Entry::Deleted).await?;
+        kt::enqueue_deleted(&mut tx, username).await?;
     }
     sqlx::query("DELETE FROM challenges WHERE expires_at < now() - interval '1 hour'")
         .execute(&mut *tx)

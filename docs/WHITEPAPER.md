@@ -83,16 +83,23 @@ deletes envelopes when they're delivered or expire. Phones delete expired messag
 an expired message is never transferred to a new device.
 
 ## 5. Key transparency
-(ADR-024)
+(ADR-024, ADR-028, ADR-030)
 - **What is logged.** Every username's identity key goes into an AKD directory, and
-  each epoch's root is signed with Ed25519.
+  so does the set of MLS signature keys of the account's devices (under
+  `mls:<username>`). Each epoch's root is signed with Ed25519.
 - **What the app checks.**
   - The key it uses for a contact is the one in the log, with a lookup proof.
   - Its own key's full history (self-monitoring), so it notices a key it didn't publish.
   - The signing and VRF public keys are pinned in the app.
-- **Limits.** There is no gossip between clients yet. A server showing different people
-  different logs is caught only by a client that saw a conflicting head, or by an
-  auditor.
+  - Groups: a device is added only if its MLS key is logged for its account; devices
+    others add, and everyone present at join, are checked, with a warning in the chat
+    if one isn't. Its own device key must be logged, and it shows how many are.
+  - Gossip: contacts swap signed heads inside encrypted messages once a day. Two signed
+    roots for one epoch are proof of a split view, kept as evidence.
+- **Limits.** Someone with no contacts, or whose contacts all see the same fork,
+  depends on outside auditors. Rosters themselves aren't logged: the log stops the
+  server adding devices people don't have, not adding a real person to a group (every
+  member sees who is on the member list, and MLS adds that aren't are flagged).
 
 ## 6. Media
 - **Sending.** Photos are re-encoded on the phone and EXIF/GPS is stripped.

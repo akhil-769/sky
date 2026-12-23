@@ -11,6 +11,9 @@
  * - my own entry: every version since I first saw myself in the log is my key, so a
  *   substitution is caught even if the server reverts it later;
  * - my account must appear in the log (within an hour of trying);
+ * - MLS device keys (Phase 12, ADR-030): under `mls:<username>` the log holds each
+ *   account's group-encryption device keys. A device is added to a group only if its key
+ *   is logged, a device someone else added is checked too, and my own key must be there;
  * - gossip (Phase 12): contacts swap their latest signed head inside end-to-end
  *   encrypted messages. Two server-signed heads for one epoch with different roots
  *   prove the server showed two people different logs (a split view), whoever spots it;
@@ -32,14 +35,35 @@ export type KtApi = {
   keys(): Promise<{ signing_key: string; vrf_key: string }>;
   lookup(username: string): Promise<KtAnswer>;
   history(): Promise<KtAnswer>;
+  /** `username`'s MLS device keys (`mls:<username>`). */
+  devices(username: string): Promise<KtAnswer>;
+  /** Every version of my own MLS device keys. */
+  deviceHistory(): Promise<KtAnswer>;
 };
-export type KtEntry = { kind: 'identity'; key: string } | { kind: 'deleted' };
+export type KtEntry = { kind: 'identity'; key: string } | { kind: 'deleted' } | { kind: 'mls_devices'; keys: string[] };
+/** The label holding `username`'s MLS device keys (usernames never contain ':'). */
+export const mlsLabel = (username: string) => `mls:${username}`;
+
+/**
+ * Whether group-encryption device keys are in the public log:
+ * - `logged`: every key given is in the account's logged set;
+ * - `unlogged`: at least one isn't (an alert was raised): don't trust that device;
+ * - `pending`: not published yet (a device that just registered), check again soon;
+ * - `unknown`: can't check here (no pins, no core, offline, or a failed proof that
+ *   raised its own alert).
+ */
+export type DeviceCheck = 'logged' | 'unlogged' | 'pending' | 'unknown';
+export type SelfDevices =
+  | { state: 'verified'; logged: number; epoch: number }
+  | { state: 'pending' }
+  | { state: 'alert'; reason: KtAlertKind }
+  | { state: 'unavailable'; why: 'no_pins' | 'no_core' | 'offline' };
 type Version = { version: number; epoch: number; entry: KtEntry };
 /** The native core's verifier (rejects with an error whose `code` is the core's code). */
 export type KtVerify = (op: 'kt_lookup' | 'kt_history' | 'kt_head', args: Record<string, unknown>) => Promise<Record<string, unknown>>;
 export type KtKv = { getKv(k: string): Promise<Uint8Array | null>; setKv(k: string, v: Uint8Array): Promise<void> };
 
-export type KtAlertKind = 'self_key' | 'self_missing' | 'rollback' | 'split' | 'bad_proof' | 'keys_changed';
+export type KtAlertKind = 'self_key' | 'self_missing' | 'rollback' | 'split' | 'bad_proof' | 'keys_changed' | 'device_unlogged' | 'self_device';
 export type KtAlert = { kind: KtAlertKind; at: number; detail: string; acknowledged?: boolean };
 
 export type ContactKt =
@@ -73,6 +97,10 @@ type Saved = {
   alerts: KtAlert[];
   /** Two signed heads for one epoch, kept as evidence. */
   evidence: KtHead[];
+  /** When I first looked for my own device key and it wasn't logged (ms). */
+  selfDeviceMissingSince?: number | null;
+  /** When a contact's device key was first missing from their logged set (ms). */
+  pendingDevices?: Record<string, number>;
   /** The newest signed head seen (from the server or a contact), for gossip. */
   head: KtHead | null;
   /** Recent signed heads by epoch, to compare a contact's older heads against. */
@@ -97,6 +125,8 @@ export function parseHead(x: unknown): KtHead | null {
 
 const KEY = 'kt/v1';
 export const SELF_MISSING_AFTER_MS = 3_600_000;
+/** How long a device key may be missing from the log before it counts as unlogged. */
+export const DEVICE_GRACE_MS = 120_000;
 const MAX_ALERTS = 50;
 
 const fresh = (): Saved => ({ epoch: 0, root: null, served: null, selfFrom: null, selfMissingSince: null, contacts: {}, alerts: [], evidence: [], head: null, heads: {} });
@@ -110,6 +140,7 @@ export class KtFailure extends Error {
 export class KeyTransparency {
   private saved: Saved | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private deviceCache = new Map<string, { at: number; keys: Set<string> }>();
   /** Called whenever the alert list changes. */
   onAlerts: ((alerts: KtAlert[]) => void) | null = null;
 
@@ -259,6 +290,7 @@ export class KeyTransparency {
   }
 
   private async run(op: 'kt_lookup' | 'kt_history', s: Saved, ans: KtAnswer, username: string, keys: { signing: string; vrf: string }) {
+    // `username` is the label: a username, or `mls:<username>` for device keys.
     if (!this.verify) throw new KtFailure('bad_proof');
     try {
       return await this.verify(op, { signing_key: keys.signing, vrf_key: keys.vrf, head: ans.head, username, proof: ans.proof });
@@ -296,6 +328,7 @@ export class KeyTransparency {
         }
         s.contacts[username] = { epoch: r.epoch, version: r.version };
         if (r.entry.kind === 'deleted') return { state: 'deleted' };
+        if (r.entry.kind !== 'identity') throw new KtFailure('bad_proof'); // the core refuses this already
         if (inUse && r.entry.key !== inUse) return { state: 'changed', epoch: r.epoch, version: r.version };
         return { state: 'verified', epoch: r.epoch, version: r.version };
       } catch (e) {
@@ -353,6 +386,110 @@ export class KeyTransparency {
         }
         if (bad.length) return { state: 'alert', reason: 'self_key' };
         return { state: 'verified', epoch: ans.head.epoch, versions: versions.length };
+      } catch (e) {
+        if (e instanceof KtFailure) return { state: 'alert', reason: e.reason };
+        return { state: 'unavailable', why: 'offline' };
+      } finally {
+        await this.save();
+      }
+    });
+  }
+
+  /**
+   * Are these MLS device keys (base64url) of @username in the public log? Called before
+   * adding a device to a group, and for devices others added. A verified set is reused
+   * for a minute, so one commit adding several devices costs one lookup.
+   */
+  checkDevices(username: string, deviceKeys: string[]): Promise<DeviceCheck> {
+    return this.serial(async () => {
+      if (!deviceKeys.length) return 'logged';
+      if (!this.verify) return 'unknown';
+      const s = await this.state();
+      // The verified set: from the last minute's cache, else from a fresh lookup.
+      const fetchSet = async (): Promise<Set<string> | DeviceCheck> => {
+        const keys = await this.keys(s);
+        if (keys === 'no_pins') return 'unknown';
+        let ans: KtAnswer;
+        try {
+          ans = await this.api.devices(username);
+        } catch {
+          return 'unknown';
+        }
+        if (!ans.head || !ans.proof) return 'pending';
+        const r = (await this.run('kt_lookup', s, ans, mlsLabel(username), keys)) as unknown as Version;
+        this.observe(s, ans.head);
+        const set = new Set(r.entry.kind === 'mls_devices' ? r.entry.keys : []);
+        this.deviceCache.set(username, { at: this.now(), keys: set });
+        return set;
+      };
+      try {
+        const cached = this.deviceCache.get(username);
+        let set: Set<string> | DeviceCheck = cached && this.now() - cached.at < 60_000 ? cached.keys : await fetchSet();
+        // A cached set may predate a device that just registered: look once more.
+        if (set === cached?.keys && deviceKeys.some((k) => !cached.keys.has(k))) set = await fetchSet();
+        if (typeof set === 'string') return set;
+        if (deviceKeys.every((k) => (set as Set<string>).has(k))) {
+          if (s.pendingDevices?.[username] !== undefined) delete s.pendingDevices[username];
+          return 'logged';
+        }
+        if (s.pendingDevices?.[username] === undefined) {
+          // First miss: a new device's key is published within about 10 s. Wait once.
+          s.pendingDevices = { ...(s.pendingDevices ?? {}), [username]: this.now() };
+          return 'pending';
+        }
+        if (this.now() - s.pendingDevices[username]! < DEVICE_GRACE_MS) return 'pending';
+        this.alert(s, 'device_unlogged', `A group-encryption device of @${username} isn’t in SKY’s public key log, so SKY didn’t trust it.`);
+        return 'unlogged';
+      } catch {
+        return 'unknown'; // a failed proof or contradiction raised its own alert
+      } finally {
+        await this.save();
+      }
+    });
+  }
+
+  /**
+   * My own MLS device key (base64url) must be in my logged device set (within the hour,
+   * like my identity key). Also reports how many device keys the log holds for me, so I
+   * can compare it with my linked devices.
+   */
+  checkSelfDevices(mine: string): Promise<SelfDevices> {
+    return this.serial(async () => {
+      if (!this.verify) return { state: 'unavailable', why: 'no_core' };
+      const s = await this.state();
+      try {
+        const keys = await this.keys(s);
+        if (keys === 'no_pins') return { state: 'unavailable', why: 'no_pins' };
+        let ans: KtAnswer;
+        try {
+          ans = await this.api.deviceHistory();
+        } catch {
+          return { state: 'unavailable', why: 'offline' };
+        }
+        const missingSince = () => {
+          s.selfDeviceMissingSince ??= this.now();
+          return this.now() - s.selfDeviceMissingSince > SELF_MISSING_AFTER_MS;
+        };
+        if (!ans.head || !ans.proof) {
+          if (!ans.pending && missingSince()) {
+            this.alert(s, 'self_device', 'This phone’s group-encryption key still isn’t in the public key log.');
+            return { state: 'alert', reason: 'self_device' };
+          }
+          return { state: 'pending' };
+        }
+        const r = (await this.run('kt_history', s, ans, mlsLabel(this.me), keys)) as unknown as { versions: Version[] };
+        this.observe(s, ans.head);
+        const latest = r.versions[0]?.entry;
+        const set = latest?.kind === 'mls_devices' ? latest.keys : [];
+        if (!set.includes(mine)) {
+          if (!ans.pending && missingSince()) {
+            this.alert(s, 'self_device', 'This phone’s group-encryption key isn’t in your logged devices. Check your linked devices.');
+            return { state: 'alert', reason: 'self_device' };
+          }
+          return { state: 'pending' };
+        }
+        s.selfDeviceMissingSince = null;
+        return { state: 'verified', logged: set.length, epoch: ans.head.epoch };
       } catch (e) {
         if (e instanceof KtFailure) return { state: 'alert', reason: e.reason };
         return { state: 'unavailable', why: 'offline' };

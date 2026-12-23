@@ -71,8 +71,10 @@ after 1 day.
 A one-time encrypted hand-over between your devices; deleted after 10 minutes.
 
 ### Key transparency (`kt_*`)
-The public AKD directory: for each username, a commitment to its identity key, plus
-signed epoch roots. Identity keys are public by design. Labels are VRF outputs, so the
+The public AKD directory: for each username, a commitment to its identity key and to
+the set of its devices' MLS signature keys (ADR-030), plus signed epoch roots. Device
+keys are public keys; the log reveals how many devices an account has used for groups
+over time to someone who can look it up (yourself, connections and group co-members). Identity keys are public by design. Labels are VRF outputs, so the
 directory doesn't list usernames to someone walking it. Kept for the life of the
 service: history is what lets you audit it. When an account is deleted, its entry
 stops being updated; it can't be erased without breaking the proofs (documented in

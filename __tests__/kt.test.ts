@@ -1,4 +1,4 @@
-import { KeyTransparency, parseHead, pinnedKtKeys, SELF_MISSING_AFTER_MS, type KtAnswer, type KtVerify } from '@/features/kt/transparency';
+import { DEVICE_GRACE_MS, KeyTransparency, parseHead, pinnedKtKeys, SELF_MISSING_AFTER_MS, type KtAnswer, type KtVerify } from '@/features/kt/transparency';
 
 // The native verifier is tested in Rust against a real AKD directory (native/sky-kt,
 // native/sky-mls/tests/kt.rs). Here a fake stands in: a "proof" is the JSON the core
@@ -24,6 +24,16 @@ const lookup = (epoch: number, version: number, key: string | null, root?: strin
   proof: JSON.stringify({ version, epoch: epoch - 1, entry: key ? { kind: 'identity', key } : { kind: 'deleted' } }),
   pending: false,
 });
+const devices = (epoch: number, keys: string[] | null, root?: string): KtAnswer => ({
+  head: head(epoch, root),
+  proof: JSON.stringify({ version: 1, epoch: epoch - 1, entry: keys ? { kind: 'mls_devices', keys } : { kind: 'deleted' } }),
+  pending: false,
+});
+const deviceHistory = (epoch: number, sets: string[][]): KtAnswer => ({
+  head: head(epoch),
+  proof: JSON.stringify({ versions: sets.map((keys, i) => ({ version: sets.length - i, epoch: epoch - 1 - i, entry: { kind: 'mls_devices', keys } })) }),
+  pending: false,
+});
 const history = (epoch: number, keys: [number, string][], root?: string): KtAnswer => ({
   head: head(epoch, root),
   proof: JSON.stringify({ versions: keys.map(([e, k], i) => ({ version: keys.length - i, epoch: e, entry: { kind: 'identity', key: k } })) }),
@@ -33,11 +43,16 @@ const history = (epoch: number, keys: [number, string][], root?: string): KtAnsw
 function setup(opts: { pinned?: typeof PIN | null; dev?: boolean; verify?: KtVerify | null } = {}) {
   const store = new Map<string, Uint8Array>();
   const kv = { getKv: async (k: string) => store.get(k) ?? null, setKv: async (k: string, v: Uint8Array) => { store.set(k, v); } };
-  const answers = { lookup: new Map<string, KtAnswer>(), history: null as KtAnswer | null, keys: { signing_key: 'A'.repeat(43), vrf_key: 'B'.repeat(43) } };
+  const answers = {
+    lookup: new Map<string, KtAnswer>(), history: null as KtAnswer | null, keys: { signing_key: 'A'.repeat(43), vrf_key: 'B'.repeat(43) },
+    devices: new Map<string, KtAnswer>(), deviceHistory: null as KtAnswer | null, deviceLookups: 0,
+  };
   const api = {
     keys: async () => answers.keys,
     lookup: async (u: string) => answers.lookup.get(u) ?? { head: null, proof: null, pending: true },
     history: async () => answers.history ?? { head: null, proof: null, pending: false },
+    devices: async (u: string) => { answers.deviceLookups++; return answers.devices.get(u) ?? { head: null, proof: null, pending: true }; },
+    deviceHistory: async () => answers.deviceHistory ?? { head: null, proof: null, pending: false },
   };
   let t = 1_000_000;
   const clock = { now: () => t, advance: (ms: number) => { t += ms; } };
@@ -178,6 +193,67 @@ describe('key transparency on the phone', () => {
       expect(await kt.alerts()).toEqual([]);
       expect(await setup({ verify: null }).kt.gossip('bob', head(9))).toBe('ignored');
       expect(await setup({ pinned: null, dev: false }).kt.gossip('bob', head(9))).toBe('ignored');
+    });
+  });
+
+  describe('MLS device keys in the log (ADR-030)', () => {
+    it('a logged device passes; a set is reused for a minute, so a commit adding several costs one lookup', async () => {
+      const { kt, answers } = setup();
+      answers.devices.set('bob', devices(5, ['D1', 'D2']));
+      expect(await kt.checkDevices('bob', ['D1'])).toBe('logged');
+      expect(await kt.checkDevices('bob', ['D1', 'D2'])).toBe('logged');
+      expect(answers.deviceLookups).toBe(1);
+      expect(await kt.checkDevices('bob', [])).toBe('logged');
+      expect(await kt.alerts()).toEqual([]);
+    });
+
+    it('an unlogged device gets a grace period (a just-registered key), then counts as unlogged with an alert', async () => {
+      const { kt, answers, clock } = setup();
+      answers.devices.set('bob', devices(5, ['D1']));
+      expect(await kt.checkDevices('bob', ['GHOST'])).toBe('pending');
+      clock.advance(DEVICE_GRACE_MS + 1);
+      expect(await kt.checkDevices('bob', ['GHOST'])).toBe('unlogged');
+      expect((await kt.alerts())[0]).toMatchObject({ kind: 'device_unlogged', detail: expect.stringContaining('@bob') });
+    });
+
+    it('a device published during the grace period passes, with a fresh lookup past a stale cache', async () => {
+      const { kt, answers } = setup();
+      answers.devices.set('bob', devices(5, ['D1']));
+      expect(await kt.checkDevices('bob', ['D1'])).toBe('logged');
+      answers.devices.set('bob', devices(6, ['D1', 'NEW']));
+      expect(await kt.checkDevices('bob', ['NEW'])).toBe('logged');
+      expect(answers.deviceLookups).toBe(2);
+    });
+
+    it('not published yet is pending; a deleted account has no devices; no pins or no core is unknown', async () => {
+      const { kt, answers, clock } = setup();
+      expect(await kt.checkDevices('carol', ['X'])).toBe('pending');
+      answers.devices.set('dave', devices(5, null));
+      expect(await kt.checkDevices('dave', ['X'])).toBe('pending');
+      clock.advance(DEVICE_GRACE_MS + 1);
+      expect(await kt.checkDevices('dave', ['X'])).toBe('unlogged');
+      expect(await setup({ verify: null }).kt.checkDevices('bob', ['X'])).toBe('unknown');
+      expect(await setup({ pinned: null, dev: false }).kt.checkDevices('bob', ['X'])).toBe('unknown');
+    });
+
+    it('device answers feed the same rollback and split checks as identity answers', async () => {
+      const { kt, answers } = setup();
+      answers.lookup.set('bob', lookup(9, 1, 'K'));
+      await kt.checkContact('bob', 'K');
+      answers.devices.set('bob', devices(9, ['D1'], 'forked'));
+      expect(await kt.checkDevices('bob', ['D1'])).toBe('unknown');
+      expect((await kt.alerts()).map((a) => a.kind)).toContain('split');
+    });
+
+    it('my own device key must be logged; the screen gets how many keys are logged for me', async () => {
+      const { kt, answers, clock } = setup();
+      answers.deviceHistory = deviceHistory(7, [['MINE', 'TABLET'], ['MINE']]);
+      expect(await kt.checkSelfDevices('MINE')).toEqual({ state: 'verified', logged: 2, epoch: 7 });
+      // Missing: pending at first, an alert after an hour.
+      answers.deviceHistory = deviceHistory(8, [['TABLET']]);
+      expect(await kt.checkSelfDevices('MINE')).toEqual({ state: 'pending' });
+      clock.advance(SELF_MISSING_AFTER_MS + 1);
+      expect(await kt.checkSelfDevices('MINE')).toEqual({ state: 'alert', reason: 'self_device' });
     });
   });
 });

@@ -682,13 +682,12 @@ servers and tests share one directory. They must never be used in production; th
 guide says how to start over if they were.
 
 **Limits (honest):**
-- **No gossip yet.** A server that shows one person a different log is caught only if
-  that person's app has already seen a conflicting head for the same epoch, or an
-  auditor compares notes. Head gossip between clients, or a witness, is the next step.
+- ~~No gossip yet~~: contacts gossip signed heads since Phase 12 (ADR-028). A witness
+  service is still a possible later step.
 - **First contact** trusts whatever is logged at that moment. KT makes later swaps
   visible; it can't prove the first key belongs to the person (safety numbers do that).
-- **Group rosters and MLS device keys aren't in the log.** The ghost-member risk
-  (§5i) is unchanged by this ADR.
+- ~~MLS device keys aren't in the log~~: they are since Phase 12 (ADR-030). Group
+  rosters still aren't.
 - **Lookups reveal who looks up whom** to the server (connections only, rate limited).
 - **Pending window:** a new key is "pending" until the next epoch (about 10 s).
 
@@ -916,3 +915,66 @@ That run never started: GitHub refused macOS jobs because the account's spending
 was reached. The workflow is manual-only until the build passes and billing allows;
 then the path and weekly triggers go back. The job now prints the linker's own message
 if it fails.
+
+## ADR-030: MLS device keys in the key transparency log
+
+**Context.** The server decides which devices an account has, and so which key packages
+an admin's phone adds to a group. A malicious server could invent a device for Bob,
+with a key it controls, and have it added to Bob's groups: a "ghost member" that MLS
+would accept, because its credential says `sky:bob:<device>`. Key transparency covered
+only identity keys (ADR-024).
+
+**Decision.** The log holds, under the label `mls:<username>`, the set of MLS signature
+keys (Ed25519) of the account's live devices.
+- **Format** (`sky-kt`): `Entry::MlsDevices`, sorted with no repeats, at most 16 keys, one
+  canonical encoding. The verifier binds entries to labels: identity keys only under a
+  username, device keys only under `mls:`, tombstones under both. A server that serves
+  one kind under the other's label gets `bad_value`. Usernames can't contain `:`, so
+  the labels never collide.
+- **Publishing** (server): the set is re-queued whenever it changes:
+  - a device registers its MLS key with its first key packages;
+  - a device is removed or signs out;
+  - the account is recovered (the lost devices drop out);
+  - the account is deleted (tombstone).
+  The backfill covers accounts from before this change.
+- **Lookups:** `GET /v1/kt/lookup/{username}/devices`, for myself, a connection, or
+  someone I share a group with (whose devices get added to my groups). Anyone else gets
+  the same 404 as an unknown username. `GET /v1/kt/history/devices` gives every version
+  of my own set.
+- **Core:** reports each member's signature key in group summaries (`member_keys`), in
+  commits (`added_keys`), and for a key package before it's added (`key_package_info`,
+  which checks the package's signature first).
+- **App** (`GroupEngine`, `KeyTransparency.checkDevices`):
+  - Before adding devices, each key package's owner and key are read. A package whose
+    owner isn't the one the server named is skipped. One whose key isn't logged is not
+    added, and the chat says so once. A pending one (not published yet) waits for the
+    next sync. If the phone can't check (no pins, no core, offline), it adds as before.
+  - Devices someone else added, and everyone present when I join, are checked in the
+    background. An unlogged one gets a warning in the chat.
+  - A key that's missing gets two minutes' grace (a device that just registered),
+    then counts as unlogged with an alert.
+  - My own key must be in my logged set within the hour, and the key-log screen shows
+    how many device keys are logged for me, to compare with my linked devices.
+
+**Limits.**
+- The roster isn't logged. The server can still add a real account to a group's member
+  list; members see the list, and MLS adds of anyone not on it are flagged (ADR-023).
+- A logged ghost device is still possible if the server publishes it. It then shows in
+  the owner's logged count and history, and is permanent evidence. The owner has to
+  look; there's no automatic comparison with the device list, because that list comes
+  from the server too.
+- The log shows the number of an account's group devices over time to those allowed
+  to look it up.
+
+**Tests.**
+- `native/sky-kt/tests/verify.rs`: device sets logged and versioned, label binding,
+  one encoding.
+- `native/sky-mls/tests/flows.rs` and `tests/kt.rs`: keys reported by
+  `key_package_info`, commits and summaries; `kt_lookup` on a device entry.
+- `server/tests/api.rs` (`mls_device_keys_are_logged_…`): logging on registration,
+  removal and deletion; lookups for connections and group co-members only.
+- `__tests__/kt.test.ts`: logged, unlogged after grace, a fresh lookup past a stale
+  cache, rollback and split on device answers, self-check.
+- `__tests__/groups.test.ts`: added only when logged or uncheckable, refused with one
+  warning, pending waits, foreign key packages skipped, others' unlogged adds flagged.
+

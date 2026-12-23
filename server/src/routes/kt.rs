@@ -69,6 +69,53 @@ pub async fn lookup(
     entry(&st, &username, false).await
 }
 
+/// `username`'s MLS device keys (ADR-030), for myself, a connection, or someone I'm in a
+/// group with (their devices get added to my groups, so I check them).
+pub async fn lookup_devices(
+    State(st): State<Shared>,
+    me: Authed,
+    Path(raw): Path<String>,
+) -> ApiResult<Json<Value>> {
+    st.limiter
+        .hit(&format!("ktlookup:{}", me.account), 120, MINUTE)?;
+    let mut tx = db::begin_as(&st.db, me.account).await?;
+    let wanted = crate::username::normalize(&raw);
+    db::elevate(&mut tx).await?;
+    let peer: Option<(uuid::Uuid, String)> =
+        sqlx::query_as("SELECT id, username FROM accounts WHERE username = $1")
+            .bind(&wanted)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((peer, username)) = peer else {
+        return Err(ApiError::NotFound);
+    };
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT $1 = $2
+             OR EXISTS (SELECT 1 FROM connections WHERE owner = $1 AND peer = $2)
+             OR EXISTS (SELECT 1 FROM group_members x JOIN group_members y ON x.group_id = y.group_id
+                         WHERE x.account_id = $1 AND y.account_id = $2)",
+    )
+    .bind(me.account)
+    .bind(peer)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if !allowed {
+        return Err(ApiError::NotFound); // same answer as an unknown username
+    }
+    entry(&st, &sky_kt::mls_label(&username), false).await
+}
+
+/// Every version of my own MLS device keys, to check that only my devices are logged.
+pub async fn history_devices(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> {
+    st.limiter
+        .hit(&format!("kthistory:{}", me.account), 30, MINUTE)?;
+    let mut tx = db::begin_as(&st.db, me.account).await?;
+    let username = my_username(&mut tx, me.account).await?;
+    tx.commit().await?;
+    entry(&st, &sky_kt::mls_label(&username), true).await
+}
+
 pub async fn history(State(st): State<Shared>, me: Authed) -> ApiResult<Json<Value>> {
     st.limiter
         .hit(&format!("kthistory:{}", me.account), 30, MINUTE)?;

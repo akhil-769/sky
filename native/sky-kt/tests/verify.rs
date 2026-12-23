@@ -6,7 +6,10 @@ use akd::storage::StorageManager;
 use akd::storage::memory::AsyncInMemoryDatabase;
 use akd::{AzksParallelismConfig, Directory, HistoryParams};
 use ed25519_dalek::{Signer, SigningKey};
-use sky_kt::{Config, Entry, Error, Head, Keys, encode_history, encode_lookup, head_message, label, verify_history, verify_lookup};
+use sky_kt::{
+    Config, Entry, Error, Head, Keys, MAX_MLS_DEVICES, encode_history, encode_lookup, head_message, label, mls_label, verify_history,
+    verify_lookup,
+};
 
 #[derive(Clone)]
 struct Vrf([u8; 32]);
@@ -170,6 +173,71 @@ async fn a_lying_server_is_caught() {
     );
     // Someone who was never published.
     assert!(s.dir.lookup(label("mallory")).await.is_err());
+}
+
+#[tokio::test]
+async fn mls_device_keys_are_logged_per_account_and_bound_to_their_label() {
+    let s = Server::new().await;
+    let mls = mls_label("alice");
+    s.publish(&[("alice", key(1)), (&mls, Entry::MlsDevices(vec![[2; 32]]))]).await;
+    // A second device links; later the first is removed.
+    s.publish(&[(&mls, Entry::MlsDevices(vec![[2; 32], [7; 32]]))]).await;
+    s.publish(&[(&mls, Entry::MlsDevices(vec![[7; 32]]))]).await;
+
+    let (head, proof) = s.lookup(&mls).await;
+    assert_eq!(
+        verify_lookup(&s.keys, &head, &mls, &proof).unwrap().entry,
+        Entry::MlsDevices(vec![[7; 32]])
+    );
+    let (head, proof) = s.history(&mls).await;
+    let sets: Vec<Entry> = verify_history(&s.keys, &head, &mls, &proof)
+        .unwrap()
+        .into_iter()
+        .map(|v| v.entry)
+        .collect();
+    assert_eq!(
+        sets,
+        vec![
+            Entry::MlsDevices(vec![[7; 32]]),
+            Entry::MlsDevices(vec![[2; 32], [7; 32]]),
+            Entry::MlsDevices(vec![[2; 32]])
+        ]
+    );
+    // The identity entry is untouched by device changes.
+    let (head, proof) = s.lookup("alice").await;
+    assert_eq!(verify_lookup(&s.keys, &head, "alice", &proof).unwrap().entry, key(1));
+
+    // A server that puts device keys under a username, or an identity key under mls:,
+    // is refused: each label holds only its own kind (and tombstones).
+    s.publish(&[("bob", Entry::MlsDevices(vec![[3; 32]])), ("mls:carol", key(4))]).await;
+    let (head, proof) = s.lookup("bob").await;
+    assert_eq!(verify_lookup(&s.keys, &head, "bob", &proof), Err(Error::BadValue));
+    let (head, proof) = s.lookup("mls:carol").await;
+    assert_eq!(verify_lookup(&s.keys, &head, "mls:carol", &proof), Err(Error::BadValue));
+    s.publish(&[(&mls, Entry::Deleted)]).await;
+    let (head, proof) = s.lookup(&mls).await;
+    assert_eq!(verify_lookup(&s.keys, &head, &mls, &proof).unwrap().entry, Entry::Deleted);
+}
+
+#[test]
+fn device_key_sets_have_one_encoding() {
+    // Encoding sorts and drops repeats; decoding accepts only that form.
+    let e = Entry::MlsDevices(vec![[9; 32], [1; 32], [9; 32]]);
+    assert_eq!(Entry::decode(&e.encode()), Some(Entry::MlsDevices(vec![[1; 32], [9; 32]])));
+    assert_eq!(Entry::decode(&Entry::MlsDevices(vec![]).encode()), Some(Entry::MlsDevices(vec![])));
+    let mut unsorted = b"SKY-KT1\x02\x02".to_vec();
+    unsorted.extend_from_slice(&[9; 32]);
+    unsorted.extend_from_slice(&[1; 32]);
+    assert_eq!(Entry::decode(&unsorted), None);
+    let mut short = b"SKY-KT1\x02\x02".to_vec();
+    short.extend_from_slice(&[1; 32]);
+    assert_eq!(Entry::decode(&short), None);
+    let mut too_many = b"SKY-KT1\x02".to_vec();
+    too_many.push(MAX_MLS_DEVICES as u8 + 1);
+    for i in 0..=MAX_MLS_DEVICES {
+        too_many.extend_from_slice(&[i as u8; 32]);
+    }
+    assert_eq!(Entry::decode(&too_many), None);
 }
 
 #[test]
