@@ -760,3 +760,52 @@ Each still checks membership or the admin role first. (Commit 260bd4f's message 
 missing); headers; security.txt; operator sign-out; group RLS (outsiders see nothing,
 members don't see admin lists, no write without elevation, the setting is restored);
 semgrep rule fixtures.
+
+## ADR-026: Received photos, GIFs and WebP are re-encoded in the Rust core
+**Context.** Phase 11 added re-encoding of received photos (§25.5). A crafted image then
+never reaches the phone's native decoder, the usual route for "zero-click" image
+exploits. The first version used jpeg-js. It measured 1,275 ms for a 2048 × 1536 photo
+under V8 and would be slower on Hermes. GIFs and WebP arrive as the *sender's* bytes,
+sealed like photos, and were only type-checked before going to the platform decoder.
+
+**Decision.** Both move into the `sky-mls` core.
+
+`jpeg_reencode`:
+- uses the pure-Rust `jpeg-decoder` 0.3 and `jpeg-encoder` 0.7;
+- rejects images over 4.3 MP from the header, before any pixel is decoded, with a
+  decoding-buffer cap behind that;
+- outputs a fresh baseline JPEG with no metadata segments.
+
+`anim_reencode`:
+- takes a GIF (`gif` 0.14) or a WebP (`image-webp` 0.2, still or animated) and always
+  outputs a fresh GIF;
+- copies GIF frames losslessly in indexed form, checking every pixel index against the
+  palette and every frame against the canvas;
+- quantises WebP frames (NeuQuant, speed 20);
+- drops comments, application extensions and metadata;
+- limits: 4 MB input, 1024 px a side, 500 frames, 100 M decoded pixels in total.
+
+Without the core (web preview, tests), photos fall back to jpeg-js with the same cap,
+and GIF/WebP keep only the type check. Any failure is a refusal: the item shows as
+"Expired or unavailable".
+
+**Measured** on x86-64 (release builds):
+
+| Input | Time |
+|---|---|
+| JPEG 2048 × 1536 | 85 ms |
+| GIF 480 × 270, 60 frames | 106 ms |
+| Animated WebP 480 × 270, 30 frames | 238 ms |
+
+**Still reaching the platform decoder.** Stickers (bundled in the app), avatars (drawn
+from configs, ADR-007), and images the user picks themselves.
+
+**Tests.**
+- `native/sky-mls/tests/jpeg.rs` and `tests/anim.rs`:
+  - metadata and extensions dropped, and GIF pixels identical after re-encoding;
+  - still and animated WebP become GIF;
+  - refused: garbage, truncated input, oversize input, a lying header, a lying WebP
+    canvas, frames outside the canvas, palette overflow, too many frames.
+- Property tests with random corruption (`tests/properties.rs`).
+- `__tests__/reencode.test.ts`: the core is preferred, refusals propagate, and the
+  fallbacks work.

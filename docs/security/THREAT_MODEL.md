@@ -236,6 +236,16 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 | Parser crashes as remote denial of service | Property tests on every untrusted-input parser (app, server, cores). |
 | Banned patterns creeping back (AsyncStorage, logging, dynamic SQL, weak randomness) | SKY's own semgrep rules in CI, with fixtures proving each rule fires. |
 
+## 5k. Phase 11 controls (testing and release)
+| Threat | Control |
+|---|---|
+| A crafted image exploits the platform decoder (zero-click) | Received photos, GIFs and WebP are decoded by pure-Rust decoders with limits and re-encoded before display (ADR-026) |
+| A release build ships debuggable, backed up, cleartext or unminified | `scripts/check-apk.sh` checks the built APK in CI: R8, Hermes, flags, pins, exported components, native libraries. MobSF scans it, and untriaged high findings fail |
+| Regressions in API authorisation | DAST: `server/tests/dast.rs` runs the OWASP API Top 10 against the live binary in CI |
+| Pool exhaustion takes the relay down under load | Fixed (migration 0014) and guarded by `concurrent_sends_never_exhaust_the_pool` (`docs/PERFORMANCE.md`) |
+| Identities or IPs in logs | `logs_never_contain_secrets` also checks usernames, route templates and client IPs |
+| A vulnerable dependency ships unnoticed | npm audit gate with expiring triage; cargo audit with `--deny warnings` |
+
 ## 6. Known gaps (tracked)
 - **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
   never compiled. Android is built in CI; neither has run on a physical phone yet.
@@ -319,5 +329,23 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 - Argon2id (19 MiB) runs in pure JS. It has not yet been timed on low-end phones.
 - SKY ID is 60 bits: good for telling people apart, not a substitute for safety numbers
   (Phase 4).
-- `npm audit --omit=dev` shows 6 moderate advisories in transitive build tooling and no
-  high ones. They are triaged in `DEPENDENCIES.md`.
+- `npm audit --omit=dev`: two high advisories in `domutils`, reached only through
+  react-native-svg code SKY never calls. They are triaged with a review date in
+  `tools/npm-audit/triage.json`, and the CI gate fails on anything untriaged
+  (`DEPENDENCIES.md`).
+
+Added in Phase 11:
+- **No root/jailbreak warning and no app attestation.** There is no Play Integrity or
+  App Attest; a modified app can talk to the server (MASVS-RESILIENCE-1/2/4 gaps). Both
+  need a Google Cloud project and an Apple account.
+- **iOS backups:** the SQLCipher file isn't yet flagged excluded from iCloud backup. It's
+  encrypted, and the key is `ThisDeviceOnly`, so a backup alone doesn't open it.
+- **Keyboards:** text fields don't yet ask for an incognito keyboard (Android
+  `IME_FLAG_NO_PERSONALIZED_LEARNING`), so a keyboard with learning on may remember
+  words typed.
+- **Received media decoding:** photos, GIFs and WebP are re-encoded by Rust decoders
+  first (ADR-026). Without the native core (web preview) GIF/WebP get only a type check.
+  Re-encoding speed on low-end phones isn't measured yet (device plan D-10).
+- **Not independently audited or pen-tested.** Briefs are ready (`AUDIT_BRIEF.md`,
+  `PENTEST_SCOPE.md`); nothing has been run on physical phones (`DEVICE_TEST_PLAN.md`).
+- **No iOS build yet:** the Swift modules have never been compiled.

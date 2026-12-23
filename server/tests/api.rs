@@ -528,7 +528,7 @@ async fn directory_hides_undiscoverable_and_blocked() {
         200
     );
     assert_eq!(
-        srv.get(&format!("/v1/directory/{}", b.name), &a.access)
+        srv.get(&format!("/v1/directory/{}", a.name), &b.access)
             .await,
         missing
     );
@@ -557,7 +557,7 @@ async fn directory_hides_undiscoverable_and_blocked() {
         200
     );
     assert_eq!(
-        srv.get(&format!("/v1/directory/{}", b.name), &a.access)
+        srv.get(&format!("/v1/directory/{}", a.name), &b.access)
             .await
             .0,
         200
@@ -5477,10 +5477,19 @@ async fn logs_never_contain_secrets() {
         )
         .await;
     assert_ne!(s, 200);
+    // Usernames in paths and requests from a recognisable address.
+    let (s, _) = srv.get(&format!("/v1/directory/{}", a.name), &b.access).await;
+    assert!(s == 200 || s == 404, "{s}");
+    let c = register_at(&srv, "logip", "203.0.113.77").await;
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
     let logs = String::from_utf8_lossy(&LOGS.lock().unwrap()).into_owned();
     assert!(logs.contains("/v1/messages"), "capture is working");
+    assert!(logs.contains("/v1/directory/{username}"), "routes are logged as templates");
+    for (what, s) in [("username", &a.name), ("username", &b.name), ("username", &c.name)] {
+        assert!(!logs.contains(s.as_str()), "a {what} appears in the server's logs");
+    }
+    assert!(!logs.contains("203.0.113.77"), "a client IP address appears in the server's logs");
     let secrets = [
         ("access token", a.access.clone()),
         ("refresh token", a.refresh.clone()),

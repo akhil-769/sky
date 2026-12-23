@@ -40,8 +40,9 @@ fn json_value() -> impl Strategy<Value = Value> {
     })
 }
 
-const OPS: [&str; 19] = [
+const OPS: [&str; 20] = [
     "jpeg_reencode",
+    "anim_reencode",
     "load",
     "init",
     "identity",
@@ -75,6 +76,21 @@ proptest! {
         jpeg_encoder::Encoder::new(&mut img, 80).encode(&[90u8; 24 * 24 * 3], 24, 24, jpeg_encoder::ColorType::Rgb).unwrap();
         for (at, x) in flips { let i = at % img.len(); img[i] ^= x; }
         let out = c.call("jpeg_reencode", &json!({ "data": b64(&img) }));
+        prop_assert!(out.get("error").is_some() || out.get("data").is_some(), "{}", out);
+    }
+
+    #[test]
+    fn anim_reencode_never_panics(flips in proptest::collection::vec((any::<usize>(), 1u8..), 1..10), webp in any::<bool>()) {
+        let mut img = vec![];
+        if webp {
+            image_webp::WebPEncoder::new(&mut img).encode(&[120u8; 12 * 12 * 4], 12, 12, image_webp::ColorType::Rgba8).unwrap();
+        } else {
+            let mut e = gif::Encoder::new(&mut img, 12, 12, &[0, 0, 0, 255, 255, 255]).unwrap();
+            for _ in 0..2 { e.write_frame(&gif::Frame { width: 12, height: 12, buffer: vec![1u8; 144].into(), ..gif::Frame::default() }).unwrap(); }
+            drop(e);
+        }
+        for (at, x) in flips { let i = 6 + at % (img.len() - 6); img[i] ^= x; }
+        let out = Core::new().call("anim_reencode", &json!({ "data": b64(&img) }));
         prop_assert!(out.get("error").is_some() || out.get("data").is_some(), "{}", out);
     }
 

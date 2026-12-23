@@ -53,7 +53,7 @@ Test locations: server `server/tests/api.rs`; app `__tests__/*.test.ts`; cores
 | No presence data is exposed by any API | Automated | `no_api_exposes_presence` (every peer-reachable endpoint), `register_availability_and_me` |
 | Removed group members and devices lose access immediately | Automated | `groups_run_real_mls_…`, `revoked_devices_lose_group_access_and_new_devices_join`, `revoking_a_device_needs_a_fresh_signature_and_cuts_it_off` |
 | Server key substitution is detected | Automated | KT: `kt.test.ts`, `native/sky-kt/tests`, `key_transparency_lookups_…`, `key_changes_and_deletion_stay_in_the_log`; safety numbers in `signalManager.test.ts` |
-| Sent images contain no EXIF/GPS | Automated | `jpegClean.test.ts`; received photos are also re-encoded (`reencode.test.ts`) |
+| Sent images contain no EXIF/GPS | Automated | `jpegClean.test.ts`. Received photos, GIFs and WebP are re-encoded by the Rust core (`native/sky-mls/tests/jpeg.rs`, `anim.rs`, `reencode.test.ts`, ADR-026) |
 | App data is excluded from backups | Partial | Android `allowBackup=false` (`releaseInvariants.test.ts`). iOS: keys are `WHEN_UNLOCKED_THIS_DEVICE_ONLY` (never in backups), but the encrypted database file isn't yet flagged excluded from iCloud backup. Tracked gap. |
 | Certificate pinning rejects intercepted connections | Partial | Config tested (`certPinning.test.ts`, `releaseInvariants.test.ts`); rejection on the wire is a device test (D-3) |
 | Refresh token reuse revokes the session | Automated | `refresh_rotates_and_reuse_revokes_session` |

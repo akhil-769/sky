@@ -86,3 +86,34 @@ describe('the native core is preferred when present', () => {
     expect(out && out[0]).toBe(0xff);
   });
 });
+
+describe('received GIF and WebP go through the core', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { reencodeAnimated } = require('@/features/media/gifs') as typeof import('@/features/media/gifs');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { b64url, fromB64url } = require('@/lib/b64') as typeof import('@/lib/b64');
+  const GIF = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0, 0, 0, 0x3b]);
+  const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 4, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0, 0]);
+  const CLEAN = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 9, 9]);
+
+  it('sends the bytes to anim_reencode and returns its GIF, for GIF and WebP', async () => {
+    for (const [src, mime] of [[GIF, 'image/gif'], [WEBP, 'image/webp']] as const) {
+      const seen: unknown[] = [];
+      const core = async (op: string, args?: Record<string, unknown>) => { seen.push(op, fromB64url(args!.data as string)); return { data: b64url(CLEAN) }; };
+      expect(await reencodeAnimated(src, mime, core)).toEqual({ bytes: CLEAN, mime: 'image/gif' });
+      expect(seen).toEqual(['anim_reencode', src]);
+    }
+  });
+
+  it('a wrong claimed type, a core refusal or a non-GIF answer is a refusal', async () => {
+    const never = async () => { throw new Error('never called'); };
+    expect(await reencodeAnimated(GIF, 'image/webp', never)).toBeNull();
+    expect(await reencodeAnimated(new Uint8Array([1, 2, 3]), 'image/gif', never)).toBeNull();
+    expect(await reencodeAnimated(GIF, 'image/gif', async () => { throw new Error('mls: bad_image'); })).toBeNull();
+    expect(await reencodeAnimated(GIF, 'image/gif', async () => ({ data: b64url(new Uint8Array([0xff, 0xd8, 0xff])) }))).toBeNull();
+  });
+
+  it('without the core, only the type check applies', async () => {
+    expect(await reencodeAnimated(WEBP, 'image/webp', null)).toEqual({ bytes: WEBP, mime: 'image/webp' });
+  });
+});

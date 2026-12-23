@@ -49,7 +49,7 @@ import { decodeWire, encodeWire, type Effect, type ViewLimit, type Wire, type Wi
 import { duoCanReceive, duoCanSend, type Prefs } from './prefs';
 import { fetchBlob, revokeBlob, uploadBlob } from '@/features/media/blobAccess';
 import { forget, forgetAll, keepOnly } from '@/features/media/mediaMemory';
-import { fetchGif, sniffAnimated, type GifResult } from '@/features/media/gifs';
+import { fetchGif, reencodeAnimated, type GifResult } from '@/features/media/gifs';
 import { reencodeReceivedAsync } from '@/features/media/jpegClean';
 import { checkFile } from '@/features/media/fileTypes';
 import { useLock } from '@/features/lock/LockProvider';
@@ -445,8 +445,8 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [openMedia]);
 
   /**
-   * Photos are re-encoded by a memory-safe decoder first, so the native decoder sees
-   * only SKY's own JPEG; GIF/WebP must be the declared type (no JS encoder for them).
+   * Photos, GIFs and WebP are re-encoded by memory-safe Rust decoders first, so the
+   * platform decoder sees only SKY's own JPEG or GIF (ADR-026).
    */
   const loadImage = useCallback(async (m: Extract<Message, { kind: 'image' | 'gif' }>) => {
     const b = await openMedia(m);
@@ -456,8 +456,10 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       b.fill(0);
       return clean;
     }
-    if (sniffAnimated(b) !== m.mime) throw new Error('media is not the type it claims');
-    return b;
+    const clean = await reencodeAnimated(b, m.mime, nativeMls());
+    if (!clean) throw new Error('media is not the type it claims');
+    if (clean.bytes !== b) b.fill(0);
+    return clean.bytes;
   }, [openMedia]);
 
   /** A GIF picked from the provider: fetched through SKY's proxy, then sent encrypted like a photo. */

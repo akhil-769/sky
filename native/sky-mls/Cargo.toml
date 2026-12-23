@@ -18,6 +18,8 @@ sky-kt = { path = "../sky-kt" }
 # Received photos are re-encoded with these pure-Rust codecs (ADR-026).
 jpeg-decoder = { version = "0.3.2", default-features = false }
 jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
+gif = "0.14.2"
+image-webp = "0.2.5"
 blake3 = { version = "1", features = ["pure"] }
 openmls = "=0.9.2"
 openmls_rust_crypto = "0.6"

@@ -3,6 +3,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { Image } from 'expo-image';
 import type { Message } from '@/features/messaging/types';
 import { recall, remember, toDataUri } from '@/features/media/mediaMemory';
+import { sniffAnimated } from '@/features/media/gifs';
 import { T } from '@/ui/components/T';
 
 type Gif = Extract<Message, { kind: 'gif' }>;
@@ -16,7 +17,7 @@ export function GifBubble({ m, bg, ink, load, animate }: { m: Gif; bg: string; i
   useEffect(() => {
     if (uri) return;
     let live = true;
-    load(m).then((b) => { const u = toDataUri(b, m.mime); remember(m.id, u); if (live) setUri(u); }).catch(() => live && setFailed(true));
+    load(m).then((b) => { const u = toDataUri(b, sniffAnimated(b) ?? m.mime); remember(m.id, u); if (live) setUri(u); }).catch(() => live && setFailed(true));
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m.id]);

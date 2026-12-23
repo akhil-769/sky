@@ -119,6 +119,126 @@ fn jpeg_reencode(a: &Value) -> R<Value> {
     Ok(json!({ "data": b64(&out), "width": info.width, "height": info.height }))
 }
 
+/// Limits for received GIF/WebP (the GIF provider's renditions are well inside them).
+const ANIM_MAX_BYTES: usize = 4 << 20;
+const ANIM_MAX_SIDE: u32 = 1024;
+const ANIM_MAX_FRAMES: u32 = 500;
+/// Total decoded pixels over all frames: bounds the work a small file can cause.
+const ANIM_MAX_TOTAL_PIXELS: u64 = 100_000_000;
+
+/// Received GIFs and WebP (§25.5, ADR-026): decoded by pure-Rust decoders with limits and
+/// rewritten as a fresh GIF, so the phone's own decoder only ever sees SKY's output.
+/// GIF frames are copied in their indexed form (lossless); WebP frames are quantised.
+fn anim_reencode(a: &Value) -> R<Value> {
+    let raw = arg_bytes(a, "data")?;
+    if raw.len() > ANIM_MAX_BYTES {
+        return Err(Error("bad_image"));
+    }
+    let (w, h, frames, out) = if raw.starts_with(b"GIF8") {
+        gif_rewrite(&raw)?
+    } else if raw.len() >= 12 && &raw[..4] == b"RIFF" && &raw[8..12] == b"WEBP" {
+        webp_to_gif(&raw)?
+    } else {
+        return Err(Error("bad_image"));
+    };
+    Ok(json!({ "data": b64(&out), "width": w, "height": h, "frames": frames }))
+}
+
+fn anim_dims_ok(w: u32, h: u32) -> bool {
+    (1..=ANIM_MAX_SIDE).contains(&w) && (1..=ANIM_MAX_SIDE).contains(&h)
+}
+
+fn gif_rewrite(raw: &[u8]) -> R<(u16, u16, u32, Vec<u8>)> {
+    let bad = |_| Error("bad_image");
+    let mut opts = gif::DecodeOptions::new();
+    opts.set_color_output(gif::ColorOutput::Indexed);
+    opts.set_memory_limit(gif::MemoryLimit::Bytes(
+        std::num::NonZeroU64::new(u64::from(ANIM_MAX_SIDE).pow(2) * 4).unwrap(),
+    ));
+    opts.check_frame_consistency(true);
+    let mut dec = opts.read_info(std::io::Cursor::new(raw)).map_err(bad)?;
+    let (w, h) = (dec.width(), dec.height());
+    if !anim_dims_ok(u32::from(w), u32::from(h)) {
+        return Err(Error("bad_image"));
+    }
+    let global = dec.global_palette().map(<[u8]>::to_vec);
+    let mut out = Vec::with_capacity(raw.len());
+    let mut enc = gif::Encoder::new(&mut out, w, h, global.as_deref().unwrap_or(&[])).map_err(|_| Error("bad_image"))?;
+    enc.set_repeat(gif::Repeat::Infinite).map_err(|_| Error("bad_image"))?;
+    let (mut n, mut total) = (0u32, 0u64);
+    while let Some(f) = dec.read_next_frame().map_err(bad)? {
+        n += 1;
+        total += u64::from(f.width) * u64::from(f.height);
+        let inside = u32::from(f.left) + u32::from(f.width) <= u32::from(w) && u32::from(f.top) + u32::from(f.height) <= u32::from(h);
+        let palette = f.palette.as_ref().or(global.as_ref());
+        if n > ANIM_MAX_FRAMES || total > ANIM_MAX_TOTAL_PIXELS || !inside || palette.is_none() {
+            return Err(Error("bad_image"));
+        }
+        let colours = palette.map_or(0, |p| p.len() / 3);
+        if f.buffer.iter().any(|&i| usize::from(i) >= colours) || f.transparent.is_some_and(|t| usize::from(t) >= colours) {
+            return Err(Error("bad_image"));
+        }
+        let frame = gif::Frame {
+            delay: f.delay,
+            dispose: f.dispose,
+            transparent: f.transparent,
+            left: f.left,
+            top: f.top,
+            width: f.width,
+            height: f.height,
+            palette: f.palette.clone(),
+            buffer: std::borrow::Cow::Borrowed(&f.buffer),
+            ..gif::Frame::default()
+        };
+        enc.write_frame(&frame).map_err(|_| Error("bad_image"))?;
+    }
+    if n == 0 {
+        return Err(Error("bad_image"));
+    }
+    drop(enc);
+    Ok((w, h, n, out))
+}
+
+fn webp_to_gif(raw: &[u8]) -> R<(u16, u16, u32, Vec<u8>)> {
+    let bad = |_| Error("bad_image");
+    let mut dec = image_webp::WebPDecoder::new(std::io::Cursor::new(raw)).map_err(bad)?;
+    let (w, h) = dec.dimensions();
+    let frames = if dec.is_animated() { dec.num_frames() } else { 1 };
+    if !anim_dims_ok(w, h)
+        || frames == 0
+        || frames > ANIM_MAX_FRAMES
+        || u64::from(w) * u64::from(h) * u64::from(frames) > ANIM_MAX_TOTAL_PIXELS
+    {
+        return Err(Error("bad_image"));
+    }
+    dec.set_memory_limit((ANIM_MAX_SIDE as usize).pow(2) * 4 * 2);
+    let size = dec.output_buffer_size().ok_or(Error("bad_image"))?;
+    let alpha = dec.has_alpha();
+    let (w16, h16) = (w as u16, h as u16);
+    let mut buf = vec![0u8; size];
+    let mut out = Vec::with_capacity(raw.len());
+    let mut enc = gif::Encoder::new(&mut out, w16, h16, &[]).map_err(|_| Error("bad_image"))?;
+    enc.set_repeat(gif::Repeat::Infinite).map_err(|_| Error("bad_image"))?;
+    for _ in 0..frames {
+        let ms = if dec.is_animated() {
+            dec.read_frame(&mut buf).map_err(bad)?
+        } else {
+            dec.read_image(&mut buf).map_err(bad).map(|()| 0)?
+        };
+        let mut rgba: Vec<u8> = if alpha {
+            buf.clone()
+        } else {
+            buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
+        };
+        let mut frame = gif::Frame::from_rgba_speed(w16, h16, &mut rgba, 20);
+        frame.delay = u16::try_from(ms / 10).unwrap_or(u16::MAX);
+        frame.dispose = gif::DisposalMethod::Background;
+        enc.write_frame(&frame).map_err(|_| Error("bad_image"))?;
+    }
+    drop(enc);
+    Ok((w16, h16, frames, out))
+}
+
 fn kt_verify(a: &Value, history: bool) -> R<Value> {
     let fixed32 = |v: Vec<u8>| -> R<[u8; 32]> { v.try_into().map_err(|_| Error("bad_args")) };
     let keys = sky_kt::Keys {
@@ -234,6 +354,7 @@ impl Core {
             "forget" => self.forget(a),
             // Key transparency (ADR-024): no MLS state involved.
             "jpeg_reencode" => jpeg_reencode(a),
+            "anim_reencode" => anim_reencode(a),
             "kt_lookup" => kt_verify(a, false),
             "kt_history" => kt_verify(a, true),
             _ => Err(Error("unknown_op")),
