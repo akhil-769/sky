@@ -25,4 +25,9 @@ Pod::Spec.new do |s|
     'SWIFT_INCLUDE_PATHS' => "$(inherited) #{signal_ffi}",
     'HEADER_SEARCH_PATHS' => "$(inherited) #{signal_ffi}"
   }
+  # The app target imports this module (Expo's generated module provider), so it needs
+  # the path as well.
+  s.user_target_xcconfig = {
+    'SWIFT_INCLUDE_PATHS' => "$(inherited) #{signal_ffi}"
+  }
 end
