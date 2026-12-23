@@ -102,6 +102,12 @@ jobs:
           echo "APK=$PWD/$apk" >> "$GITHUB_ENV"
       - name: Release APK checks (MASVS)
         run: scripts/check-apk.sh "$APK"
+      # The incognito keyboard (ADR-033) is an autolinked package: it must be registered.
+      - name: Incognito keyboard is linked into the app
+        run: |
+          f=$(find node_modules/expo/android/build android/app/build -name 'ExpoModulesPackageList.java' 2>/dev/null | head -1)
+          test -n "$f" || { echo "::error::ExpoModulesPackageList.java not found"; exit 1; }
+          grep -q 'expo.modules.skydevice.IncognitoKeyboardPackage' "$f" || { echo "::error::IncognitoKeyboardPackage is not registered in $f"; exit 1; }
       # The merged manifest of app + every library: no storage, media, contacts or
       # location access, or overlays; camera and microphone only, each asked on first tap.
       - name: No broad permissions in the built app

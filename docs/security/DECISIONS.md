@@ -1107,3 +1107,26 @@ Mutating the engine's admin, removal or revocation checks makes these tests fail
 `signed_membership_approvals_are_kept_for_admins_only` (server) covers the link keys in
 the admin roster.
 
+## ADR-033: Incognito keyboard on Android
+
+**Context.** Android keyboards learn from what's typed: personal dictionaries,
+suggestions, and some sync typing history to the cloud. In SKY that would include
+messages, PINs and recovery keys.
+
+**Decision.** Every text field in SKY sets
+`EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING`.
+- React Native's `TextInput` has no prop for it, so an autolinked activity listener
+  (`modules/sky-device/android/.../IncognitoKeyboardPackage.kt`) adds the flag to
+  whichever `EditText` gains focus, then asks the keyboard to read the field's options
+  again (`InputMethodManager.restartInput`).
+- It covers every field: messages, search, PINs, recovery keys, names.
+
+**Limits.**
+- It's a request: Gboard, SwiftKey and Samsung's keyboard honour it, but a keyboard
+  can ignore it.
+- Fields are flagged when they get focus. A keyboard that already learned from text
+  before this change keeps what it learned.
+
+**Tests.** CI checks that the generated `ExpoModulesPackageList` registers the package.
+The keyboard behaviour itself is a device test (D-15 in `docs/DEVICE_TEST_PLAN.md`).
+
