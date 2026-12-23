@@ -67,5 +67,9 @@ check "libsignal present" has_file 'lib/arm64-v8a/libsignal_jni\.so'
 dexnames=$(unzip -p "$apk" 'classes*.dex' | strings -n 12 | grep -c 'app/sky/signal/SignalDispatch' || true)
 check "app classes obfuscated by R8" eq "$dexnames" "0"
 
-"$aapt" dump badging "$apk" | grep -E "^(package|sdkVersion|targetSdkVersion)" | sed 's/^/      /'
+badging=$("$aapt" dump badging "$apk")
+grep -E "^(package|sdkVersion|targetSdkVersion)" <<<"$badging" | sed 's/^/      /'
+# Android 10+ only (MobSF: older versions no longer get reasonable security updates).
+minsdk=$(sed -nE "s/^sdkVersion:'([0-9]+)'.*/\1/p" <<<"$badging")
+check "minSdk ${minsdk:-?} (need 29+)" [ "${minsdk:-0}" -ge 29 ]
 exit $fail

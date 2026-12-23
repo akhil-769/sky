@@ -55,7 +55,8 @@
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
             "usesCleartextTraffic": false,
-            "networkInspector": false
+            "networkInspector": false,
+            "minSdkVersion": 29
           }
         }
       ],

@@ -35,6 +35,11 @@ describe('release build', () => {
     expect(bp?.android).toMatchObject({ enableMinifyInReleaseBuilds: true, enableShrinkResourcesInReleaseBuilds: true, usesCleartextTraffic: false, networkInspector: false });
   });
 
+  it('runs only on Android 10+ (API 29), which still gets security updates longer and has TLS 1.3 and file-based encryption', () => {
+    const bp = appJson.plugins.find((p: unknown) => Array.isArray(p) && p[0] === 'expo-build-properties')?.[1];
+    expect(bp?.android?.minSdkVersion).toBeGreaterThanOrEqual(29);
+  });
+
   it('JNI classes keep their names under R8', () => {
     expect(read('modules/sky-mls/android/proguard-rules.pro')).toContain('-keep class expo.modules.skymls.SkyMlsNative');
     expect(read('modules/sky-signal/android/proguard-rules.pro')).toContain('-keep class org.signal.libsignal.**');

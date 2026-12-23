@@ -4,6 +4,10 @@
     {
       "title": "Application signed with debug certificate",
       "reason": "Only CI builds without the upload key are debug-signed; they are marked not for distribution. Store builds are signed with the upload key in the 'Sign for distribution' step and Play App Signing (docs/STORE_READINESS.md)."
+    },
+    {
+      "title": "Certificate algorithm vulnerable to hash collision",
+      "reason": "Raised by the SHA1withRSA debug keystore that signs CI builds without the upload key. The 'Sign for distribution' step fails if the upload key's certificate uses SHA-1 or MD5."
     }
   ]
 }

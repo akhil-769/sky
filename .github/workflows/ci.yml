@@ -147,6 +147,10 @@ jobs:
             --out dist/sky-release.apk "$RUNNER_TEMP/aligned.apk"
           rm -f "$RUNNER_TEMP/upload.jks"
           "$bt/apksigner" verify --print-certs dist/sky-release.apk
+          # The upload certificate must not use a collision-prone hash (MobSF high finding).
+          sigalg=$("$JAVA_HOME_17_X64/bin/keytool" -printcert -jarfile dist/sky-release.apk | grep -m1 'Signature algorithm name')
+          echo "$sigalg"
+          if grep -qiE 'SHA1|MD5' <<<"$sigalg"; then echo "::error::Upload key signs with $sigalg; use SHA256withRSA or stronger."; exit 1; fi
           (cd dist && sha256sum sky-release.apk > sky-release.apk.sha256)
       - name: Keep the R8 mapping, the MobSF report and any signed APK
         if: always()

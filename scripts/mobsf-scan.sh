@@ -18,9 +18,13 @@ hash=$(curl -fsS -F "file=@$apk" "$url/api/v1/upload" -H "Authorization: $key" |
 curl -fsS -X POST --data-urlencode "hash=$hash" "$url/api/v1/scan" -H "Authorization: $key" > "$out/mobsf-report.json"
 curl -fsS -X POST --data-urlencode "hash=$hash" "$url/api/v1/scorecard" -H "Authorization: $key" > "$out/mobsf-scorecard.json"
 curl -fsS -X POST --data-urlencode "hash=$hash" "$url/api/v1/download_pdf" -H "Authorization: $key" -o "$out/mobsf-report.pdf" || true
-python3 - "$out/mobsf-scorecard.json" "$(dirname "$0")/../tools/mobsf/triage.json" <<'PY'
+python3 - "$out/mobsf-scorecard.json" "$(dirname "$0")/../tools/mobsf/triage.json" "$out/mobsf-report.json" <<'PY'
 import json, sys
 card = json.load(open(sys.argv[1]))
+try:
+    report = json.load(open(sys.argv[3]))
+except (OSError, ValueError):
+    report = {}
 triage = {t["title"]: t["reason"] for t in json.load(open(sys.argv[2]))["high"]}
 trackers = card.get("trackers")
 if isinstance(trackers, dict):
@@ -35,6 +39,18 @@ for level in ("high", "warning", "info", "secure", "hotspot"):
         t = i.get("title", "?")
         note = f"  [triaged: {triage[t]}]" if level == "high" and t in triage else ""
         print(f"  - {t}{note}")
+# Evidence for triage: where each high-severity code finding matched.
+findings = (report.get("code_analysis") or {}).get("findings") or {}
+for rule, f in sorted(findings.items()):
+    meta = f.get("metadata") or {}
+    if meta.get("severity") != "high":
+        continue
+    files = sorted((f.get("files") or {}).keys())
+    print(f"\nCode finding {rule}: {meta.get('description', '')[:120]}")
+    for path in files[:20]:
+        print(f"    {path}")
+    if len(files) > 20:
+        print(f"    ... and {len(files) - 20} more")
 high = card.get("high") if isinstance(card.get("high"), list) else []
 untriaged = [i.get("title") for i in high if i.get("title") not in triage]
 if untriaged:

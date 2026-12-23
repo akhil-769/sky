@@ -43,6 +43,10 @@ the owner can provide.
   Photos come through the system Photo Picker, with no media permission (all
   `READ_MEDIA_*` are blocked). No sensitive-permission declarations are needed.
 - **Foreground service:** none.
+- **Minimum Android version:** 10 (API 29), enforced in the build and checked in the APK.
+  Older versions no longer get reasonable security updates (MobSF high finding), and 10
+  brings TLS 1.3 by default and mandatory file-based encryption. About 5 % of active
+  Android devices are older.
 - **Target API level:** Expo SDK 58 targets API 36, which meets Play's 2026 requirement.
   Check it at submission.
 - **App signing:** Play App Signing with an upload key. CI signs when the
