@@ -28,11 +28,7 @@ for target in aarch64-apple-ios aarch64-apple-ios-sim; do
   xcrun ld -r -arch arm64 -platform_version "$platform" "$min_ios" "$sdk_version" -all_load "$dir/libsky_mls.a" \
     -exported_symbols_list "$dir/exports.txt" -o "$dir/sky_mls_core.o"
   # Rust's prebuilt runtime pieces carry embedded LLVM bitcode from a newer LLVM than
-  # Xcode's, which Apple's tools can't read. Nothing needs it (no bitcode builds): drop it.
-  if xcrun -f bitcode_strip >/dev/null 2>&1; then
-    xcrun bitcode_strip -r "$dir/sky_mls_core.o" -o "$dir/sky_mls_core.stripped.o"
-    mv "$dir/sky_mls_core.stripped.o" "$dir/sky_mls_core.o"
-  fi
+  # Xcode's. The linker ignores it (no bitcode builds); nm must not try to read it.
   rm -f "$dir/libsky_mls_core.a"
   xcrun libtool -static -o "$dir/libsky_mls_core.a" "$dir/sky_mls_core.o"
   # Exactly the two C functions may be visible to the app's linker.

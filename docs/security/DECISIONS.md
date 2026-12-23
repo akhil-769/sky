@@ -916,9 +916,10 @@ was reached. After the repository went public, the merge step itself needed two 
 on Xcode 26:
 - `ld -r` now passes `-platform_version` (`ios` or `ios-simulator`, minimum 16.4, the
   pods' minimum), and the Rust core is built for that minimum;
-- the embedded LLVM bitcode in Rust's prebuilt runtime objects is removed
-  (`bitcode_strip`), and the symbol check reads no bitcode. Xcode's tools can't parse
-  bitcode from Rust's newer LLVM, and nothing uses it.
+- the symbol check reads no embedded LLVM bitcode (`nm --no-llvm-bc`). Rust's prebuilt
+  runtime objects carry bitcode from a newer LLVM than Xcode's, which Xcode's tools
+  can't parse. Removing it with `bitcode_strip` failed on Xcode 26, and the linker
+  ignores it anyway.
 The run with both fixes was cancelled after waiting for a Mac (GitHub had a shortage of
 macOS arm64 runners), so whether the app links is still unverified. The workflow is manual-only until the build passes and billing allows;
 then the path and weekly triggers go back. The job now prints the linker's own message
