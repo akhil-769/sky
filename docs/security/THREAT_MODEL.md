@@ -270,8 +270,11 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 - **Key transparency has no gossip yet** (ADR-024): a server showing one person a forked
   log is caught only if that app already saw a conflicting head, or an auditor compares.
   First contact trusts what is logged then. Lookups show the server who looks up whom.
-- **Property tests, not coverage-guided fuzzing:** parsers get randomised inputs with
-  shrinking (fast-check, proptest). cargo-fuzz or OSS-Fuzz runs are a later step.
+- ~~Property tests, not coverage-guided fuzzing~~: Phase 12 adds cargo-fuzz (libFuzzer
+  with AddressSanitizer). It covers the image re-encoders, every core op, the MLS
+  inspectors the server uses, and KT proof verification (seeded from a real directory),
+  for 2 minutes per target on every CI run. The TypeScript parsers keep property tests;
+  continuous long runs (OSS-Fuzz) are a later step.
 - **Screenshot alerts are best effort:** not on Android before 14 (it would need storage
   access), and a modified client can skip them. FLAG_SECURE covers the photo viewer,
   locked chats, the Vault and the lock screen.

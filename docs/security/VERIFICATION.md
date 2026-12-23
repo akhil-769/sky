@@ -65,7 +65,7 @@ Test locations: server `server/tests/api.rs`; app `__tests__/*.test.ts`; cores
 | Tor/proxy mode doesn't leak traffic | Partial | `networkProtection.test.ts`, `pushHandler.test.ts` (no confirmation around the proxy). Traffic capture on a phone: D-7 |
 | Unsigned OTA updates are rejected | Automated | OTA is off and `expo-updates` isn't installed, so no update channel exists (`releaseInvariants.test.ts`) |
 | Modified builds are flagged | Not done | Play Integrity / App Attest need a Google Cloud project and Apple account; tracked gap |
-| Fuzzed malformed input never crashes | Automated | `parsers.property.test.ts`, `reencode.test.ts`, `native/*/tests/properties.rs`, server property tests (randomised property tests, not coverage-guided fuzzing) |
+| Fuzzed malformed input never crashes | Automated | `parsers.property.test.ts`, `reencode.test.ts`, `native/*/tests/properties.rs`, server property tests (randomised property tests), plus coverage-guided cargo-fuzz in CI for the Rust cores: images, every core op, MLS inspectors and KT proofs (`native/*/fuzz`) |
 
 ## Also required (§33)
 

@@ -184,3 +184,29 @@ fn entries_round_trip_and_reject_anything_else() {
     assert_eq!(Entry::decode(b"SKY-KT2\x01"), None);
     assert_eq!(Entry::decode(b""), None);
 }
+
+/// Writes seed inputs for `fuzz/fuzz_targets/verify.rs` from a real directory:
+/// `cargo test --test verify write_fuzz_seeds -- --ignored`. Layout: mode (0 lookup,
+/// 1 history), VRF public key (32), epoch (8, big-endian), root (32), username length,
+/// username, proof. The fuzz target signs the head itself.
+#[tokio::test]
+#[ignore]
+async fn write_fuzz_seeds() {
+    let s = Server::new().await;
+    s.publish(&[("alice", key(1)), ("bob", key(2))]).await;
+    s.publish(&[("alice", key(9)), ("carol", key(3))]).await;
+    s.publish(&[("alice", Entry::Deleted)]).await;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/seeds/verify");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (mode, user) in [(0u8, "alice"), (0, "bob"), (1, "alice"), (1, "carol")] {
+        let (head, proof) = if mode == 0 { s.lookup(user).await } else { s.history(user).await };
+        let mut seed = vec![mode];
+        seed.extend(s.keys.vrf);
+        seed.extend(head.epoch.to_be_bytes());
+        seed.extend(head.root);
+        seed.push(user.len() as u8);
+        seed.extend(user.as_bytes());
+        seed.extend(&proof);
+        std::fs::write(dir.join(format!("{}-{user}.bin", ["lookup", "history"][mode as usize])), seed).unwrap();
+    }
+}
