@@ -35,3 +35,20 @@ describe('Alias Mode prefs (synced to my own devices only)', () => {
     expect(decodeWire(strToU8(JSON.stringify(inner)))).toBeNull(); // someone else can't rename people on my phone
   });
 });
+
+describe('duo sticker consent (§33)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { duoCanSend, duoCanReceive } = require('@/features/messaging/prefs') as typeof import('@/features/messaging/prefs');
+  it('sending needs both people to allow it', () => {
+    expect(duoCanSend(undefined)).toBe(false);
+    expect(duoCanSend({})).toBe(false);
+    expect(duoCanSend({ duo: { mine: true, theirs: false } })).toBe(false);
+    expect(duoCanSend({ duo: { mine: false, theirs: true } })).toBe(false);
+    expect(duoCanSend({ duo: { mine: true, theirs: true } })).toBe(true);
+  });
+  it('receiving needs my consent, whatever the sender claims', () => {
+    expect(duoCanReceive(undefined)).toBe(false);
+    expect(duoCanReceive({ duo: { mine: false, theirs: true } })).toBe(false);
+    expect(duoCanReceive({ duo: { mine: true, theirs: false } })).toBe(true);
+  });
+});

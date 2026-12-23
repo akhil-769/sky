@@ -49,3 +49,11 @@ export function parsePrefs(o: Record<string, unknown>): Prefs | null {
   if ('duo' in o) { if (typeof o.duo !== 'boolean') return null; p.duo = o.duo; }
   return Object.keys(p).length ? p : null;
 }
+
+/**
+ * Duo stickers need mutual consent (§33). Sending needs both sides on; receiving needs
+ * my side on (the sender's claim isn't trusted), so a sticker sent without my consent
+ * is dropped on my phone.
+ */
+export const duoCanSend = (c?: { duo?: { mine: boolean; theirs: boolean } }) => !!(c?.duo?.mine && c.duo.theirs);
+export const duoCanReceive = (c?: { duo?: { mine: boolean; theirs: boolean } }) => !!c?.duo?.mine;

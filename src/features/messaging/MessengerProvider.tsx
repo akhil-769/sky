@@ -46,11 +46,11 @@ import { peerId, useActions, useRawAppState } from '@/state/store';
 import type { State } from '@/state/types';
 import { packVoice, unpackVoice } from '@/features/media/packing';
 import { decodeWire, encodeWire, type Effect, type ViewLimit, type Wire, type WireBody } from './protocol';
-import type { Prefs } from './prefs';
+import { duoCanReceive, duoCanSend, type Prefs } from './prefs';
 import { fetchBlob, revokeBlob, uploadBlob } from '@/features/media/blobAccess';
 import { forget, forgetAll, keepOnly } from '@/features/media/mediaMemory';
 import { fetchGif, sniffAnimated, type GifResult } from '@/features/media/gifs';
-import { isJpeg } from '@/features/media/jpegClean';
+import { reencodeReceived } from '@/features/media/jpegClean';
 import { checkFile } from '@/features/media/fileTypes';
 import { useLock } from '@/features/lock/LockProvider';
 import { emitVibe } from '@/features/push/vibeBus';
@@ -342,8 +342,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   const sendBody = useCallback((chatId: string, body: WireBody, replyTo?: string, fx?: Effect) => {
     if (body.kind === 'duo') {
-      const c = stateRef.current.contacts[chatId];
-      if (!c?.duo?.mine || !c.duo.theirs) return; // both must allow it
+      if (!duoCanSend(stateRef.current.contacts[chatId])) return; // both must allow it
     }
     const id = newId();
     a.send(chatId, { ...messageBodyOf(body), replyTo, ...(fx ? { fx } : {}), status: 'sending' } as Parameters<typeof a.send>[1], id);
@@ -445,10 +444,19 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     return b;
   }, [openMedia]);
 
-  /** Only real JPEGs (photos) and the declared GIF/WebP reach the image decoder. */
+  /**
+   * Photos are re-encoded by a memory-safe decoder first, so the native decoder sees
+   * only SKY's own JPEG; GIF/WebP must be the declared type (no JS encoder for them).
+   */
   const loadImage = useCallback(async (m: Extract<Message, { kind: 'image' | 'gif' }>) => {
     const b = await openMedia(m);
-    if (m.kind === 'image' ? !isJpeg(b) : sniffAnimated(b) !== m.mime) throw new Error('media is not the type it claims');
+    if (m.kind === 'image') {
+      const clean = reencodeReceived(b);
+      if (!clean) throw new Error('media is not the type it claims');
+      b.fill(0);
+      return clean;
+    }
+    if (sniffAnimated(b) !== m.mime) throw new Error('media is not the type it claims');
     return b;
   }, [openMedia]);
 
@@ -531,7 +539,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
       case 'msg': {
         a.ensurePeerChat(from);
         // Duo stickers render only if I allowed them with this person (checked here, on my phone).
-        if (w.body.kind === 'duo' && !stateRef.current.contacts[chatId]?.duo?.mine) return;
+        if (w.body.kind === 'duo' && !duoCanReceive(stateRef.current.contacts[chatId])) return;
         const m = { ...messageBodyOf(w.body), id: w.id, chatId, from: who, sentAt, ttlMs: Math.max(1000, expiresAt - sentAt), ...(w.replyTo ? { replyTo: w.replyTo } : {}), ...(w.fx ? { fx: w.fx } : {}) } as Message;
         a.addMessage(chatId, m, viewing.current !== chatId); // the open chat screen calls markSeen
         return;

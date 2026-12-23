@@ -29,11 +29,15 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx tsc --noEmit
-      - run: npx eslint src __tests__ testsupport modules/sky-signal/app.plugin.js plugins
+      - run: npx eslint src __tests__ testsupport modules/sky-signal/app.plugin.js plugins scripts
       - run: npx jest --ci
       # Fails on high/critical advisories in shipped dependencies. Moderate
       # findings are triaged in docs/security/DEPENDENCIES.md.
       - run: npm audit --omit=dev --audit-level=high
+      - name: No secrets in the production bundle (§33)
+        run: |
+          npx expo export --platform android --platform ios --output-dir "$RUNNER_TEMP/bundle"
+          node scripts/scan-bundle.mjs "$RUNNER_TEMP/bundle"
 
   signal-native:
     name: Signal native · Kotlin tests, Node interop, bridge replay

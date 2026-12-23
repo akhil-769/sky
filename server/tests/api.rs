@@ -53,14 +53,28 @@ async fn server_push(
     gifs: Option<sky_server::routes::gifs::Gifs>,
     push: sky_server::push::Push,
 ) -> Srv {
-    // Server errors show in failing tests' output (RUST_LOG=error by default).
-    let _ = tracing_subscriber::fmt()
-        .with_test_writer()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "error".into()),
-        )
-        .try_init();
+    // Server errors show in failing tests' output (RUST_LOG=error by default), and
+    // everything SKY, sqlx and the HTTP stack log at any level is also captured, so
+    // `logs_never_contain_secrets` can check it.
+    {
+        use tracing_subscriber::{Layer, layer::SubscriberExt, util::SubscriberInitExt};
+        let shown = tracing_subscriber::fmt::layer()
+            .with_test_writer()
+            .with_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "error".into()),
+            );
+        let captured = tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(|| LogCapture)
+            .with_filter(tracing_subscriber::EnvFilter::new(
+                "sky_server=trace,sqlx=trace,tower_http=trace,axum=trace,hyper=debug,reqwest=debug",
+            ));
+        let _ = tracing_subscriber::registry()
+            .with(shown)
+            .with(captured)
+            .try_init();
+    }
     let owner = PgPoolOptions::new()
         .max_connections(1)
         .connect(&owner_url())
@@ -156,6 +170,21 @@ fn new_key() -> SigningKey {
 
 fn msg(parts: &[&str]) -> Vec<u8> {
     format!("SKY-v1|{}", parts.join("|")).into_bytes()
+}
+
+/// Everything the server logged during this test run (see `server_push`).
+static LOGS: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+struct LogCapture;
+impl std::io::Write for LogCapture {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        LOGS.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 struct User {
@@ -5414,4 +5443,131 @@ async fn group_reads_need_membership_not_elevation() {
         srv.get(&format!("/v1/groups/{g}"), &eve.access).await.0,
         404
     );
+}
+
+/// §33: keys and secrets never appear in logs. Runs real flows with every log level
+/// captured, then looks for this test's tokens, keys, bodies and secrets.
+#[tokio::test]
+async fn logs_never_contain_secrets() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let body = b"ciphertext-that-must-not-be-logged-0xC0FFEE";
+    let (s, v) = send(&srv, &a, &b.name, "message", body, 600).await;
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = srv.get("/v1/messages", &b.access).await;
+    assert_eq!(s, 200, "{v}");
+    let (s, fresh) = refresh(&srv, &a.key, &a.refresh).await;
+    assert_eq!(s, 200, "{fresh}");
+    // A failing request too: errors must not echo what was sent.
+    let (s, _) = srv
+        .post(
+            "/v1/auth/refresh",
+            None,
+            json!({ "refresh_token": "Zm9yZ2VkLXJlZnJlc2gtdG9rZW4tMTIzNDU2", "signature": "x" }),
+        )
+        .await;
+    assert_ne!(s, 200);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+
+    let logs = String::from_utf8_lossy(&LOGS.lock().unwrap()).into_owned();
+    assert!(logs.contains("/v1/messages"), "capture is working");
+    let secrets = [
+        ("access token", a.access.clone()),
+        ("refresh token", a.refresh.clone()),
+        (
+            "rotated access token",
+            fresh["access_token"].as_str().unwrap_or("-").to_owned(),
+        ),
+        (
+            "rotated refresh token",
+            fresh["refresh_token"].as_str().unwrap_or("-").to_owned(),
+        ),
+        (
+            "forged refresh token",
+            "Zm9yZ2VkLXJlZnJlc2gtdG9rZW4tMTIzNDU2".to_owned(),
+        ),
+        ("message body", b64(body)),
+        (
+            "message body (plain)",
+            String::from_utf8_lossy(body).into_owned(),
+        ),
+        ("recovery key", b64(&a.recovery)),
+        ("device private key", b64(&a.key.to_bytes())),
+        ("server secret", "SKY_SERVER_SECRET".to_owned()),
+    ];
+    for (what, s) in secrets {
+        assert!(s.len() >= 8, "{what} too short to search for");
+        assert!(!logs.contains(&s), "{what} appears in the server's logs");
+    }
+}
+
+/// §33 / ADR-006: no presence data from any API a peer can reach. Alice is busy (she
+/// sends, refreshes, keeps a socket open); everything Bob can ask about her must carry
+/// no "seen / online / last active" field, and "active now" stays empty because she
+/// hasn't put him in her Close Circle.
+#[tokio::test]
+async fn no_api_exposes_presence() {
+    let srv = server().await;
+    let (a, b) = pair(&srv).await;
+    let _socket = ws(&srv, &a.access).await;
+    assert_eq!(send(&srv, &a, &b.name, "message", b"hi", 60).await.0, 200);
+    let presence = regex_lite(&[
+        "seen",
+        "online",
+        "last_active",
+        "lastactive",
+        "activity",
+        "login",
+        "last_used",
+        "typing",
+        "idle",
+        "away",
+    ]);
+    let mut keys = std::collections::BTreeSet::new();
+    for path in [
+        format!("/v1/directory/{}", a.name),
+        "/v1/connections".into(),
+        format!("/v1/keys/{}", a.name),
+        format!("/v1/kt/lookup/{}", a.name),
+        "/v1/active".into(),
+        "/v1/me".into(),
+        "/v1/groups".into(),
+        "/v1/vibes".into(),
+    ] {
+        let (s, v) = srv.get(&path, &b.access).await;
+        assert!(s.is_success(), "{path}: {s} {v}");
+        collect_keys(&v, &mut keys);
+        if path == "/v1/active" {
+            assert!(
+                !v.to_string().contains(&a.name),
+                "active without Close Circle: {v}"
+            );
+        }
+    }
+    let bad: Vec<_> = keys.iter().filter(|k| presence(k)).collect();
+    assert!(
+        bad.is_empty(),
+        "presence-like fields: {bad:?} (all keys: {keys:?})"
+    );
+}
+
+fn regex_lite(words: &[&'static str]) -> impl Fn(&str) -> bool {
+    let words = words.to_vec();
+    move |k: &str| {
+        let k = k.to_ascii_lowercase();
+        words.iter().any(|w| k.contains(w))
+    }
+}
+
+fn collect_keys(v: &Value, out: &mut std::collections::BTreeSet<String>) {
+    match v {
+        Value::Object(m) => {
+            for (k, x) in m {
+                out.insert(k.clone());
+                collect_keys(x, out);
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| collect_keys(x, out)),
+        _ => {}
+    }
 }

@@ -32,6 +32,7 @@ import { useNow } from '@/ui/hooks';
 import { MINUTE } from '@/lib/time';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
 import { VoiceRecorder } from '@/features/media/VoiceRecorder';
+import { getRecordingPermissionsAsync } from 'expo-audio';
 import { MessageActions, type MessageAction } from '@/features/messaging/components/MessageActions';
 import { useLock } from '@/features/lock/LockProvider';
 import { isTextMime, openDocument, pickDocument } from '@/features/media/files';
@@ -298,9 +299,31 @@ export default function ChatScreen() {
     ),
   });
 
+  // §27: SKY explains before the system asks. The prompt itself comes from
+  // VoiceRecorder, which mounts only after this.
+  const startVoice = async () => {
+    const p = await getRecordingPermissionsAsync().catch(() => null);
+    if (p?.granted) { setRecording(true); return; }
+    if (p && !p.canAskAgain) {
+      sheet.show({ title: 'Microphone is off', phase: 3, body: 'SKY needs the microphone only to record voice notes. You can allow it in your phone’s settings; everything else works without it.' });
+      return;
+    }
+    sheet.sheet({
+      title: 'Voice notes',
+      render: (close) => (
+        <View style={{ gap: 12 }}>
+          <T>SKY uses the microphone only while you record a voice note, never in the background. Your phone will ask next.</T>
+          <T v="small" muted>If you say no, everything else in SKY keeps working.</T>
+          <Button label="Continue" full onPress={() => { close(); setRecording(true); }} />
+          <Button label="Not now" variant="ghost" full onPress={close} />
+        </View>
+      ),
+    });
+  };
+
   const attach = (kind: 'photo' | 'camera' | 'voice' | 'file') => {
     setTray('none');
-    if (kind === 'voice' && real) { setRecording(true); return; }
+    if (kind === 'voice' && real) { startVoice(); return; }
     if (kind === 'photo' && real) { choosePhotoLimit(); return; }
     if (kind === 'camera' && real) { router.push(`/camera/${id}`); return; }
     if (kind === 'file' && real) { chooseFileAccess(); return; }

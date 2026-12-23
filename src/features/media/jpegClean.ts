@@ -8,6 +8,7 @@
  * Only the segment structure is parsed; image data is copied as is. Anything
  * that isn't a well-formed JPEG is refused (null), never sent half-cleaned.
  */
+import { decode, encode } from 'jpeg-js';
 
 /** A minimal JFIF header (APP0, version 1.01, no thumbnail). */
 const JFIF = new Uint8Array([0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]);
@@ -62,3 +63,37 @@ export function hasJpegMetadata(b: Uint8Array): boolean {
 
 /** A JPEG starts with SOI then a marker. Received "photos" must be this before they're decoded. */
 export const isJpeg = (b: Uint8Array): boolean => b.length >= 4 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+
+/** The largest photo a sender's app produces: 2048 px on the long side (photo.ts). */
+const RECEIVED_MAX_MP = 4.3;
+
+/**
+ * Received photos (§25.5: re-encode received images). The untrusted bytes are decoded
+ * by jpeg-js, a memory-safe JavaScript decoder, with size and memory caps, and
+ * re-encoded, so the phone's native image decoder only ever sees a JPEG that SKY
+ * itself produced. Anything that doesn't decode cleanly is refused (null).
+ */
+export function reencodeReceived(b: Uint8Array, quality = 85): Uint8Array | null {
+  if (!isJpeg(b)) return null;
+  let img: { width: number; height: number; data: Uint8Array };
+  try {
+    img = decode(b, { useTArray: true, formatAsRGBA: true, tolerantDecoding: false, maxResolutionInMP: RECEIVED_MAX_MP, maxMemoryUsageInMB: 96 });
+  } catch {
+    return null;
+  }
+  if (!img.width || !img.height) return null;
+  // jpeg-js's encoder returns Buffer.from(bytes) under CommonJS; React Native has no
+  // Buffer. Provide one for this synchronous call only, then restore whatever was there.
+  const g = globalThis as { Buffer?: unknown };
+  const had = Object.prototype.hasOwnProperty.call(g, 'Buffer');
+  const prev = g.Buffer;
+  if (typeof prev === 'undefined') g.Buffer = { from: (a: ArrayLike<number>) => Uint8Array.from(a) };
+  try {
+    const out = encode({ data: img.data, width: img.width, height: img.height }, quality).data;
+    return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+  } catch {
+    return null;
+  } finally {
+    if (had) g.Buffer = prev; else delete g.Buffer;
+  }
+}
