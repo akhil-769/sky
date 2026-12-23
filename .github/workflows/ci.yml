@@ -234,7 +234,10 @@ jobs:
             DATABASE_URL="$TEST_DATABASE_URL" MIGRATE_DATABASE_URL="$TEST_MIGRATE_URL" \
             ./target/debug/sky-server > /tmp/sky-server.log 2>&1 &
           for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:8787/healthz >/dev/null && break; sleep 0.5; done
-          cd .. && SKY_IT_API=http://127.0.0.1:8787 npx jest __tests__/signalRelay.it.test.ts
+          (cd .. && SKY_IT_API=http://127.0.0.1:8787 npx jest __tests__/signalRelay.it.test.ts)
+          # DAST: OWASP API Top 10 attacks against the same live binary (tests/dast.rs).
+          SKY_DAST_URL=http://127.0.0.1:8787 cargo test --locked --test dast -- --nocapture
+          ! grep -Ei "panicked|\bERROR\b" /tmp/sky-server.log
 
   security:
     name: Security · secrets, advisories, SBOM
