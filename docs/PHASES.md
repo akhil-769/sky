@@ -14,7 +14,34 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 8 | Remote Vibe: FCM/APNs push, channels, consent & cooldown on the server | Done |
 | 9 | Groups: MLS (OpenMLS), invites, links & QR, roles, approval, group safety | Done |
 | 10 | Key transparency (AKD), backend hardening, incident response | Done |
-| 11 | Testing & release: verification matrix, DAST, release build checks, MobSF, performance, privacy review, whitepaper, audit / pen-test / bug-bounty preparation | **Done (in-container work): awaiting review** |
+| 11 | Testing & release: verification matrix, DAST, release build checks, MobSF, performance, privacy review, whitepaper, audit / pen-test / bug-bounty preparation | Done (in-container work) |
+| 12 | Closing tracked gaps (not in the spec's §31; defined from the threat model and Phase 11's not-done list): coverage-guided fuzzing, iOS build in CI, KT gossip, 1:1 reports, auto-delete reminders, root/jailbreak warning, iCloud backup exclusion, §32 sweep | **Done (in-container work): awaiting review** |
+
+## Phase 12 (Closing tracked gaps)
+
+The spec's §31 ends at Phase 11. Phase 12 closes the gaps tracked in
+`THREAT_MODEL.md` §6, `MASVS.md` and Phase 11's not-done list, limited to work that can be
+built and checked without phones, accounts or outside people.
+
+| Deliverable | Where |
+|---|---|
+| Coverage-guided fuzzing (cargo-fuzz, libFuzzer + ASan) in CI: every core op, image re-encoders, MLS inspectors, KT proof verification; seeded | `native/sky-mls/fuzz`, `native/sky-kt/fuzz`, CI job `fuzz` |
+| iOS build in CI (macOS 26, Xcode 26.4+): the Rust core as an xcframework, prebuild, pods, Release simulator build of all Swift modules, launch in the simulator. LibSignalClient on iOS moved to 0.86.7 with Signal's own pinned prebuild checksum | `.github/workflows/ios.yml`, `modules/sky-signal/app.plugin.js` |
+| First compile of SKY's Swift on a Mac found and fixed: a `try` on a non-throwing call, a non-private function using a private type, and SignalFfi search paths for importers | `modules/sky-signal/ios` |
+| Key transparency gossip: contacts swap signed heads in encrypted messages; split views and rollbacks between people are caught, with signed evidence | `features/kt/transparency.ts`, core `kt_head` (ADR-028) |
+| Reporting from 1:1 chats and from connection requests (picked messages only, optional block) | `features/safety/ReportForm.tsx`, `report.ts` |
+| Auto-delete reminder: one encrypted push 7 days before, once per deadline | migration 0015, `push.rs`, `features/push` |
+| Root, jailbreak and hooking heuristics: a warning on the privacy dashboard, never a block | `modules/sky-device` (ADR-027) |
+| iOS: encrypted database excluded from iCloud and Finder backups | `modules/sky-device`, `storage/encryptedDb.ts` |
+| §32 sweep: errors and built features no longer labelled "planned"; stale "comes in Phase N" copy fixed | `ui/components/PhaseSheet.tsx` and 20 call sites |
+
+### Not done (still needs people, accounts or devices)
+- Everything on Phase 11's list below except iOS compilation, the root warning, iCloud
+  exclusion and fuzzing: audits, a pen test, the bug bounty, every physical-device test
+  (now including the integrity checks on a rooted and a jailbroken phone), Play
+  Integrity / App Attest, store submission.
+- **iOS on a phone:** IOS_STATUS
+- **Incognito keyboard flag** (Android): React Native has no prop for it; still a gap.
 
 ## Phase 11 (Testing and release)
 

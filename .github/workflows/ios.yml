@@ -91,7 +91,12 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
             build 2>&1 | tee xcodebuild.log | grep -E "error:|warning: .*Sky|BUILD (SUCCEEDED|FAILED)" || true
-          grep -q "BUILD SUCCEEDED" xcodebuild.log
+          if ! grep -q "BUILD SUCCEEDED" xcodebuild.log; then
+            # The linker's own explanation (undefined or duplicate symbols) is not an
+            # "error:" line, so print it.
+            grep -E -B3 -A30 "Undefined symbols|duplicate symbol|^ld: " xcodebuild.log | head -150 || true
+            exit 1
+          fi
       # The app starts, loads its native modules and stays up. A crash on launch (a
       # missing symbol, a module that fails to register) ends the process.
       - name: Launch in the simulator
