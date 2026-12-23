@@ -3,7 +3,7 @@
 A privacy-first messenger for Gen Z: expressive like a sticker app, private like Signal,
 with a look of its own. **You start invisible.**
 
-> **Status: Phase 10: key transparency and hardening.** 1:1 chats use the Signal protocol
+> **Status: Phase 11: testing and release preparation.** 1:1 chats use the Signal protocol
 > (libsignal: PQXDH, Double Ratchet, sealed sender, safety numbers) on up to five
 > devices, and every identity key is in a public, verifiable log (Meta's AKD), so the
 > app notices if the server swaps someone's key. Group chats use MLS (RFC 9420) through
@@ -11,7 +11,10 @@ with a look of its own. **You start invisible.**
 > yet independently audited (see [`SECURITY.md`](SECURITY.md)). Also built: ephemeral media, locked chats and Vault, decoy PIN, Tor
 > routing, encrypted push and Remote VIBEs. The Android build is built and tested in CI;
 > the iOS build hasn't been tested, and nothing has run on physical phones yet. Demo chats
-> are labelled as such. See [`docs/PHASES.md`](docs/PHASES.md).
+> are labelled as such. Release preparation is done: the release build and its checks run in CI,
+> along with DAST, a load test, the privacy review and the [whitepaper](docs/WHITEPAPER.md).
+> The audit, the pen test and device testing still need outside parties and real phones.
+> See [`docs/PHASES.md`](docs/PHASES.md).
 
 ## Run it
 

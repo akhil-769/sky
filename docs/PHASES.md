@@ -13,8 +13,40 @@ Work goes one phase at a time, with a review stop at the end of each.
 | 7 | Advanced privacy: real chat lock, decoy PIN, encrypted Vault, files, Network Protection, auto-delete | Done |
 | 8 | Remote Vibe: FCM/APNs push, channels, consent & cooldown on the server | Done |
 | 9 | Groups: MLS (OpenMLS), invites, links & QR, roles, approval, group safety | Done |
-| 10 | Key transparency (AKD), backend hardening, incident response | **Done: awaiting review** |
-| 11 | Testing & release: MASTG/MobSF, pen test, independent crypto audit, bug bounty | |
+| 10 | Key transparency (AKD), backend hardening, incident response | Done |
+| 11 | Testing & release: verification matrix, DAST, release build checks, MobSF, performance, privacy review, whitepaper, audit / pen-test / bug-bounty preparation | **Done (in-container work): awaiting review** |
+
+## Phase 11 (Testing and release)
+
+| Deliverable | Where |
+|---|---|
+| §33 verification matrix: every requirement mapped to its tests and marked Automated, Partial or Not done | `docs/security/VERIFICATION.md` |
+| Gap tests and the fixes they found: microphone explanation before the first prompt, release invariants, logs checked for secrets, usernames and IPs, no presence in any API, secret scan of the production bundle | `__tests__/releaseInvariants.test.ts`, `server/tests/api.rs`, `scripts/scan-bundle.mjs` |
+| DAST in CI: OWASP API Top 10 (2023) against the live server binary (BOLA/BFLA, auth, mass assignment, limits, SSRF, 280 malformed requests, never a 5xx) | `server/tests/dast.rs` |
+| Release build in CI: R8 and Hermes; the APK is checked (flags, pins, exported components, native libraries, R8 ran); MobSF static scan with triage; optional signing | `scripts/check-apk.sh`, `scripts/mobsf-scan.sh`, `tools/mobsf/` |
+| MASVS v2 L2+R self-assessment | `docs/security/MASVS.md` |
+| Performance: relay load test (2,945 msg/s, p99 39 ms). **Found and fixed a pool deadlock** that would have taken the relay down at about 20 concurrent senders | `docs/PERFORMANCE.md`, migration 0014 |
+| Received photos, GIFs and WebP re-encoded by pure-Rust decoders before display (zero-click image route closed) | `native/sky-mls` `jpeg_reencode`, `anim_reencode` (ADR-026) |
+| npm audit gate with expiring triage (two new high domutils advisories triaged) | `scripts/audit-npm.mjs`, `tools/npm-audit/triage.json` |
+| Privacy review: data inventory from every migration, retention, deletion, known limits | `docs/PRIVACY.md` |
+| Whitepaper | `docs/WHITEPAPER.md` |
+| Briefs and policies for what needs outside parties: crypto audit, pen test, bug bounty, transparency reports | `docs/security/AUDIT_BRIEF.md`, `PENTEST_SCOPE.md`, `BUG_BOUNTY.md`, `docs/TRANSPARENCY_REPORT_TEMPLATE.md` |
+| Device test plan D-1 to D-13 | `docs/security/DEVICE_TEST_PLAN.md` |
+| Store readiness: data safety and App Store label answers, UGC, deletion, export | `docs/STORE_READINESS.md` |
+
+### Not done (needs people, accounts or devices outside this container)
+- **Independent crypto audit, penetration test, bug bounty:** the briefs are ready;
+  none has been commissioned.
+- **Physical phones:** every device test (D-1 to D-13) is unrun, including pinning under
+  interception, Tor leak capture, Frida, and performance on low-end phones.
+- **iOS:** no iOS build yet; the Swift modules have never been compiled.
+- **App attestation and root warning** (Play Integrity / App Attest): these need a Google
+  Cloud project and an Apple account. MASVS-RESILIENCE gaps.
+- **Store submission:** the privacy policy and terms need a legal review; also the web
+  deletion page, the upload key, the APNs key and BIS export self-classification
+  (`STORE_READINESS.md`).
+- **Smaller gaps:** iCloud backup exclusion for the database file, the incognito keyboard
+  flag, coverage-guided fuzzing.
 
 ## Phase 10 (Key transparency and backend hardening)
 

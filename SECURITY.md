@@ -35,3 +35,14 @@ listed as a gap in `docs/security/THREAT_MODEL.md` §6, unless you show real imp
 See `docs/security/INCIDENT_RESPONSE.md`. For critical client bugs the server can refuse
 old app versions (`SKY_MIN_APP_VERSION`); for credential incidents operators can sign
 accounts out everywhere (`sky-server revoke-sessions`).
+
+## Documents
+- How SKY's security works: [`docs/WHITEPAPER.md`](docs/WHITEPAPER.md); what the server
+  stores: [`docs/PRIVACY.md`](docs/PRIVACY.md).
+- Threat model and known gaps: [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md);
+  MASVS self-assessment: [`docs/security/MASVS.md`](docs/security/MASVS.md);
+  what is tested, and how: [`docs/security/VERIFICATION.md`](docs/security/VERIFICATION.md).
+- For outside reviewers: [`AUDIT_BRIEF.md`](docs/security/AUDIT_BRIEF.md),
+  [`PENTEST_SCOPE.md`](docs/security/PENTEST_SCOPE.md),
+  [`DEVICE_TEST_PLAN.md`](docs/security/DEVICE_TEST_PLAN.md). The bug bounty starts after
+  launch ([`BUG_BOUNTY.md`](docs/security/BUG_BOUNTY.md)); until then, report here.

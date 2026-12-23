@@ -53,6 +53,10 @@ The dalek crates are the de-facto Rust Ed25519 implementation.
 | Client (in `sky-mls`) | `blake3` 1 with the `pure` feature | Pulled in by AKD; the pure-Rust build keeps the Android build free of C/assembly steps |
 | Tests only | `proptest` 1, `fast-check` 4 | Property tests of every untrusted-input parser (no runtime code) |
 | CI only | `semgrep` 1.190.0 | SAST: SKY's own rules (`tools/semgrep/`) and community rulesets |
+| Client (in `sky-mls`) | `jpeg-decoder` 0.3, `jpeg-encoder` 0.7, `gif` 0.14, `image-webp` 0.2 (pure Rust) | Re-encoding received photos, GIFs and WebP before display (no crypto). ADR-026 |
+| Client | `jpeg-js` 0.4.4 (exact) | Also the fallback re-encoder for received photos where the native core is absent |
+| Build | `expo-build-properties` ~58.0 | R8 minify and resource shrinking, cleartext off in release builds |
+| CI only | MobSF v4.7.1 (Docker image pinned by digest) | Static scan of the release APK; untriaged high findings fail (`tools/mobsf/triage.json`) |
 
 ## Triage log
 

@@ -24,7 +24,7 @@ untested on phones or incomplete) · **Gap** (not implemented; tracked).
 | **MASVS-CODE-1** Up-to-date platform | Met | Expo SDK 58 targets the current Android API level; `targetSdkVersion` printed by the APK check. |
 | **MASVS-CODE-2** Enforced updates | Met | Server minimum version → 426 and an "Update SKY" screen (`version.test.ts`, `old_apps_are_told_to_update_…`). |
 | **MASVS-CODE-3** No known-vulnerable components | Met | `npm audit` (high), `cargo audit` on server and both cores, SBOM; triage in `DEPENDENCIES.md`. |
-| **MASVS-CODE-4** Untrusted input validated | Met | Strict parsers for all network/QR/push/storage input, property-tested; received photos re-encoded by a memory-safe decoder; files type-checked by content. |
+| **MASVS-CODE-4** Untrusted input validated | Met | Strict parsers for all network/QR/push/storage input, property-tested; received photos, GIFs and WebP re-encoded by pure-Rust decoders with limits (ADR-026); files type-checked by content. |
 | **MASVS-RESILIENCE-1** Platform integrity | Gap | No root/jailbreak warning yet; no Play Integrity / App Attest (needs Google Cloud and Apple accounts). Planned as risk signals, never hard blocks. |
 | **MASVS-RESILIENCE-2** Anti-tampering | Gap | Release APK signed with the upload key in CI (when configured); no runtime signature or integrity check. |
 | **MASVS-RESILIENCE-3** Anti-static analysis | Partial | R8 obfuscation and Hermes bytecode (APK check). No string encryption, deliberately (no secrets in the app to protect). |
