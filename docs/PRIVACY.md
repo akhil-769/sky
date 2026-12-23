@@ -20,7 +20,7 @@ bodies arrive end-to-end encrypted (Signal Protocol for 1:1, MLS for groups), an
 | Discoverable flag, `strangers_see`, group-invite policy | Your privacy settings | Until deleted |
 | Recovery PIN hash (Argon2id), registration-lock salt/hash, failure counter | Account recovery and registration lock | Until deleted |
 | `created_at` | Abuse limits | Until deleted |
-| `autodelete_days`, `delete_after` | Auto-delete after inactivity (30/90/183/365 days) | Until deleted |
+| `autodelete_days`, `delete_after`, `delete_reminded` | Auto-delete after inactivity (30/90/183/365 days), and the deadline a reminder push went out for | Only while auto-delete is on |
 
 There is no phone number, email address, real name, date of birth or IP address.
 
@@ -59,7 +59,7 @@ delivered or expired (at most 7 days, or the group timer). Group names, pictures
 message content are inside MLS and never reach the server.
 
 ### Safety (`reports`, `security_events`)
-Reports you file: the target, the reason, and only the evidence you chose to attach.
+Reports you file (about a group, or a person from a 1:1 chat): the target, the reason, and only the evidence you chose to attach (messages you picked, as your phone decrypted them). The person reported isn't told who reported them.
 Security events: device added or removed, recovery, with the device name. **Both are
 deleted after 90 days.**
 
@@ -109,8 +109,9 @@ ADR-024).
 - **Delete account** (Settings) removes the account row; foreign keys cascade to devices,
   keys, sessions, connections, queued messages, files, group memberships and VIBEs in
   the same transaction.
-- **Auto-delete** does the same after the inactivity period you chose (swept daily,
-  `sweep()` in server/src/lib.rs).
+- **Auto-delete** does the same after the inactivity period you chose (swept every five
+  minutes, `sweep()` in server/src/lib.rs). If notifications are on, one encrypted
+  reminder push goes out 7 days before (`push::send_auto_delete_reminders`).
 - **Group messages already delivered** to other people stay on their phones, as with any
   messenger.
 

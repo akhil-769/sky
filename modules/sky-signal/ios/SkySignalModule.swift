@@ -152,7 +152,7 @@ private func bundle(_ o: J) throws -> PreKeyBundle {
 
 // MARK: - Operations
 
-func signalDispatch(_ op: String, _ a: J) throws -> Any {
+private func signalDispatch(_ op: String, _ a: J) throws -> Any {
   let ctx = NullContext()
   switch op {
   case "newIdentity":

@@ -246,6 +246,17 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 | Identities or IPs in logs | `logs_never_contain_secrets` also checks usernames, route templates and client IPs |
 | A vulnerable dependency ships unnoticed | npm audit gate with expiring triage; cargo audit with `--deny warnings` |
 
+## 5l. Phase 12 controls (closing tracked gaps)
+| Threat | Control |
+|---|---|
+| A server shows two people different key logs (split view) | Contacts gossip signed heads in encrypted messages; two signed roots for one epoch raise an alert with both heads kept as evidence; a newer head from a contact catches a rollback (ADR-028) |
+| A contact forges a head to raise a false alarm | Gossiped heads count only if the server's pinned key signed them (`kt_head`, strict Ed25519) |
+| Abuse in 1:1 chats goes unreported | Report from the chat menu; only picked messages are sent; optional block |
+| An inactive account is deleted without warning | One encrypted reminder push 7 days before, at most once per deadline |
+| The encrypted database ends up in iCloud or Finder backups | Excluded from backup when it opens (iOS); Android already has `allowBackup=false` |
+| Root, jailbreak or hooking tools read SKY's data while unlocked | Heuristic checks, shown as a warning on the privacy dashboard; never blocks (ADR-027) |
+| Memory-safety bugs in parsers and decoders | cargo-fuzz with ASan on every core op, the image re-encoders, MLS inspectors and KT verification, in CI |
+
 ## 6. Known gaps (tracked)
 - **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
   never compiled. Android is built in CI; neither has run on a physical phone yet.
@@ -261,15 +272,20 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 - **Sealed-sender keys:** the trust root's private key must stay offline. Whoever holds
   it (or the server's certificate key) can mint certificates. These only label who sent
   a message: the inner Signal session still authenticates the sender's identity key.
-- Reporting exists for groups (Phase 9); 1:1 chats still show a description only.
+- ~~Reporting is groups-only~~: 1:1 chats report too (Phase 12). Evidence is only the
+  messages the reporter picks; a reporter can make up evidence, so reports are leads,
+  not proof.
 - **Group senders aren't sealed:** the server knows who posts to which group and when.
 - **Group crash desync:** a crash between posting a commit and saving state can leave a
   device behind; it has to leave and rejoin.
 - **Ghost members:** clients warn, but the roster itself is the server's word. Key
   transparency (Phase 10) covers 1:1 identity keys, not group rosters or MLS device keys.
-- **Key transparency has no gossip yet** (ADR-024): a server showing one person a forked
-  log is caught only if that app already saw a conflicting head, or an auditor compares.
-  First contact trusts what is logged then. Lookups show the server who looks up whom.
+- **Key transparency gossip is between contacts only** (ADR-028): contacts swap signed
+  heads once a day inside encrypted messages, so a fork is caught when two people who
+  talk to each other were shown different logs, or when the server rolls one of them
+  back. Someone with no contacts, or whose contacts all see the same fork, is still
+  exposed until an auditor compares. First contact trusts what is logged then. Lookups
+  show the server who looks up whom.
 - ~~Property tests, not coverage-guided fuzzing~~: Phase 12 adds cargo-fuzz (libFuzzer
   with AddressSanitizer). It covers the image re-encoders, every core op, the MLS
   inspectors the server uses, and KT proof verification (seeded from a real directory),
@@ -292,7 +308,8 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
   times are visible in the database (inside SQLCipher). Contents and names aren't.
 - **Network Protection is Android-only** and needs Orbot for Tor. A malicious custom proxy
   sees that you use SKY (not content). Not verified on a device yet.
-- **Auto-delete reminders** aren't sent yet (push exists now; the reminder job doesn't).
+- ~~Auto-delete reminders aren't sent~~: one encrypted push 7 days before (Phase 12);
+  only if notifications are on, so it can be missed.
 - **Files opened in another app** can be kept by that app; SKY can't recall them.
 - **Push delivery is unverified on devices:** FCM and APNs are tested against mocks only.
   Real delivery needs a Firebase project, an APNs key and phones.
@@ -352,3 +369,6 @@ Added in Phase 11:
 - **Not independently audited or pen-tested.** Briefs are ready (`AUDIT_BRIEF.md`,
   `PENTEST_SCOPE.md`); nothing has been run on physical phones (`DEVICE_TEST_PLAN.md`).
 - **No iOS build yet:** the Swift modules have never been compiled.
+- **Root and jailbreak checks are heuristics** (ADR-027): anyone in control of the phone
+  can hide from them, and some custom ROMs trip them. SKY only warns; it never blocks,
+  and it sends nothing about the result to the server.

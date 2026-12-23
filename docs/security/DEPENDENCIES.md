@@ -20,7 +20,7 @@ CI runs four dependency and secret gates on every push (`.github/workflows/ci.ym
 | Server | `ed25519-dalek` 3 / `curve25519-dalek` 5.1 | Signature verification (`verify_strict`) |
 | Server | `argon2` 0.5, `sha2`, `hmac`, `subtle` | Password hash, digests, MAC, constant-time compare |
 | Client (Android) | `org.signal:libsignal-android` 0.86.5 | Signal protocol: PQXDH, Double Ratchet, safety numbers. ADR-017 |
-| Client (iOS, untested) | `LibSignalClient` v0.86.5 (Signal's repository, pinned tag) | Same, iOS. ADR-017 |
+| Client (iOS, compiled in CI) | `LibSignalClient` v0.86.7 (Signal's repository, pinned tag; prebuilt FFI checked against the SHA-256 Signal-iOS pins) | Same, iOS. 0.86.7 because Signal published no iOS checksum for 0.86.5; same 0.86 line and wire format. ADR-017 |
 | Tests only | `@signalapp/libsignal-client` 0.86.6 (exact) | Same library on Node for tests and interop |
 | Server | `libsignal-protocol` v0.110.0 (Signal's repository, pinned git tag) | Sealed-sender server and sender certificates only. ADR-018. Needs `protoc` to build |
 | Client | `expo-sqlite` with SQLCipher | Encrypted on-device database |

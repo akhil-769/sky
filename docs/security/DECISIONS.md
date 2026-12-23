@@ -809,3 +809,70 @@ from configs, ADR-007), and images the user picks themselves.
 - Property tests with random corruption (`tests/properties.rs`).
 - `__tests__/reencode.test.ts`: the core is preferred, refusals propagate, and the
   fallbacks work.
+
+## ADR-027: Root, jailbreak and hooking checks warn and never block
+
+**Context.** OWASP MASVS-RESILIENCE asks apps to detect a compromised platform. On a
+rooted or jailbroken phone, or with Frida or Xposed injected into SKY, other code can
+read SKY's decrypted messages and keys while the app is unlocked. That is outside what
+encryption can protect.
+
+**Decision.** A local Expo module, `modules/sky-device`, reports heuristic signals:
+- Android: an `su` binary, Magisk files, a system signed with test keys, a userdebug or
+  eng build, and Frida, Gadget, Xposed, LSPosed or Substrate in `/proc/self/maps`.
+- iOS: jailbreak files (rootful and rootless, `/var/jb`), a write outside the sandbox,
+  and hooking libraries among the loaded dyld images. Nothing in the simulator.
+
+The privacy dashboard shows a warning only when a check fires. The warning says what
+was found, that SKY still works, and that the checks are hints, not proof. SKY never
+blocks, never sends the result anywhere, and asks for no permission.
+
+**Why not block.** Every one of these checks can be hidden from by whoever controls the
+phone, so blocking would stop honest people (custom ROMs, developers) and not
+attackers. The honest value is telling someone their phone can't keep SKY's promises.
+
+**Same module.** `excludeFromBackup(path)` marks the SQLCipher directory excluded from
+iCloud and Finder backups on iOS when the database opens (MASVS-STORAGE). The database
+is already useless without its `ThisDeviceOnly` Keychain key, but now it also stays off
+Apple's servers. On Android it is a no-op: `allowBackup=false` already covers it.
+
+**Tests.** `__tests__/deviceIntegrity.test.ts` covers the wording: unknown signals are
+ignored, a missing answer is "unknown", never "safe". The native checks compile in CI
+(Android and iOS); they have not been run on a rooted or jailbroken phone yet.
+
+## ADR-028: Key transparency gossip between contacts
+
+**Context.** ADR-024's phone-side checks catch a split view (two signed roots for one
+epoch) only when the same phone sees both. A server that consistently shows Alice one
+log and Bob another would go unnoticed until an outside auditor compared.
+
+**Decision.** Contacts compare. Once a day, after a contact's KT check verifies, the
+app sends that contact its newest signed head (`{epoch, root, signature}`) as a `kth`
+message. The message is Signal-encrypted, sealed where possible, and never urgent, so
+it never triggers a push. On receipt:
+1. The core's `kt_head` op checks the head's signature against the pinned head-signing
+   key (strict Ed25519). Anything else is ignored, so a contact can't forge an alarm.
+2. If this phone holds a head for that epoch (the newest, plus the last 32 by epoch):
+   - same root: consistent;
+   - other root: a split alert. Both signed heads are kept as evidence: together they
+     prove the server signed two different logs.
+3. If the epoch is newer than anything seen, it is adopted. A server that later shows
+   this phone an older epoch is then caught as a rollback, and a different root for
+   that epoch as a split.
+
+`kth` is refused inside a sync from one's own devices and is never stashed into locked
+chats.
+
+**Limits.**
+- Only contacts gossip. Someone with no contacts, or whose contacts all see the same
+  fork, depends on auditors.
+- Gossip reveals nothing new to the relay: heads are public, and the envelope is
+  encrypted like any message.
+- The server learns that two connections exchanged a message, which it already knew.
+
+**Tests.**
+- `native/sky-mls/tests/kt.rs`: `kt_head` accepts the real signature; refuses another
+  root, another key and bad arguments.
+- `__tests__/kt.test.ts`: consistent, split with evidence, older epochs compared,
+  adopt-then-rollback, adopt-then-split, forged and malformed heads ignored.
+- `__tests__/ktGossipWire.test.ts`: wire round-trip and refusals.

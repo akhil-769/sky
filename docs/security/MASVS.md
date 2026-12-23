@@ -9,7 +9,7 @@ untested on phones or incomplete) · **Gap** (not implemented; tracked).
 
 | Control | Status | Implementation · Evidence |
 |---|---|---|
-| **MASVS-STORAGE-1** Sensitive data stored securely | Met (Android), Partial (iOS) | SQLCipher database, key in Keystore/Keychain (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`); locked chats and Vault sealed with PIN-derived keys (Argon2id). `persist.test.ts`, `sealedSpace.test.ts`, `lockKeys.test.ts`. iOS: the database file isn't flagged excluded from iCloud backup yet (it is ciphertext under a device-only key). |
+| **MASVS-STORAGE-1** Sensitive data stored securely | Met (Android); Met in code (iOS, not yet run on a phone) | SQLCipher database, key in Keystore/Keychain (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`); locked chats and Vault sealed with PIN-derived keys (Argon2id). `persist.test.ts`, `sealedSpace.test.ts`, `lockKeys.test.ts`. iOS: the database directory is excluded from iCloud and Finder backups when it opens (`modules/sky-device`, ADR-027); it is also ciphertext under a device-only key. |
 | **MASVS-STORAGE-2** No leakage of sensitive data | Met | `allowBackup=false` (APK check); no AsyncStorage, no app logging (semgrep rules); decrypted media in memory only (`mediaMemory.test.ts`), FLAG_SECURE on media, locked chats, Vault, lock screen; app-switcher blur on iOS. Keyboard learning: autocorrect off in SKY's text fields, but no platform "incognito keyboard" flag (gap below). |
 | **MASVS-CRYPTO-1** Strong, current cryptography | Met | libsignal (PQXDH, Double Ratchet), OpenMLS, AKD, Argon2id, XSalsa20-Poly1305 (tweetnacl), OS random only (`src/lib/random.ts`, semgrep `sky-no-math-random-for-secrets`). No homemade crypto (ADR-017, -023, -024). |
 | **MASVS-CRYPTO-2** Key management | Met | Key hierarchy identity → device → session → per-media keys; prekey rotation and refill; keys in platform stores; wiped buffers where the runtime allows (JS strings can't be wiped: documented in the threat model). |
@@ -25,10 +25,10 @@ untested on phones or incomplete) · **Gap** (not implemented; tracked).
 | **MASVS-CODE-2** Enforced updates | Met | Server minimum version → 426 and an "Update SKY" screen (`version.test.ts`, `old_apps_are_told_to_update_…`). |
 | **MASVS-CODE-3** No known-vulnerable components | Met | `npm audit` (high), `cargo audit` on server and both cores, SBOM; triage in `DEPENDENCIES.md`. |
 | **MASVS-CODE-4** Untrusted input validated | Met | Strict parsers for all network/QR/push/storage input, property-tested; received photos, GIFs and WebP re-encoded by pure-Rust decoders with limits (ADR-026); files type-checked by content. |
-| **MASVS-RESILIENCE-1** Platform integrity | Gap | No root/jailbreak warning yet; no Play Integrity / App Attest (needs Google Cloud and Apple accounts). Planned as risk signals, never hard blocks. |
+| **MASVS-RESILIENCE-1** Platform integrity | Partial | Root, jailbreak and hooking heuristics (`modules/sky-device`, ADR-027), shown as a warning on the privacy dashboard and never a block; wording tested in `deviceIntegrity.test.ts`. Not yet run on a rooted or jailbroken phone. No Play Integrity / App Attest (needs Google Cloud and Apple accounts). |
 | **MASVS-RESILIENCE-2** Anti-tampering | Gap | Release APK signed with the upload key in CI (when configured); no runtime signature or integrity check. |
 | **MASVS-RESILIENCE-3** Anti-static analysis | Partial | R8 obfuscation and Hermes bytecode (APK check). No string encryption, deliberately (no secrets in the app to protect). |
-| **MASVS-RESILIENCE-4** Anti-dynamic analysis | Gap | No debugger/hook detection. SKY's security doesn't depend on it: there are no secrets in the app, and the server enforces limits and consent. |
+| **MASVS-RESILIENCE-4** Anti-dynamic analysis | Partial | Hooking frameworks (Frida, Xposed, LSPosed, Substrate, libhooker, ElleKit) in SKY's process are reported as an integrity warning (ADR-027); no debugger detection. SKY's security doesn't depend on it: there are no secrets in the app, and the server enforces limits and consent. |
 | **MASVS-PRIVACY-1** Minimal access to sensitive data | Met | No contacts, location, storage or media permissions (blocked in the manifest, APK check); camera/mic only on tap after an explanation. |
 | **MASVS-PRIVACY-2** Prevents identification | Met | No phone number or email; no analytics, ad or crash SDKs (`releaseInvariants.test.ts`); sealed sender; metadata kept minimal (`PRIVACY.md`). |
 | **MASVS-PRIVACY-3** Transparency | Met | Privacy dashboard in the app; `PRIVACY.md`; this checklist and the threat model are public. |
@@ -43,12 +43,12 @@ untested on phones or incomplete) · **Gap** (not implemented; tracked).
 | Network (TLS, pinning) | Config checks | Interception with a user CA and mitmproxy (D-3) |
 | Platform interaction | Exported components, deep-link parsers | Intent fuzzing with drozer (D-4) |
 | Code quality (input) | Property tests, semgrep | — |
-| Resilience | R8/Hermes check | Frida/objection review (D-9), once resilience controls exist |
+| Resilience | R8/Hermes check | Frida/objection review (D-9): check the integrity warning fires |
 
 ## Tracked gaps from this checklist
-1. Root/jailbreak warning (RESILIENCE-1).
+1. ~~Root/jailbreak warning (RESILIENCE-1)~~: Phase 12, ADR-027 (heuristic, warns only).
 2. Play Integrity and App Attest as abuse signals (RESILIENCE-1/2).
-3. iOS: mark the database excluded from iCloud backup (STORAGE-1).
+3. ~~iOS: mark the database excluded from iCloud backup (STORAGE-1)~~: Phase 12.
 4. Incognito keyboard flag on Android (`IME_FLAG_NO_PERSONALIZED_LEARNING`) for message
    and PIN fields; React Native exposes no prop for it, so it needs a small native
    change (STORAGE-2).
