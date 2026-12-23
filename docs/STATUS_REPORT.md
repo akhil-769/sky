@@ -14,7 +14,7 @@ verified on a device. Status is updated as work lands; see the dated log at the 
 | 3 | Real-time messaging | **Complete** (CI): WebSocket relay with queueing; Signal protocol 1:1, MLS groups |
 | 4 | Verified end-to-end encryption | **Complete** (CI): libsignal (PQXDH, Double Ratchet, sealed sender), safety numbers, key transparency (AKD), MLS via OpenMLS. Not independently audited |
 | 5 | Secure profiles and contact discovery | **Complete** (CI): exact-username discovery (can be turned off), QR and pairing codes, requests, blocks; profile fields per audience |
-| 6 | Image, video, document, voice sharing | **Partial**: images, GIFs, documents and voice notes in 1:1 chats and groups (group blobs, members only, per-member view limits). **Missing: video** |
+| 6 | Image, video, document, voice sharing | **Done**: images, GIFs, documents, voice notes and video, in 1:1 chats and groups (ADR-034: group blobs for members only, per-member view limits, video metadata removed). Device test D-16 |
 | 7 | Reliable push notifications | **Partial**: server FCM/APNs senders, encrypted payloads, client channels. **Needs a Firebase project** (`google-services.json`, service account); never delivered for real |
 | 8 | Delivery and read receipts | **Partial**: 1:1 (mutual opt-in, end-to-end encrypted). **Missing in groups** |
 | 9 | Offline messaging and sync | **Partial**: server queues for offline devices; multi-device self-sync. Sending while offline marks the message failed (manual resend); no automatic outbox |
@@ -50,8 +50,8 @@ Everything marked Complete above, plus:
 
 ## Missing
 1. Voice and video calls.
-2. Video sharing (1:1 and groups).
-3. Photos, voice notes and files in groups.
+2. ~~Video sharing~~: done (ADR-034).
+3. ~~Photos, voice notes and files in groups~~: done (ADR-034).
 4. Group receipts and typing indicators.
 5. ~~Incognito keyboard~~: done (ADR-033); device test D-15.
 6. Production AAB in CI (only the APK is built).
@@ -101,3 +101,4 @@ Everything marked Complete above, plus:
   chat list and a Vault with generic notes naming no one; no local stand-in groups.
 - 2026-12-23: incognito keyboard on every text field (ADR-033).
 - 2026-12-23: photos, voice notes, files and GIFs in groups (migration 0017, `group_blobs`).
+- 2026-12-23: video sharing in 1:1 and groups, metadata removed and checked on both phones (ADR-034).

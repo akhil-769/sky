@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, KeyboardAvoidingView, Platform, ScrollView, TextInput, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { pickPhoto } from '@/features/media/photo';
+import { pickVideo, videoFile, type VideoFile } from '@/features/media/video';
+import { VideoViewer } from '@/features/media/VideoViewer';
 import { StickerTray } from '@/features/stickers/StickerTray';
 import { GifPicker } from '@/features/media/GifPicker';
 import { EffectBurst } from '@/features/personality/EffectBurst';
@@ -67,6 +69,9 @@ export default function ChatScreen() {
   const [recording, setRecording] = useState(false);
   const [listenOnce, setListenOnce] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [playing, setPlaying] = useState<VideoFile | null>(null);
+  // The decrypted copy exists only while it plays.
+  useEffect(() => () => playing?.dispose(), [playing]);
   // The long-press menu: which message, and where the finger was.
   const [menu, setMenu] = useState<{ id: string; y: number } | null>(null);
   // Only the screen in front reports screenshots (the photo viewer reports its own).
@@ -135,6 +140,7 @@ export default function ChatScreen() {
     loadVoice: real ? msgr.loadVoice : undefined,
     loadImage: real ? msgr.loadImage : undefined,
     onOpenFile: real ? (m) => openFile(m) : undefined,
+    onOpenVideo: real ? (m) => openVideo(m) : undefined,
     onRetry: real ? msgr.retry : undefined,
     onReplayVibe: (pat) => previewPattern(VIBE_PATTERNS.find((v) => v.id === pat)?.timings ?? []),
     onVibeBack: real ? (pat) => router.push({ pathname: '/vibe/[id]', params: { id, pattern: pat } }) : undefined,
@@ -347,16 +353,18 @@ export default function ChatScreen() {
     });
   };
 
-  const attach = (kind: 'photo' | 'camera' | 'voice' | 'file') => {
+  const attach = (kind: 'photo' | 'camera' | 'voice' | 'file' | 'video') => {
     setTray('none');
     if (kind === 'voice' && real) { startVoice(); return; }
     if (kind === 'photo' && real) { choosePhotoLimit(); return; }
     if (kind === 'camera' && real) { router.push(`/camera/${id}`); return; }
     if (kind === 'file' && real) { chooseFileAccess(); return; }
+    if (kind === 'video' && real) { chooseVideoAccess(); return; }
     const info = ({
       photo: { title: 'Send a photo', kind: 'notice', body: 'Photos work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['The system photo picker: no permission, SKY sees only the photo you pick', 'Location, camera and time details (EXIF) removed before sending', 'View once, twice, three or five times, or until it expires, counted by the server', 'Each photo gets its own key; opening one needs a ticket that lasts a minute'] },
       camera: { title: 'SKY Camera', kind: 'notice', body: 'SKY Camera works in real chats with your connections. Camera permission is asked only when you take a photo, with an explanation first. Say no and you can still edit a photo you pick.', points: ['Drop your SKY Self into the photo as a layer: drag, pinch, twist, flip, change mood', 'Text, doodles and stickers', 'Flattened on your phone, stripped of metadata, sent encrypted with optional view limits'] },
       voice: { title: 'Voice notes', kind: 'notice', body: 'Voice notes work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['Microphone permission is asked the first time you tap Voice, never before', 'Encrypted on your phone; the server stores only scrambled bytes until they expire'] },
+      video: { title: 'Videos', kind: 'notice', body: 'Videos work in real chats with your connections.', points: ['The system video picker: no permission, SKY sees only the video you pick', 'Location, device and time details removed before sending', 'Watch once, or until the chat timer runs out'] },
       file: { title: 'Files', kind: 'notice', body: 'Files work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['PDFs, text, Office and OpenDocument files up to 15 MB, picked with no storage permission', 'Encrypted on your phone with a key only the chat has', 'Open once, or until the chat timer runs out; take it back with Delete for everyone', 'Anyone you send a file to can keep a copy they open. SKY can’t take that back.'] },
     } satisfies Record<string, PhaseInfo>)[kind];
     sheet.show(info);
@@ -401,6 +409,50 @@ export default function ChatScreen() {
       </View>
     ),
   });
+
+  const sendVideo = async (once: boolean) => {
+    try {
+      const v = await pickVideo();
+      if (!v) return;
+      setPhotoBusy(true);
+      await msgr.sendVideo(id, v, once);
+    } catch (e) {
+      const m = e instanceof Error ? e.message : '';
+      sheet.show({ title: 'Video not sent', kind: 'notice', body: m === 'video_too_big' ? 'Videos can be up to 15 MB. Trim it in your gallery app and try again.' : m === 'video_unsupported' ? 'SKY sends MP4 videos as phone cameras record them (H.264, HEVC, VP9 or AV1). This one is in another format.' : 'It couldn’t be uploaded. Check your connection and try again.' });
+    } finally { setPhotoBusy(false); }
+  };
+
+  const chooseVideoAccess = () => sheet.sheet({
+    title: 'Send a video',
+    render: (close) => (
+      <View style={{ gap: 10 }}>
+        <T v="small" muted>Opens your phone’s video picker: SKY gets only the video you choose, with no storage permission. Location, device and time details are removed, then it’s encrypted on this phone with its own key. Up to 15 MB.</T>
+        <Row label="Watch once" detail="Gone from SKY after they play it one time" onPress={() => { close(); setTimeout(() => sendVideo(true), 350); }} />
+        <Row label="Until it expires" detail={`Can be played until the chat timer (${ttlLabel(chat.ttlMs)}) runs out`} onPress={() => { close(); setTimeout(() => sendVideo(false), 350); }} />
+        <T v="small" muted>You can take it back with “Delete for everyone”. SKY can’t stop someone filming their screen.</T>
+      </View>
+    ),
+  });
+
+  async function playVideo(m: Extract<Message, { kind: 'video' }>) {
+    const bytes = await msgr.loadVideo(m);
+    setPlaying(videoFile(m.id, bytes));
+  }
+
+  function openVideo(m: Extract<Message, { kind: 'video' }>): Promise<void> {
+    if (m.from !== 'me' && m.maxViews === 1) {
+      return new Promise((resolve) => sheet.sheet({
+        title: 'Watch once?',
+        render: (close) => (
+          <View style={{ gap: 12 }}>
+            <T muted>This video can be played one time. After that it’s gone from SKY.</T>
+            <Button label="Play now" full onPress={() => { close(); playVideo(m).then(resolve, () => resolve()); }} />
+          </View>
+        ),
+      }));
+    }
+    return playVideo(m);
+  }
 
   async function showFile(m: Extract<Message, { kind: 'file' }>) {
     const bytes = await msgr.loadFile(m);
@@ -503,7 +555,7 @@ export default function ChatScreen() {
 
           {tray === 'attach' ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 4 }}>
-              {([['photo', 'Photo', 'image'], ['camera', 'SKY Camera', 'camera'], ['voice', 'Voice', 'mic'], ['file', 'File', 'file']] as const).map(([k, label, icon]) => (
+              {([['photo', 'Photo', 'image'], ['camera', 'SKY Camera', 'camera'], ['video', 'Video', 'play'], ['voice', 'Voice', 'mic'], ['file', 'File', 'file']] as const).map(([k, label, icon]) => (
                 <Press key={k} onPress={() => attach(k)} accessibilityLabel={label} style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
                   <Icon name={icon} size={17} color={p.onTheirs} /><T v="mono" color={p.onTheirs}>{label}</T>
                 </Press>
@@ -569,6 +621,7 @@ export default function ChatScreen() {
           )}
         </View>
       </KeyboardAvoidingView>
+      {playing ? <VideoViewer uri={playing.uri} onClose={() => setPlaying(null)} /> : null}
       {menu && menuMsg ? (
         <MessageActions p={p} anchorY={menu.y} mine={menuMsg.from === 'me'} mineReaction={reactionOf(menuMsg.reactions, 'me')} motion={!reduceMotion}
           preview={<MessageBubble m={menuMsg} ctx={ctx} firstInRun={false} still />}

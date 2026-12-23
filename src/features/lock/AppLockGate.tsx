@@ -6,6 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import { T } from '@/ui/components/T';
 import { useRawAppState } from '@/state/store';
 import { purgeOpened } from '@/features/media/files';
+import { purgeVideos } from '@/features/media/video';
 import { useLock } from './LockProvider';
 import { UnlockPanel } from './UnlockPanel';
 
@@ -19,7 +20,7 @@ export function AppLockGate() {
   const lock = useLock();
   const insets = useSafeAreaInsets();
   useScreenProtection('applock', state.lock.appLocked || !lock.ready);
-  useEffect(() => { purgeOpened(); }, []); // leftover temporary copies from last time
+  useEffect(() => { purgeOpened(); purgeVideos(); }, []); // leftover temporary copies from last time
   if (!lock.ready) return <View style={cover} />; // never flash content before we know
   if (!state.lock.appLocked) return null;
   return (

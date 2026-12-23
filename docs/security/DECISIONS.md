@@ -1130,3 +1130,52 @@ messages, PINs and recovery keys.
 **Tests.** CI checks that the generated `ExpoModulesPackageList` registers the package.
 The keyboard behaviour itself is a device test (D-15 in `docs/security/DEVICE_TEST_PLAN.md`).
 
+
+## ADR-034: Media in groups, and video
+
+**Context.** Photos, voice notes, files and GIFs worked only in 1:1 chats: a server blob
+belongs to one recipient. Videos weren't supported anywhere. Phone videos carry GPS
+position, device model and capture time, and sometimes whole metadata tracks.
+
+**Decision: group media.**
+- Group attachments are their own object (`group_blobs`, migration 0017). Each is
+  encrypted on the phone with its own key; the key travels inside the MLS message, so
+  only group members' phones can read it. The server stores ciphertext.
+- Any current member may open one. Leaving or being removed ends access at once.
+- View limits are counted per member, in one atomic step. The sender can't open a
+  view-limited attachment (as in 1:1).
+- Tickets carry their own label (`SKY-v1|group-blob-ticket|`): a group ticket never
+  opens a 1:1 blob, or the reverse.
+- Quota counts 1:1 and group attachments together.
+
+**Decision: video.**
+- Picked with the system picker (no permission). MP4, 3GP and QuickTime files up to
+  15 MB and 10 minutes.
+- Before encryption, `src/features/media/mp4.ts` walks the box tree with strict bounds:
+  - every metadata box (`udta`, `meta`, `uuid`/XMP, unknown boxes) becomes a same-size
+    `free` box of zeros, so no chunk offset moves and the video still plays;
+  - creation and modification times in `mvhd`, `tkhd` and `mdhd` are zeroed;
+  - tracks that aren't video or audio are removed and their samples zeroed;
+  - bytes after the last box (vendor trailers) are dropped;
+  - fragmented files, unknown codecs, bad sizes, deep nesting and files with no
+    video track are refused.
+- The receiver runs the same check on the decrypted bytes before the phone's player
+  sees them. A hostile sender can't reach the platform parser with an arbitrary file.
+- Nothing is downloaded or decoded until the video is tapped (no preview frame).
+  Playback uses a private cache copy, deleted when the player closes and at startup.
+  No picture-in-picture, background playback or "now playing" card.
+
+**Limits.**
+- This is a container check, not a re-encode. Unlike photos (ADR-026), the codec
+  bitstream goes to the platform decoder. On Android, media decoders run in a
+  separate, restricted process (mediacodec), and SKY plays nothing without a tap.
+- No in-app trimming or compression: larger videos are refused with a clear message.
+- Anyone can film their screen.
+
+**Tests.** `group_media_is_for_current_members_with_views_counted_per_member` (server):
+membership, per-member views, ticket binding, removal and take-back. DAST covers the new
+endpoints (BOLA). `__tests__/mp4.test.ts` uses real ffmpeg-made videos: GPS, make and
+capture time removed; a subtitle track removed and its text zeroed; the result is
+idempotent; fragmented files, unknown codecs and bad sizes are refused; random
+corruptions never throw. Cleaned files were checked with ffmpeg: they still decode,
+with no location or device tags. Device test D-16.

@@ -39,6 +39,8 @@ export type Message =
   | (Base & { kind: 'image'; blob: string; key: string; w: number; h: number; maxViews?: number; viewsLeft?: number })
   /** A document. maxViews 1 = open once; viewsLeft as for photos. */
   | (Base & { kind: 'file'; blob: string; key: string; name: string; mime: string; size: number; maxViews?: number; viewsLeft?: number })
+  /** A video (ADR-034). maxViews 1 = watch once. */
+  | (Base & { kind: 'video'; blob: string; key: string; w: number; h: number; ms: number; size: number; maxViews?: number; viewsLeft?: number })
   | (Base & { kind: 'gif'; blob: string; key: string; w: number; h: number; mime: 'image/gif' | 'image/webp' })
   | (Base & { kind: 'event'; event: 'screenshot' | 'timer' | 'joined' | 'keyChange'; text: string });
 

@@ -18,6 +18,7 @@ import { ImageBubble } from './ImageBubble';
 import { GifBubble } from './GifBubble';
 import { PollBubble } from './PollBubble';
 import { FileBubble } from './FileBubble';
+import { VideoBubble } from './VideoBubble';
 import { reactionSummary } from '@/features/messaging/reactions';
 
 export type BubbleCtx = {
@@ -58,6 +59,7 @@ export type BubbleCtx = {
   lively?: boolean;
   /** Real chats: decrypt and show a document. */
   onOpenFile?: (m: Extract<Message, { kind: 'file' }>) => Promise<void>;
+  onOpenVideo?: (m: Extract<Message, { kind: 'video' }>) => Promise<void>;
   /** Real chats: retry a message that failed to send. */
   onRetry?: (m: Message) => void;
 };
@@ -140,6 +142,9 @@ export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: 
     case 'file':
       body = <FileBubble m={m} p={p} mine={mine} radius={radius} onOpen={ctx.onOpenFile} />;
       break;
+    case 'video':
+      body = <VideoBubble m={m} p={p} mine={mine} radius={radius} onOpen={ctx.onOpenVideo} />;
+      break;
     case 'poll':
       body = <PollBubble m={m} p={p} mine={mine} radius={radius} motion={!!ctx.motion} onVote={(o) => ctx.onVote(m, o)} onShowVotes={() => ctx.onShowVotes(m)} />;
       break;
@@ -201,7 +206,7 @@ export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: 
         accessibilityHint="Double-tap to react with a heart. Long press for reactions and options."
         accessibilityActions={[{ name: 'longpress', label: 'Reactions and options' }, { name: 'magicTap', label: 'Heart' }]}
         onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'longpress') ctx.onLongPress(m, 300); else ctx.onDoubleTap(m); }}
-        accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' || m.kind === 'voice' || m.kind === 'image' || m.kind === 'gif' || m.kind === 'file' ? 'none' : 'button'}
+        accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' || m.kind === 'voice' || m.kind === 'image' || m.kind === 'gif' || m.kind === 'file' || m.kind === 'video' ? 'none' : 'button'}
         accessibilityLabel={`${mine ? 'You' : ctx.nameOf(m.from)}: ${m.kind === 'text' ? m.text : m.kind}. ${formatDuration(remainingMs(m, ctx.now))} left. Long press for options.`}>
         {body}
         {heart ? <HeartPop key={heart} /> : null}

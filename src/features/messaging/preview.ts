@@ -9,6 +9,7 @@ export function previewText(m: Message | undefined, nameOf: (id: string) => stri
     case 'sticker': return `${who}sticker · ${stickerById(m.stickerId)?.text.replace('\n', ' ') ?? ''}`;
     case 'avatarSticker': return `${who}SKY Self · ${m.caption}`;
     case 'gif': return `${who}GIF`;
+    case 'video': return `${who}video · ${m.maxViews === 1 ? 'watch once' : `${Math.max(1, Math.round(m.ms / 1000))} s`}`;
     case 'file': return `${who}file · ${m.name}${m.maxViews === 1 ? ' · open once' : ''}`;
     case 'duo': return `${who}duo sticker · ${m.caption}`;
     case 'poll': return `poll · ${m.question}`;

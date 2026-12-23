@@ -64,6 +64,8 @@ import { emitGroupFrame, sendToGroup, setViewingChat } from '@/features/groups/g
 import { SentLog, remainingTtl } from './sentLog';
 import { signalSend, type Sealing } from './signalSend';
 import type { Message } from './types';
+import { cleanMp4 } from '@/features/media/mp4';
+import type { PreparedVideo } from '@/features/media/video';
 
 type Grants = { receipts: boolean; typing: boolean; active: boolean };
 
@@ -98,6 +100,10 @@ export type Messenger = {
   sendReaction: (chatId: string, id: string, emoji: string, on: boolean) => void;
   sendFile: (chatId: string, f: { name: string; mime: string; bytes: Uint8Array }, once: boolean) => Promise<void>;
   loadFile: (m: Extract<Message, { kind: 'file' }>) => Promise<Uint8Array>;
+  /** Cleaned of metadata already; checked again here before the phone's player sees it. */
+  sendVideo: (chatId: string, v: PreparedVideo, once: boolean) => Promise<void>;
+  /** Decrypted and re-checked (mp4.ts): null-safe bytes for the player. Uses a view if limited. */
+  loadVideo: (m: Extract<Message, { kind: 'video' }>) => Promise<Uint8Array>;
   /** My whole vote on a poll (empty = take it back). */
   sendVote: (chatId: string, id: string, opts: string[]) => void;
   sendTimer: (chatId: string, ttlMs: number) => void;
@@ -392,7 +398,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const sendDelete = useCallback((chatId: string, id: string) => {
     const m = stateRef.current.messages[chatId]?.find((x) => x.id === id);
     // Deleting a photo or voice note takes its encrypted file off the server too.
-    if (m && m.from === 'me' && (m.kind === 'image' || m.kind === 'voice' || m.kind === 'gif' || m.kind === 'file')) {
+    if (m && m.from === 'me' && (m.kind === 'image' || m.kind === 'voice' || m.kind === 'gif' || m.kind === 'file' || m.kind === 'video')) {
       sessionRef.current.token().then((t) => revokeBlob(t, m.blob, scopeOf(chatId))).catch(() => {});
     }
     forget(id);
@@ -438,8 +444,16 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     sendBody(chatId, { kind: 'file', blob, key: b64url(key), name: f.name, mime: f.mime, size: f.bytes.length, ...(once ? { views: 1 as const } : {}) });
   }, [sendBody]);
 
+  /** A video: its own key, uploaded like a file. */
+  const sendVideo = useCallback(async (chatId: string, v: PreparedVideo, once: boolean) => {
+    if (!canAttach(chatId)) return;
+    const { sealed, key } = sealBlob(v.bytes);
+    const blob = await upload(chatId, sealed, once ? 1 : undefined);
+    sendBody(chatId, { kind: 'video', blob, key: b64url(key), w: v.w, h: v.h, ms: v.ms, size: v.bytes.length, ...(once ? { views: 1 as const } : {}) });
+  }, [sendBody]);
+
   /** Fetch and decrypt media. Uses up a view when limited; when none are left, the key is forgotten too. */
-  const openMedia = useCallback(async (m: Extract<Message, { kind: 'voice' | 'image' | 'gif' | 'file' }>): Promise<Uint8Array> => {
+  const openMedia = useCallback(async (m: Extract<Message, { kind: 'voice' | 'image' | 'gif' | 'file' | 'video' }>): Promise<Uint8Array> => {
     try {
       const { data: sealed, viewsLeft } = await fetchBlob(await sessionRef.current.token(), m.blob, scopeOf(m.chatId));
       if (viewsLeft !== null && m.from !== 'me') a.setViewsLeft(m.chatId, m.id, viewsLeft);
@@ -464,6 +478,15 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     const b = await openMedia(m);
     if (b.length !== m.size || checkFile(m.name, b)?.mime !== m.mime) throw new Error('file is not what it claims');
     return b;
+  }, [openMedia]);
+
+  /** The same container check the sender ran: anything else never reaches the player. */
+  const loadVideo = useCallback(async (m: Extract<Message, { kind: 'video' }>) => {
+    const b = await openMedia(m);
+    const clean = b.length === m.size ? cleanMp4(b) : null;
+    b.fill(0);
+    if (!clean) throw new Error('video is not what it claims');
+    return clean;
   }, [openMedia]);
 
   /**
@@ -930,9 +953,9 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [call, getSignal]);
 
   const value = useMemo<Messenger>(() => ({
-    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, sendFile, loadFile, reportScreenshot, savePrefs, setDuo,
+    status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, sendFile, loadFile, sendVideo, loadVideo, reportScreenshot, savePrefs, setDuo,
     setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, securityAlerts: signedIn ? securityAlerts : [], clearSecurityAlerts, linkDevice, kt, ktContact, ktDevices, ktSetMyDeviceKey,
-  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, sendFile, loadFile, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice, kt, ktContact, ktDevices, ktSetMyDeviceKey]);
+  }), [status, e2ee, typing, active, openChatWith, sendBody, retry, sendEdit, sendDelete, sendReaction, sendVote, sendTimer, sendVoice, loadVoice, sendImage, loadImage, sendGif, sendFile, loadFile, sendVideo, loadVideo, reportScreenshot, savePrefs, setDuo, setTyping, markSeen, setViewing, refreshConnections, safety, verifyScan, setVerified, approveKey, signedIn, securityAlerts, clearSecurityAlerts, linkDevice, kt, ktContact, ktDevices, ktSetMyDeviceKey]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
@@ -952,6 +975,7 @@ export function wireBodyOf(m: Message): WireBody | null {
     case 'voice': return { kind: 'voice', blob: m.blob, key: m.key, ms: m.ms, ...(m.maxViews === 1 ? { views: 1 as const } : {}) };
     case 'image': return { kind: 'image', blob: m.blob, key: m.key, w: m.w, h: m.h, ...(m.maxViews ? { views: m.maxViews as ViewLimit } : {}) };
     case 'gif': return { kind: 'gif', blob: m.blob, key: m.key, w: m.w, h: m.h, mime: m.mime };
+    case 'video': return { kind: 'video', blob: m.blob, key: m.key, w: m.w, h: m.h, ms: m.ms, size: m.size, ...(m.maxViews === 1 ? { views: 1 as const } : {}) };
     case 'file': return { kind: 'file', blob: m.blob, key: m.key, name: m.name, mime: m.mime, size: m.size, ...(m.maxViews === 1 ? { views: 1 as const } : {}) };
     case 'poll': return { kind: 'poll', question: m.question, options: m.options.map(({ id, label }) => ({ id, label })), ...(m.multi ? { multi: true as const } : {}) };
     default: return null;
@@ -967,7 +991,7 @@ function connectionUsername(s: { contacts: Record<string, { id: string; username
 /** The wire's `views` is stored as `maxViews` (the received count lives next to it). */
 export function messageBodyOf(b: WireBody) {
   if (b.kind === 'poll') return { ...b, options: b.options.map((o) => ({ ...o, votes: [] as string[] })) };
-  if ((b.kind === 'voice' || b.kind === 'image' || b.kind === 'file') && b.views) {
+  if ((b.kind === 'voice' || b.kind === 'image' || b.kind === 'file' || b.kind === 'video') && b.views) {
     const { views, ...rest } = b;
     return { ...rest, maxViews: views };
   }

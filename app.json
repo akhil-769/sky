@@ -96,6 +96,13 @@
         }
       ],
       [
+        "expo-video",
+        {
+          "supportsBackgroundPlayback": false,
+          "supportsPictureInPicture": false
+        }
+      ],
+      [
         "expo-sqlite",
         {
           "useSQLCipher": true

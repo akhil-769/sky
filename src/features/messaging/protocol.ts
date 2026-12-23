@@ -9,6 +9,10 @@ import { AVATAR_OPTIONS } from '@/features/avatar/config';
 import { strFromU8, strToU8 } from './utf8';
 import { FILE_MIMES, MAX_FILE_BYTES, cleanFileName } from '@/features/media/fileTypes';
 import { POLL_MAX, POLL_MIN, POLL_OPTION_ID, POLL_OPTION_MAX, POLL_QUESTION_MAX, isEmoji } from './reactions';
+import { MAX_VIDEO_BYTES } from '@/features/media/mp4';
+
+/** Longest video SKY sends (10 minutes). */
+export const MAX_VIDEO_MS = 10 * 60_000;
 
 export const MAX_TEXT = 4000;
 const ID = /^[A-Za-z0-9_-]{16,32}$/;
@@ -30,6 +34,8 @@ export type WireBody =
   | { kind: 'gif'; blob: string; key: string; w: number; h: number; mime: 'image/gif' | 'image/webp' }
   /** A document (PDF, text, Office/OpenDocument). `views`: 1 = open once (counted by the server). */
   | { kind: 'file'; blob: string; key: string; name: string; mime: string; size: number; views?: 1 }
+  /** An MP4 cleaned of metadata (ADR-034). ms: length; size: bytes. */
+  | { kind: 'video'; blob: string; key: string; w: number; h: number; ms: number; size: number; views?: 1 }
   /** A poll. Votes travel separately (`vote`), so nobody can change the question later. */
   | { kind: 'poll'; question: string; options: { id: string; label: string }[]; multi?: true };
 
@@ -121,6 +127,14 @@ function body(b: unknown): WireBody | null {
       const okSize = typeof o.size === 'number' && Number.isInteger(o.size) && o.size > 0 && o.size <= MAX_FILE_BYTES;
       return isStr(o.blob, 40) && isStr(o.key, 64) && okName && okSize && typeof o.mime === 'string' && FILE_MIMES.includes(o.mime)
         ? { kind: 'file', blob: o.blob, key: o.key, name: o.name as string, mime: o.mime, size: o.size as number, ...(o.views ? { views: 1 as const } : {}) } : null;
+    }
+    case 'video': {
+      if (o.views !== undefined && o.views !== 1) return null;
+      const dim = (x: unknown) => typeof x === 'number' && Number.isInteger(x) && x > 0 && x <= 8192;
+      const okMs = typeof o.ms === 'number' && Number.isInteger(o.ms) && o.ms > 0 && o.ms <= MAX_VIDEO_MS;
+      const okSize = typeof o.size === 'number' && Number.isInteger(o.size) && o.size > 0 && o.size <= MAX_VIDEO_BYTES;
+      return isStr(o.blob, 40) && isStr(o.key, 64) && dim(o.w) && dim(o.h) && okMs && okSize
+        ? { kind: 'video', blob: o.blob, key: o.key, w: o.w as number, h: o.h as number, ms: o.ms as number, size: o.size as number, ...(o.views ? { views: 1 as const } : {}) } : null;
     }
     case 'poll': {
       if (!isStr(o.question, POLL_QUESTION_MAX) || !Array.isArray(o.options)) return null;

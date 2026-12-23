@@ -179,3 +179,13 @@ This records what an attacker with a rooted phone *can* do. SKY doesn't claim to
 3. **Pass:** Gboard shows its incognito look in SKY's fields, and never suggests the word
    outside SKY. Repeat in the PIN and recovery-key fields.
 
+
+## D-16: Group media and video (ADR-034)
+1. In a group of three phones, send a photo, a voice note, a file and a video from one.
+2. **Pass:** the other two can open each. Remove one member; they can't open anything
+   new or old from the server any more.
+3. Send a "watch once" video. Each other member can play it exactly once.
+4. Record a video with location on, send it, and save the received copy with a debug
+   build. **Pass:** `ffprobe` shows no location, make, model or creation time.
+5. Close the player mid-play and kill SKY. **Pass:** nothing is left in SKY's cache
+   folder (`sky-video`) after the next start.
