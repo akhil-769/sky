@@ -95,7 +95,7 @@ export default function Settings() {
         <T v="small" muted>{s.settings.autoDelete === 'off'
           ? 'Off: your account stays until you delete it.'
           : 'If you don’t open SKY on any of your devices for this long, SKY’s server deletes your account and everything it holds for you. Opening SKY resets the clock.'}</T>
-        <T v="small" muted>The server keeps only the date, not when you were online, and only while this is on. Contacts only ever see “deleted”, never why. Reminders 7 days and 1 day before aren’t sent yet.</T>
+        <T v="small" muted>The server keeps only the date, not when you were online, and only while this is on. Contacts only ever see “deleted”, never why. If notifications are on, you get one encrypted reminder 7 days before; the lock screen shows only “Reminder from SKY” on iPhone.</T>
       </View>
 
       <SectionLabel n="02">Privacy</SectionLabel>

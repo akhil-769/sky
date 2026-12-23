@@ -1,5 +1,5 @@
 import nacl from 'tweetnacl';
-import { openPayload, parsePayload, vibeNotice, VIBE_PATTERNS, VIBE_TIMINGS } from '@/features/push/pushPayload';
+import { autoDeleteNotice, openPayload, parsePayload, vibeNotice, VIBE_PATTERNS, VIBE_TIMINGS } from '@/features/push/pushPayload';
 import { b64url } from '@/lib/b64';
 import { strToU8 } from '@/features/messaging/utf8';
 
@@ -45,5 +45,22 @@ describe('push payloads', () => {
       expect(t.length % 2).toBe(0);
       expect(t.reduce((a, b) => a + b, 0)).toBeLessThan(3000);
     }
+  });
+});
+
+describe('auto-delete reminder payload (Phase 12)', () => {
+  it('accepts exactly { t, on } with a real date', () => {
+    expect(parsePayload({ t: 'autodel', on: '2027-01-05' })).toEqual({ t: 'autodel', on: '2027-01-05' });
+    for (const bad of [
+      { t: 'autodel' }, { t: 'autodel', on: '2027-1-5' }, { t: 'autodel', on: '2027-13-45' },
+      { t: 'autodel', on: 20270105 }, { t: 'autodel', on: '2027-01-05', from: 'x' },
+    ]) expect(parsePayload(bad)).toBeNull();
+  });
+  it('says how long is left, and nothing about anyone else', () => {
+    const now = Date.UTC(2027, 0, 1, 15);
+    expect(autoDeleteNotice('2027-01-08', now).body).toContain('by 2027-01-08 (7 days left)');
+    expect(autoDeleteNotice('2027-01-02', now).body).toContain('(1 day left)');
+    expect(autoDeleteNotice('2027-01-01', now).body).toContain('today is the last day');
+    expect(autoDeleteNotice('2026-12-30', now).body).toContain('today is the last day');
   });
 });

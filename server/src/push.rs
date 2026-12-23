@@ -37,6 +37,9 @@ pub enum Payload {
         ack: String,
         at_ms: i64,
     },
+    /// Auto-delete is on and this account will be deleted on `on` (a date) unless it's
+    /// used before then. Only the account's own phones get it.
+    AutoDelete { on: String },
 }
 
 impl Payload {
@@ -52,12 +55,15 @@ impl Payload {
             } => {
                 json!({ "t": "vibe", "id": id, "from": from, "p": pattern, "ack": ack, "at": at_ms })
             }
+            Payload::AutoDelete { on } => json!({ "t": "autodel", "on": on }),
         }
     }
     fn alert(&self) -> &'static str {
         match self {
             Payload::Message => "New message",
             Payload::Vibe { .. } => "New VIBE",
+            // The lock screen doesn't say what the reminder is about.
+            Payload::AutoDelete { .. } => "Reminder from SKY",
         }
     }
 }
@@ -456,6 +462,33 @@ pub fn wake(st: &crate::Shared, account: Uuid, devices: &[Uuid]) {
     }
 }
 
+/// Accounts whose auto-delete deadline is 7 days away or less and that haven't been
+/// reminded for that deadline yet: claims them (so a reminder goes once per deadline,
+/// whichever instance runs this) and returns (account, deadline as YYYY-MM-DD).
+pub async fn claim_auto_delete_reminders(db: &PgPool) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    let mut tx = db::begin_system(db).await?;
+    let due: Vec<(Uuid, String)> = sqlx::query_as(
+        "UPDATE accounts SET delete_reminded = delete_after
+          WHERE delete_after IS NOT NULL
+            AND delete_after BETWEEN current_date AND current_date + 7
+            AND delete_reminded IS DISTINCT FROM delete_after
+          RETURNING id, delete_after::text",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(due)
+}
+
+/// Send the reminders `claim_auto_delete_reminders` finds (encrypted, own devices only).
+pub async fn send_auto_delete_reminders(st: &crate::Shared) -> Result<usize, sqlx::Error> {
+    let due = claim_auto_delete_reminders(&st.db).await?;
+    for (account, on) in &due {
+        notify(st, *account, None, Payload::AutoDelete { on: on.clone() });
+    }
+    Ok(due.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,5 +532,14 @@ mod tests {
         };
         assert!(!v.alert().contains("alice"));
         assert_eq!(Payload::Message.alert(), "New message");
+        let r = Payload::AutoDelete {
+            on: "2027-01-05".into(),
+        };
+        assert_eq!(r.json(), json!({ "t": "autodel", "on": "2027-01-05" }));
+        assert_eq!(
+            r.alert(),
+            "Reminder from SKY",
+            "the lock screen says nothing more"
+        );
     }
 }

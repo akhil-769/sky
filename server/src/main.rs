@@ -300,6 +300,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
+    // Auto-delete reminders (Phase 12): a push a week before an inactive account goes.
+    let reminder = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            if let Err(e) = sky_server::push::send_auto_delete_reminders(&reminder).await {
+                tracing::warn!(error = %e, "auto-delete reminders failed");
+            }
+        }
+    });
     let bind: SocketAddr = std::env::var("SKY_BIND")
         .unwrap_or_else(|_| "127.0.0.1:8787".into())
         .parse()?;

@@ -110,7 +110,8 @@ pub async fn update_me(
         // Setting it counts as activity: the clock starts today.
         sqlx::query(
             "UPDATE accounts SET autodelete_days = nullif($2, 0),
-                    delete_after = CASE WHEN $2 = 0 THEN NULL ELSE current_date + $2 END
+                    delete_after = CASE WHEN $2 = 0 THEN NULL ELSE current_date + $2 END,
+                    delete_reminded = NULL
               WHERE id = $1",
         )
         .bind(me.account)

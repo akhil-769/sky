@@ -23,7 +23,7 @@ import { secureRandomBytes } from '@/lib/random';
 import { API_BASE } from '@/net/api';
 import { KEYS, getSecure, setSecure } from '@/storage/secure';
 import { applySetting, loadSetting } from '@/features/network/networkProtection';
-import { openPayload, vibeNotice, VIBE_LABELS, VIBE_PATTERNS, VIBE_TIMINGS, type PushPayload, type VibePattern } from './pushPayload';
+import { autoDeleteNotice, openPayload, vibeNotice, VIBE_LABELS, VIBE_PATTERNS, VIBE_TIMINGS, type PushPayload, type VibePattern } from './pushPayload';
 import { emitVibe } from './vibeBus';
 
 export const PUSH_TASK = 'sky-push';
@@ -154,6 +154,16 @@ export async function handlePayload(p: PushPayload, now = Date.now()) {
     await Notifications.scheduleNotificationAsync({
       identifier: 'sky-msg', // one at a time: replaces the last
       content: { title: 'SKY', body: 'New message', data: { kind: 'msg' } },
+      trigger: Platform.OS === 'android' ? { channelId: 'messages' } : null,
+    });
+    return;
+  }
+  if (p.t === 'autodel') {
+    if (foreground()) return; // opening SKY already counted as use
+    const n = autoDeleteNotice(p.on, now);
+    await Notifications.scheduleNotificationAsync({
+      identifier: 'sky-autodel',
+      content: { title: n.title, body: n.body, data: { kind: 'autodel' } },
       trigger: Platform.OS === 'android' ? { channelId: 'messages' } : null,
     });
     return;

@@ -3026,6 +3026,57 @@ async fn auto_delete_after_inactivity_is_opt_in_private_and_enforced() {
         Some(json!({ "auto_delete_days": 90 })),
     )
     .await;
+    // A reminder push (Phase 12): once per deadline, only within 7 days of it, re-armed
+    // when using SKY moves the deadline. Other tests' accounts are filtered out.
+    let a_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM accounts WHERE username = $1")
+        .bind(&a.name)
+        .fetch_one(&srv.db)
+        .await
+        .unwrap();
+    let mine = || {
+        let db = srv.db.clone();
+        async move {
+            sky_server::push::claim_auto_delete_reminders(&db)
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|(id, _)| *id == a_id)
+                .map(|(_, on)| on)
+                .collect::<Vec<_>>()
+        }
+    };
+    set_deadline(30).await;
+    assert!(mine().await.is_empty(), "not yet: a month away");
+    set_deadline(7).await;
+    let on: String = sqlx::query_scalar("SELECT (current_date + 7)::text")
+        .fetch_one(&srv.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        mine().await,
+        vec![on],
+        "a week before: one reminder, with the date"
+    );
+    assert!(mine().await.is_empty(), "and only once for that deadline");
+    set_deadline(5).await;
+    assert_eq!(mine().await.len(), 1, "a new deadline re-arms it");
+    // Turning it off clears the reminder mark with the date (constraint holds).
+    let (s, _) = srv
+        .call(
+            "PATCH",
+            "/v1/me",
+            Some(&access),
+            Some(json!({ "auto_delete_days": 0 })),
+        )
+        .await;
+    assert_eq!(s, 200);
+    srv.call(
+        "PATCH",
+        "/v1/me",
+        Some(&access),
+        Some(json!({ "auto_delete_days": 90 })),
+    )
+    .await;
     set_deadline(0).await;
     sky_server::sweep(&srv.db).await.unwrap();
     assert_eq!(

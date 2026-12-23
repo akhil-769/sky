@@ -33,18 +33,24 @@ export const isVibePattern = (x: unknown): x is VibePattern => typeof x === 'str
 
 export type PushPayload =
   | { t: 'msg' }
-  | { t: 'vibe'; id: string; from: string; p: VibePattern; ack: string; at: number };
+  | { t: 'vibe'; id: string; from: string; p: VibePattern; ack: string; at: number }
+  | { t: 'autodel'; on: string };
 
 /** Same shape the wire protocol accepts for a username (the server is stricter). */
 const USERNAME = /^[a-z0-9._]{3,32}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ACK = /^[A-Za-z0-9_-]{43}$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function parsePayload(x: unknown): PushPayload | null {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
   const o = x as Record<string, unknown>;
   const keys = Object.keys(o).sort().join(',');
   if (o.t === 'msg') return keys === 't' ? { t: 'msg' } : null;
+  if (o.t === 'autodel') {
+    return keys === 'on,t' && typeof o.on === 'string' && DATE.test(o.on) && !Number.isNaN(Date.parse(`${o.on}T00:00:00Z`))
+      ? { t: 'autodel', on: o.on } : null;
+  }
   if (o.t === 'vibe' && keys === 'ack,at,from,id,p,t'
     && typeof o.id === 'string' && UUID.test(o.id)
     && typeof o.from === 'string' && USERNAME.test(o.from)
@@ -79,5 +85,19 @@ export function vibeNotice(p: Extract<PushPayload, { t: 'vibe' }>, name: string 
     title: fresh ? 'VIBE' : 'Missed VIBE',
     body: `${who} · ${VIBE_LABELS[p.p]}`,
     channel: fresh ? `vibe-${p.p}` : 'vibe-missed',
+  };
+}
+
+/**
+ * What the auto-delete reminder says (Phase 12). `on` is the server's YYYY-MM-DD: the
+ * last day that still counts. The account is deleted once that day has passed (UTC).
+ */
+export function autoDeleteNotice(on: string, now = Date.now()): { title: string; body: string } {
+  const d = new Date(now);
+  const days = Math.max(0, Math.round((Date.parse(`${on}T00:00:00Z`) - Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())) / 86_400_000));
+  const left = days === 0 ? 'today is the last day' : days === 1 ? '1 day left' : `${days} days left`;
+  return {
+    title: 'Open SKY to keep your account',
+    body: `You turned on auto-delete and haven’t used SKY for a while. Open it by ${on} (${left}) or your account and everything in it will be deleted.`,
   };
 }
