@@ -52,3 +52,24 @@ untested on phones or incomplete) · **Gap** (not implemented; tracked).
 4. Incognito keyboard flag on Android (`IME_FLAG_NO_PERSONALIZED_LEARNING`) for message
    and PIN fields; React Native exposes no prop for it, so it needs a small native
    change (STORAGE-2).
+
+## MobSF baseline (v4.7.1, first full scan of the release APK, 2026-12-23)
+- **Score** 41/100, no trackers. Pinning and the domain cleartext policy are recognised as
+  secure.
+- **High findings and what was done:**
+  - Debug certificate, SHA-1 certificate: both come from the debug keystore used by CI
+    builds without the upload key. Triaged (`tools/mobsf/triage.json`). The signing step
+    rejects an upload key with SHA-1 or MD5.
+  - Installable on Android 7.0: **fixed.** minSdk is now 29, and checked in the APK.
+  - AES-CBC with PKCS padding: in a compiled dependency, not SKY's code. The scan prints
+    the matching files; it is triaged only on that evidence.
+- **Warnings worth knowing** (from libraries, reviewed):
+  - two exported receivers, both guarded by system permissions (FCM `c2dm.SEND`, and
+    profileinstaller `DUMP`);
+  - SHA-1/MD5 and `java.util.Random` in library code;
+  - WebView code paths in dependencies (SKY renders no WebView, enforced by a test);
+  - "External storage" and "raw SQL" patterns from library code: SKY's database is
+    SQLCipher with parameterised statements, and every storage permission is blocked;
+  - `eval`/HTTP strings in the JS bundle, from React Native internals. The production
+    bundle secret scan passes.
+- The score is a heuristic over many library findings. The gate is "no untriaged high".

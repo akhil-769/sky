@@ -73,7 +73,7 @@ Test locations: server `server/tests/api.rs`; app `__tests__/*.test.ts`; cores
 |---|---|
 | SAST in CI | Automated: semgrep (SKY's rules with fixtures, community rulesets), clippy, eslint |
 | DAST in CI | Automated: `server/tests/dast.rs` (API Top 10 sweep against a live server). See Phase 11 notes |
-| MobSF / MASTG testing | Partial: MASVS L2 checklist (`MASVS.md`); MobSF static scan of the release APK in CI |
+| MobSF / MASTG testing | Partial: MASVS L2 checklist and MobSF baseline (`MASVS.md`); MobSF static scan of every release APK in CI, failing on untriaged high findings. Dynamic MASTG tests need phones (`DEVICE_TEST_PLAN.md`) |
 | Penetration testing | Not done: scope and rules of engagement ready (`PENTEST_SCOPE.md`) |
 | Independent crypto audit before launch | Not done: audit brief ready (`AUDIT_BRIEF.md`) |
 | Bug bounty after launch | Not done: policy ready (`BUG_BOUNTY.md`) |

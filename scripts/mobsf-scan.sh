@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # MobSF static analysis of an APK (spec §33: MobSF/MASTG testing).
-# Usage: scripts/mobsf-scan.sh <apk> <report-dir>
+# Usage: scripts/mobsf-scan.sh <apk> <report-dir> [r8-mapping.txt]
+# With the R8 mapping, findings in renamed classes are shown with their original names.
 # Expects MobSF at $MOBSF_URL (default http://127.0.0.1:8000) with $MOBSF_API_KEY.
 # Fails on any high-severity finding that isn't triaged in tools/mobsf/triage.json.
 set -euo pipefail
-apk=${1:?apk}; out=${2:?report dir}
+apk=${1:?apk}; out=${2:?report dir}; mapping=${3:-}
 url=${MOBSF_URL:-http://127.0.0.1:8000}; key=${MOBSF_API_KEY:?MOBSF_API_KEY}
 mkdir -p "$out"
 # MobSF migrates its database on first start: allow up to 5 minutes.
@@ -18,8 +19,23 @@ hash=$(curl -fsS -F "file=@$apk" "$url/api/v1/upload" -H "Authorization: $key" |
 curl -fsS -X POST --data-urlencode "hash=$hash" "$url/api/v1/scan" -H "Authorization: $key" > "$out/mobsf-report.json"
 curl -fsS -X POST --data-urlencode "hash=$hash" "$url/api/v1/scorecard" -H "Authorization: $key" > "$out/mobsf-scorecard.json"
 curl -fsS -X POST --data-urlencode "hash=$hash" "$url/api/v1/download_pdf" -H "Authorization: $key" -o "$out/mobsf-report.pdf" || true
-python3 - "$out/mobsf-scorecard.json" "$(dirname "$0")/../tools/mobsf/triage.json" "$out/mobsf-report.json" <<'PY'
-import json, sys
+python3 - "$out/mobsf-scorecard.json" "$(dirname "$0")/../tools/mobsf/triage.json" "$out/mobsf-report.json" "$mapping" <<'PY'
+import json, re, sys
+# R8 mapping: "original.Class -> obfuscated.Name:" (members are indented).
+renamed = {}
+if len(sys.argv) > 4 and sys.argv[4]:
+    try:
+        for line in open(sys.argv[4], encoding="utf-8", errors="replace"):
+            m = re.match(r"^(\S+) -> (\S+):$", line.rstrip("\n"))
+            if m:
+                renamed[m.group(2)] = m.group(1)
+    except OSError:
+        pass
+def original(path):
+    """defpackage/f7.java or a/b/C.java -> the class name before R8, when known."""
+    cls = re.sub(r"\.(java|kt)$", "", path).replace("/", ".")
+    cls = cls[len("defpackage."):] if cls.startswith("defpackage.") else cls
+    return f"{path}  (= {renamed[cls]})" if cls in renamed else path
 card = json.load(open(sys.argv[1]))
 try:
     report = json.load(open(sys.argv[3]))
@@ -48,7 +64,7 @@ for rule, f in sorted(findings.items()):
     files = sorted((f.get("files") or {}).keys())
     print(f"\nCode finding {rule}: {meta.get('description', '')[:120]}")
     for path in files[:20]:
-        print(f"    {path}")
+        print(f"    {original(path)}")
     if len(files) > 20:
         print(f"    ... and {len(files) - 20} more")
 high = card.get("high") if isinstance(card.get("high"), list) else []

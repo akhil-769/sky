@@ -127,7 +127,7 @@ jobs:
         run: |
           docker run -d --name mobsf -p 8000:8000 -e MOBSF_API_KEY=ci-only-local-key \
             opensecurity/mobile-security-framework-mobsf@sha256:1b45341273da0e3e520a979903b5c75a5814d165e31e3093fe20540ae70dec96 # v4.7.1
-          MOBSF_API_KEY=ci-only-local-key scripts/mobsf-scan.sh "$APK" mobsf-report
+          MOBSF_API_KEY=ci-only-local-key scripts/mobsf-scan.sh "$APK" mobsf-report android/app/build/outputs/mapping/release/mapping.txt
       - name: Sign for distribution (when the upload key is configured)
         env:
           KS_B64: ${{ secrets.SKY_ANDROID_KEYSTORE_B64 }}
