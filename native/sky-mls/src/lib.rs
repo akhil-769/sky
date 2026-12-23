@@ -100,9 +100,11 @@ fn jpeg_reencode(a: &Value) -> R<Value> {
     let rgb: Vec<u8> = match info.pixel_format {
         jpeg_decoder::PixelFormat::RGB24 => px,
         jpeg_decoder::PixelFormat::L8 => px.iter().flat_map(|&l| [l, l, l]).collect(),
-        jpeg_decoder::PixelFormat::L16 => px.chunks_exact(2).flat_map(|c| [c[0], c[0], c[0]]).collect(),
+        jpeg_decoder::PixelFormat::L16 => px.as_chunks::<2>().0.iter().flat_map(|c| [c[0], c[0], c[0]]).collect(),
         jpeg_decoder::PixelFormat::CMYK32 => px
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|c| {
                 let k = u16::from(c[3]);
                 [c[0], c[1], c[2]].map(|v| ((u16::from(v) * k) / 255) as u8)
@@ -228,7 +230,7 @@ fn webp_to_gif(raw: &[u8]) -> R<(u16, u16, u32, Vec<u8>)> {
         let mut rgba: Vec<u8> = if alpha {
             buf.clone()
         } else {
-            buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
+            buf.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect()
         };
         let mut frame = gif::Frame::from_rgba_speed(w16, h16, &mut rgba, 20);
         frame.delay = u16::try_from(ms / 10).unwrap_or(u16::MAX);
