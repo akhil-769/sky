@@ -41,12 +41,17 @@ check "certificate pins: $pins (need 2+)" [ "$pins" -ge 2 ]
 
 # MSTG-PLATFORM-1: exported components. Only the launcher activity is open to other
 # apps; anything else exported must be permission-protected.
+# Each component is printed when the next one starts (or at the end), so attribute order
+# doesn't matter. Only its first android:name counts (intent-filter actions also have
+# names). No android:exported means not exported (targetSdk 31+).
 exported=$(awk '
-  /E: (activity|activity-alias|service|receiver|provider) /{kind=$2; name=""; exp=""; perm=""; inblk=1}
-  inblk && /A: android:name\(/{ if (name=="") { match($0, /"[^"]+"/); name=substr($0, RSTART+1, RLENGTH-2) } }
-  inblk && /A: android:exported\(/{ exp=($0 ~ /0xffffffff/) ? "yes" : "no" }
-  inblk && /A: android:permission\(/{ match($0, /"[^"]+"/); perm=substr($0, RSTART+1, RLENGTH-2) }
-  { if (inblk && name!="" && exp!="") { print kind, name, exp, perm; inblk=0 } }' <<<"$manifest")
+  function flush() { if (kind != "") print kind, name, (exported_ == "" ? "no" : exported_), perm; kind = "" }
+  /E: (activity|activity-alias|service|receiver|provider) / { flush(); kind = $2; name = ""; exported_ = ""; perm = "" ; next }
+  /E: application/ { flush(); next }
+  kind != "" && name == "" && /A: android:name\(/ { match($0, /"[^"]*"/); name = substr($0, RSTART + 1, RLENGTH - 2) }
+  kind != "" && /A: android:exported\(/ { exported_ = ($0 ~ /0xffffffff/) ? "yes" : "no" }
+  kind != "" && perm == "" && /A: android:permission\(/ { match($0, /"[^"]*"/); perm = substr($0, RSTART + 1, RLENGTH - 2) }
+  END { flush() }' <<<"$manifest")
 while read -r line; do [ -n "$line" ] && echo "      component: $line"; done <<<"$exported"
 open=$(awk '$3=="yes" && $4=="" && $2 !~ /\.MainActivity$/' <<<"$exported")
 check "no unprotected exported components besides the launcher${open:+: $open}" [ -z "$open" ]

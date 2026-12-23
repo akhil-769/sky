@@ -1,4 +1,9 @@
 {
-  "_doc": "High-severity MobSF findings reviewed and accepted, each with the reason. scripts/mobsf-scan.sh fails on any high finding not listed here. Review on every MobSF upgrade.",
-  "high": []
+  "_doc": "High-severity MobSF findings reviewed and accepted, each with the reason. scripts/mobsf-scan.sh fails on any high finding not listed here (exact title). Review on every MobSF upgrade.",
+  "high": [
+    {
+      "title": "Application signed with debug certificate",
+      "reason": "Only CI builds without the upload key are debug-signed; they are marked not for distribution. Store builds are signed with the upload key in the 'Sign for distribution' step and Play App Signing (docs/STORE_READINESS.md)."
+    }
+  ]
 }
