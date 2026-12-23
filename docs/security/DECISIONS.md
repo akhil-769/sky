@@ -912,7 +912,15 @@ exports that symbol. The script now merges each slice into one relocatable objec
 else is visible.
 
 That run never started: GitHub refused macOS jobs because the account's spending limit
-was reached. The workflow is manual-only until the build passes and billing allows;
+was reached. After the repository went public, the merge step itself needed two fixes
+on Xcode 26:
+- `ld -r` now passes `-platform_version` (`ios` or `ios-simulator`, minimum 16.4, the
+  pods' minimum), and the Rust core is built for that minimum;
+- the embedded LLVM bitcode in Rust's prebuilt runtime objects is removed
+  (`bitcode_strip`), and the symbol check reads no bitcode. Xcode's tools can't parse
+  bitcode from Rust's newer LLVM, and nothing uses it.
+The run with both fixes was cancelled after waiting for a Mac (GitHub had a shortage of
+macOS arm64 runners), so whether the app links is still unverified. The workflow is manual-only until the build passes and billing allows;
 then the path and weekly triggers go back. The job now prints the linker's own message
 if it fails.
 
