@@ -32,7 +32,8 @@ concurrency:
 jobs:
   ios:
     name: iOS · Rust core, Swift modules, simulator build and launch
-    runs-on: macos-15
+    # Expo SDK 58 needs Xcode 26.4+; the macos-15 image stops at 26.3.
+    runs-on: macos-26
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,10 +51,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/sky-mls
-      - name: Select the newest Xcode
+      - name: Select the newest released Xcode (26.4+ for Expo SDK 58)
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          ls -d /Applications/Xcode*.app
+          x=$(ls -d /Applications/Xcode_[0-9]*.app | grep -viE 'beta|rc' | sort -V | tail -1)
+          sudo xcode-select -s "$x"
           xcodebuild -version
+          v=$(xcodebuild -version | awk 'NR==1{print $2}')
+          printf '%s\n26.4\n' "$v" | sort -V -C -r || { echo "::error::Xcode $v is older than 26.4"; exit 1; }
       # SkyMls.podspec vendors SkyMlsCore.xcframework: the core as a static library for
       # devices and for the Apple-silicon simulator.
       - name: Build the MLS core for iOS
