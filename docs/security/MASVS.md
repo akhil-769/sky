@@ -54,15 +54,17 @@ untested on phones or incomplete) · **Gap** (not implemented; tracked).
    change (STORAGE-2).
 
 ## MobSF baseline (v4.7.1, first full scan of the release APK, 2026-12-23)
-- **Score** 41/100, no trackers. Pinning and the domain cleartext policy are recognised as
+- **Score** 41/100, and 44 after minSdk 29. No trackers. Pinning and the domain cleartext policy are recognised as
   secure.
 - **High findings and what was done:**
   - Debug certificate, SHA-1 certificate: both come from the debug keystore used by CI
     builds without the upload key. Triaged (`tools/mobsf/triage.json`). The signing step
     rejects an upload key with SHA-1 or MD5.
   - Installable on Android 7.0: **fixed.** minSdk is now 29, and checked in the APK.
-  - AES-CBC with PKCS padding: in a compiled dependency, not SKY's code. The scan prints
-    the matching files; it is triaged only on that evidence.
+  - AES-CBC with PKCS padding: in library code, located through the R8 mapping: media3's
+    HLS `Aes128DataSource` (CBC is what HLS specifies; SKY plays no HLS) and a
+    Glide-mapped class (expo-image). SKY's own native modules use no `javax.crypto`.
+    Triaged on that evidence; the scan prints it on every run.
 - **Warnings worth knowing** (from libraries, reviewed):
   - two exported receivers, both guarded by system permissions (FCM `c2dm.SEND`, and
     profileinstaller `DUMP`);

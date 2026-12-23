@@ -8,6 +8,10 @@
     {
       "title": "Certificate algorithm vulnerable to hash collision",
       "reason": "Raised by the SHA1withRSA debug keystore that signs CI builds without the upload key. The 'Sign for distribution' step fails if the upload key's certificate uses SHA-1 or MD5."
+    },
+    {
+      "title": "The App uses the encryption mode CBC with PKCS5/PKCS7 padding. This configuration is vulnerable to padding oracle attacks.",
+      "reason": "Library code only, located through the R8 mapping (scan of 2026-12-23): androidx.media3.exoplayer.hls.Aes128DataSource (HLS segment decryption, AES-128-CBC is fixed by the HLS spec; SKY plays no HLS) and a class R8 maps to Glide (expo-image). SKY's own Kotlin uses no javax.crypto; its encryption is libsignal, OpenMLS and SQLCipher (native) and tweetnacl. No component decrypts attacker-chosen ciphertext and reports padding errors, so there is no oracle. Re-check if the evidence list changes."
     }
   ]
 }
