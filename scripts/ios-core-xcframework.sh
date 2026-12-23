@@ -12,11 +12,20 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 core="$root/native/sky-mls"
 out="$root/modules/sky-mls/ios/SkyMlsCore.xcframework"
 args=()
+# The pods' minimum (SkyMls.podspec); the Rust objects are built for the same one.
+min_ios=16.4
+export IPHONEOS_DEPLOYMENT_TARGET="$min_ios"
+sdk_version=$(xcrun --sdk iphoneos --show-sdk-version)
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+  case "$target" in
+    *-sim) platform=ios-simulator ;;
+    *) platform=ios ;;
+  esac
   (cd "$core" && cargo build --release --locked --lib --target "$target")
   dir="$core/target/$target/release"
   printf '_sky_mls_call\n_sky_mls_free\n' > "$dir/exports.txt"
-  xcrun ld -r -arch arm64 -all_load "$dir/libsky_mls.a" \
+  # Xcode 26's linker needs the platform even for a relocatable (-r) link.
+  xcrun ld -r -arch arm64 -platform_version "$platform" "$min_ios" "$sdk_version" -all_load "$dir/libsky_mls.a" \
     -exported_symbols_list "$dir/exports.txt" -o "$dir/sky_mls_core.o"
   rm -f "$dir/libsky_mls_core.a"
   xcrun libtool -static -o "$dir/libsky_mls_core.a" "$dir/sky_mls_core.o"
