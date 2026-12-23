@@ -429,18 +429,21 @@ describe('group chats in the store', () => {
     const now = Date.now();
     applyGroupWire(a, cid, 'bob', msg('AAAAAAAAAAAAAAAAAAAAAA', 'hi'), now, now + 3_600_000);
     applyGroupWire(a, cid, 'me', msg('BBBBBBBBBBBBBBBBBBBBBB', 'from my tablet'), now + 1, now + 3_600_000);
-    // Media isn't carried in groups yet: dropped even if well-formed.
-    applyGroupWire(a, cid, 'bob', { v: 1, t: 'msg', id: 'CCCCCCCCCCCCCCCCCCCCCC', body: { kind: 'image', blob: 'b', key: 'k', w: 1, h: 1 } }, now, now + 1000);
+    // Media: just a group blob id and its key, carried inside MLS.
+    applyGroupWire(a, cid, 'bob', { v: 1, t: 'msg', id: 'CCCCCCCCCCCCCCCCCCCCCC', body: { kind: 'image', blob: 'b', key: 'k', w: 1, h: 1, views: 1 } }, now, now + 1000);
+    // Duo stickers need two people's consent: never in groups.
+    applyGroupWire(a, cid, 'bob', { v: 1, t: 'msg', id: 'DDDDDDDDDDDDDDDDDDDDDD', body: { kind: 'duo', mine: 'x', yours: 'y', caption: '' } }, now, now + 1000);
     // Only the sender can edit or delete their message.
     applyGroupWire(a, cid, 'carol', { v: 1, t: 'delete', id: 'AAAAAAAAAAAAAAAAAAAAAA' }, now, now);
     applyGroupWire(a, cid, 'bob', { v: 1, t: 'edit', id: 'AAAAAAAAAAAAAAAAAAAAAA', text: 'hi all' }, now, now);
     const list = get().messages[cid]!;
-    expect(list.map((m) => [m.from, m.kind === 'text' ? m.text : m.kind])).toEqual([['u_bob', 'hi all'], ['me', 'from my tablet']]);
-    expect(get().chats[cid]!.unread).toBe(1);
+    expect(list.map((m) => [m.from, m.kind === 'text' ? m.text : m.kind])).toEqual([['u_bob', 'hi all'], ['u_bob', 'image'], ['me', 'from my tablet']]);
+    expect(list[1]).toMatchObject({ blob: 'b', maxViews: 1 });
+    expect(get().chats[cid]!.unread).toBe(2);
 
     const back = mergeSnapshot(initialState(), takeSnapshot(get(), now), now);
     expect(back.chats[cid]!.group!.id).toBe(GID);
-    expect(back.messages[cid]!.map((m) => m.id)).toEqual(['AAAAAAAAAAAAAAAAAAAAAA', 'BBBBBBBBBBBBBBBBBBBBBB']);
+    expect(back.messages[cid]!.map((m) => m.id)).toEqual(['AAAAAAAAAAAAAAAAAAAAAA', 'CCCCCCCCCCCCCCCCCCCCCC', 'BBBBBBBBBBBBBBBBBBBBBB']);
   });
 
   it('closes the chat when I am removed, once', () => {

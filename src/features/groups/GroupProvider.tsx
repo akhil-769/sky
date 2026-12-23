@@ -9,8 +9,9 @@
  * - Ghost Mode in groups: no read receipts, typing or presence are sent at all.
  *   Alias Mode: members show under my private names for them, as everywhere.
  * - Groups carry text, stickers, avatar stickers, polls, reactions, edits, deletes and
- *   timers. Photos, voice notes, files and GIFs are not in groups yet (their server
- *   access rule is per recipient); the chat screen hides them.
+ *   timers, and photos, voice notes, files and GIFs. Media are group blobs (server
+ *   `group_blobs`): each has its own key, sent inside MLS; only current members can
+ *   open them, and view limits are counted per member. Duo stickers stay 1:1.
  */
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
@@ -30,7 +31,8 @@ import type { Preview } from './links';
 const STATE_KEY = 'mls/state/v1';
 const NOTES_KEY = 'mls/notes/v1';
 /** Body kinds groups carry (media needs a group access rule on the server first). */
-const GROUP_BODIES = new Set(['text', 'sticker', 'avatarSticker', 'poll']);
+// Media carries only a blob id and its key; the bytes are a group blob only members can open.
+const GROUP_BODIES = new Set(['text', 'sticker', 'avatarSticker', 'poll', 'image', 'voice', 'file', 'gif']);
 
 export type Groups = {
   /** False in the web preview and Expo Go: real groups need the installed app. */

@@ -14,7 +14,7 @@ verified on a device. Status is updated as work lands; see the dated log at the 
 | 3 | Real-time messaging | **Complete** (CI): WebSocket relay with queueing; Signal protocol 1:1, MLS groups |
 | 4 | Verified end-to-end encryption | **Complete** (CI): libsignal (PQXDH, Double Ratchet, sealed sender), safety numbers, key transparency (AKD), MLS via OpenMLS. Not independently audited |
 | 5 | Secure profiles and contact discovery | **Complete** (CI): exact-username discovery (can be turned off), QR and pairing codes, requests, blocks; profile fields per audience |
-| 6 | Image, video, document, voice sharing | **Partial**: images, GIFs, documents and voice notes in 1:1 chats. **Missing: video; any media in groups** |
+| 6 | Image, video, document, voice sharing | **Partial**: images, GIFs, documents and voice notes in 1:1 chats and groups (group blobs, members only, per-member view limits). **Missing: video** |
 | 7 | Reliable push notifications | **Partial**: server FCM/APNs senders, encrypted payloads, client channels. **Needs a Firebase project** (`google-services.json`, service account); never delivered for real |
 | 8 | Delivery and read receipts | **Partial**: 1:1 (mutual opt-in, end-to-end encrypted). **Missing in groups** |
 | 9 | Offline messaging and sync | **Partial**: server queues for offline devices; multi-device self-sync. Sending while offline marks the message failed (manual resend); no automatic outbox |
@@ -100,3 +100,4 @@ Everything marked Complete above, plus:
 - 2026-12-23: demo data removed. New installs start empty; the decoy space shows an empty
   chat list and a Vault with generic notes naming no one; no local stand-in groups.
 - 2026-12-23: incognito keyboard on every text field (ADR-033).
+- 2026-12-23: photos, voice notes, files and GIFs in groups (migration 0017, `group_blobs`).

@@ -139,7 +139,7 @@ export default function SkyCamera() {
     } finally { setBusy(null); }
   };
 
-  if (!chat?.peer) {
+  if (!chat?.peer && !(chat?.group && !chat.group.left && !chat.group.pending)) {
     return <View style={{ flex: 1, backgroundColor: '#000', padding: 24, paddingTop: insets.top + 24 }}><T color="#fff">SKY Camera works in real chats.</T><Button label="Back" onPress={() => router.back()} /></View>;
   }
 

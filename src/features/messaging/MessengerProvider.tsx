@@ -47,7 +47,7 @@ import type { State } from '@/state/types';
 import { packVoice, unpackVoice } from '@/features/media/packing';
 import { decodeWire, encodeWire, type Effect, type ViewLimit, type Wire, type WireBody } from './protocol';
 import { duoCanReceive, duoCanSend, type Prefs } from './prefs';
-import { fetchBlob, revokeBlob, uploadBlob } from '@/features/media/blobAccess';
+import { fetchBlob, revokeBlob, uploadBlob, uploadGroupBlob, type BlobScope } from '@/features/media/blobAccess';
 import { forget, forgetAll, keepOnly } from '@/features/media/mediaMemory';
 import { fetchGif, reencodeAnimated, type GifResult } from '@/features/media/gifs';
 import { reencodeReceivedAsync } from '@/features/media/jpegClean';
@@ -358,6 +358,23 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [a, deliver]);
 
 
+  /** Where a chat's attachments go: to the person, or to the group (MLS carries the key). */
+  const scopeOf = (chatId: string): BlobScope => {
+    const g = stateRef.current.chats[chatId]?.group;
+    return g ? { group: g.id } : {};
+  };
+  const canAttach = (chatId: string) => {
+    const c = stateRef.current.chats[chatId];
+    return !!c && (!!c.peer || (!!c.group && !c.group.left && !c.group.pending));
+  };
+  const upload = async (chatId: string, sealed: Uint8Array, views?: ViewLimit, token?: string) => {
+    const chat = stateRef.current.chats[chatId]!;
+    const t = token ?? await sessionRef.current.token();
+    return chat.group
+      ? uploadGroupBlob(t, chat.group.id, ttlSec(chat.ttlMs), sealed, views)
+      : uploadBlob(t, chat.peer!, ttlSec(chat.ttlMs), sealed, views);
+  };
+
   /** Resend a failed message under the same id (receivers de-duplicate by id). */
   const retry = useCallback((m: Message) => {
     if (m.from !== 'me' || m.status !== 'failed') return;
@@ -376,7 +393,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
     const m = stateRef.current.messages[chatId]?.find((x) => x.id === id);
     // Deleting a photo or voice note takes its encrypted file off the server too.
     if (m && m.from === 'me' && (m.kind === 'image' || m.kind === 'voice' || m.kind === 'gif' || m.kind === 'file')) {
-      sessionRef.current.token().then((t) => revokeBlob(t, m.blob)).catch(() => {});
+      sessionRef.current.token().then((t) => revokeBlob(t, m.blob, scopeOf(chatId))).catch(() => {});
     }
     forget(id);
     a.deleteMessage(chatId, id);
@@ -399,35 +416,32 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   }, [a, deliver]);
 
   const sendVoice = useCallback(async (chatId: string, audio: Uint8Array, ms: number, ext: string, once = false) => {
-    const chat = stateRef.current.chats[chatId];
-    if (!chat?.peer) return;
+    if (!canAttach(chatId)) return;
     const { sealed, key } = sealBlob(packVoice(ext, audio));
-    const blob = await uploadBlob(await sessionRef.current.token(), chat.peer, ttlSec(chat.ttlMs), sealed, once ? 1 : undefined);
+    const blob = await upload(chatId, sealed, once ? 1 : undefined);
     sendBody(chatId, { kind: 'voice', blob, key: b64url(key), ms: Math.round(ms), ...(once ? { views: 1 as const } : {}) });
   }, [sendBody]);
 
   /** Photos: already re-encoded and stripped of metadata (photo.ts); encrypted here with a key of their own. */
   const sendImage = useCallback(async (chatId: string, photo: PreparedPhoto, views?: ViewLimit) => {
-    const chat = stateRef.current.chats[chatId];
-    if (!chat?.peer) return;
+    if (!canAttach(chatId)) return;
     const { sealed, key } = sealBlob(photo.bytes);
-    const blob = await uploadBlob(await sessionRef.current.token(), chat.peer, ttlSec(chat.ttlMs), sealed, views);
+    const blob = await upload(chatId, sealed, views);
     sendBody(chatId, { kind: 'image', blob, key: b64url(key), w: photo.w, h: photo.h, ...(views ? { views } : {}) });
   }, [sendBody]);
 
   /** A document: encrypted on this phone with its own key, uploaded as an opaque blob. */
   const sendFile = useCallback(async (chatId: string, f: { name: string; mime: string; bytes: Uint8Array }, once: boolean) => {
-    const chat = stateRef.current.chats[chatId];
-    if (!chat?.peer) return;
+    if (!canAttach(chatId)) return;
     const { sealed, key } = sealBlob(f.bytes);
-    const blob = await uploadBlob(await sessionRef.current.token(), chat.peer, ttlSec(chat.ttlMs), sealed, once ? 1 : undefined);
+    const blob = await upload(chatId, sealed, once ? 1 : undefined);
     sendBody(chatId, { kind: 'file', blob, key: b64url(key), name: f.name, mime: f.mime, size: f.bytes.length, ...(once ? { views: 1 as const } : {}) });
   }, [sendBody]);
 
   /** Fetch and decrypt media. Uses up a view when limited; when none are left, the key is forgotten too. */
   const openMedia = useCallback(async (m: Extract<Message, { kind: 'voice' | 'image' | 'gif' | 'file' }>): Promise<Uint8Array> => {
     try {
-      const { data: sealed, viewsLeft } = await fetchBlob(await sessionRef.current.token(), m.blob);
+      const { data: sealed, viewsLeft } = await fetchBlob(await sessionRef.current.token(), m.blob, scopeOf(m.chatId));
       if (viewsLeft !== null && m.from !== 'me') a.setViewsLeft(m.chatId, m.id, viewsLeft);
       const data = openBlob(sealed, fromB64url(m.key));
       if (!data) throw new Error('media failed to decrypt');
@@ -472,12 +486,11 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
 
   /** A GIF picked from the provider: fetched through SKY's proxy, then sent encrypted like a photo. */
   const sendGif = useCallback(async (chatId: string, g: GifResult) => {
-    const chat = stateRef.current.chats[chatId];
-    if (!chat?.peer) return;
+    if (!canAttach(chatId)) return;
     const token = await sessionRef.current.token();
     const { bytes, mime } = await fetchGif(token, g.full);
     const { sealed, key } = sealBlob(bytes);
-    const blob = await uploadBlob(token, chat.peer, ttlSec(chat.ttlMs), sealed);
+    const blob = await upload(chatId, sealed, undefined, token);
     sendBody(chatId, { kind: 'gif', blob, key: b64url(key), w: g.w, h: g.h, mime });
   }, [sendBody]);
 

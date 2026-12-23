@@ -247,6 +247,19 @@ async fn dast_owasp_api_top_10() {
         .await;
     assert_eq!(s, 200, "link: {link}");
     let link_id = link["id"].as_str().unwrap().to_owned();
+    // A group attachment alice uploaded (mallory isn't a member).
+    let (s, _, body) = t
+        .raw(
+            Method::POST,
+            &format!("/v1/groups/{gid}/blobs?ttl=600"),
+            Some(&alice.access),
+            Some(vec![7u8; 4096]),
+            "application/octet-stream",
+        )
+        .await;
+    assert_eq!(s, 200, "group blob: {body}");
+    let gblob: Value = serde_json::from_str(&body).unwrap();
+    let gblob_id = gblob["id"].as_str().unwrap().to_owned();
 
     // ---- API1: Broken Object Level Authorization ----
     let probes: Vec<(Method, String, Option<Value>)> = vec![
@@ -255,6 +268,12 @@ async fn dast_owasp_api_top_10() {
             format!("/v1/blobs/{blob_id}/open"),
             Some(json!({})),
         ),
+        (
+            Method::POST,
+            format!("/v1/group-blobs/{gblob_id}/open"),
+            Some(json!({})),
+        ),
+        (Method::DELETE, format!("/v1/group-blobs/{gblob_id}"), None),
         (
             Method::DELETE,
             format!("/v1/devices/{}", alice.device),

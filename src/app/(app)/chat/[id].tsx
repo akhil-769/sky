@@ -503,8 +503,7 @@ export default function ChatScreen() {
 
           {tray === 'attach' ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 4 }}>
-              {realGroup ? <T v="small" color={p.meta} style={{ alignSelf: 'center' }}>Photos, voice and files aren’t in groups yet.</T> : null}
-              {(realGroup ? [] : [['photo', 'Photo', 'image'], ['camera', 'SKY Camera', 'camera'], ['voice', 'Voice', 'mic'], ['file', 'File', 'file']] as const).map(([k, label, icon]) => (
+              {([['photo', 'Photo', 'image'], ['camera', 'SKY Camera', 'camera'], ['voice', 'Voice', 'mic'], ['file', 'File', 'file']] as const).map(([k, label, icon]) => (
                 <Press key={k} onPress={() => attach(k)} accessibilityLabel={label} style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
                   <Icon name={icon} size={17} color={p.onTheirs} /><T v="mono" color={p.onTheirs}>{label}</T>
                 </Press>
@@ -512,7 +511,7 @@ export default function ChatScreen() {
               <Press onPress={() => { setTray('none'); openPoll(); }} accessibilityLabel="Poll" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
                 <Icon name="check" size={17} color={p.onTheirs} /><T v="mono" color={p.onTheirs}>Poll</T>
               </Press>
-              {real && !realGroup ? (
+              {real ? (
                 <Press onPress={() => setTray('gifs')} accessibilityLabel="GIF" style={{ flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 14, height: 40, borderRadius: 20, backgroundColor: p.theirs }}>
                   <T v="mono" color={p.onTheirs}>GIF</T>
                 </Press>

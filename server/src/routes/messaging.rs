@@ -32,6 +32,17 @@ pub const MAX_BLOB: usize = 16 * 1024 * 1024;
 /// All of one account's unexpired attachments together: the bigger single limit can't
 /// be used to fill the server.
 pub const BLOB_QUOTA: i64 = 200 * 1024 * 1024;
+/// Bytes of all my unexpired attachments, 1:1 and group.
+pub async fn owner_blob_bytes(tx: &mut crate::db::Tx, me: Uuid) -> crate::error::ApiResult<i64> {
+    crate::db::elevate(tx).await?;
+    Ok(sqlx::query_scalar(
+        "SELECT (SELECT COALESCE(SUM(octet_length(data)), 0) FROM blobs WHERE owner = $1 AND expires_at > now())
+              + (SELECT COALESCE(SUM(octet_length(data)), 0) FROM group_blobs WHERE owner = $1 AND expires_at > now())",
+    )
+    .bind(me)
+    .fetch_one(&mut **tx)
+    .await?)
+}
 /// Message timers: 5 seconds to 7 days, matching the app's custom timer range.
 pub const TTL_MIN: i64 = 5;
 pub const TTL_MAX: i64 = 7 * 24 * 3600;
@@ -393,12 +404,7 @@ pub async fn put_blob(
     let mut tx = db::begin_as(&st.db, me.account).await?;
     // My own devices too (history transfer to a newly linked phone).
     let (peer, _) = peer_or_self(&mut tx, me.account, &q.to).await?;
-    let used: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(octet_length(data)), 0)::bigint FROM blobs WHERE owner = $1 AND expires_at > now()",
-    )
-    .bind(me.account)
-    .fetch_one(&mut *tx)
-    .await?;
+    let used = owner_blob_bytes(&mut tx, me.account).await?;
     if used + body.len() as i64 > st.blob_quota.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(ApiError::Conflict("storage_full"));
     }

@@ -1,5 +1,6 @@
 mod devices;
 pub mod gifs;
+mod group_blobs;
 mod groups;
 pub mod identity;
 pub mod kt;
@@ -47,6 +48,12 @@ pub fn router() -> Router<Shared> {
                 .route("/v1/blobs", post(messaging::put_blob))
                 .layer(DefaultBodyLimit::max(messaging::MAX_BLOB))
                 .layer(RequestBodyLimitLayer::new(messaging::MAX_BLOB)),
+        )
+        .merge(
+            Router::new()
+                .route("/v1/groups/{id}/blobs", post(group_blobs::put))
+                .layer(DefaultBodyLimit::max(group_blobs::MAX_GROUP_BLOB))
+                .layer(RequestBodyLimitLayer::new(group_blobs::MAX_GROUP_BLOB)),
         );
     small()
         .layer(RequestBodyLimitLayer::new(16 * 1024))
@@ -163,6 +170,11 @@ fn small() -> Router<Shared> {
         )
         .route("/v1/groups/{id}/invites", post(groups::invite))
         .route("/v1/groups/{id}/auths", post(groups::put_auth))
+        .route("/v1/group-blobs/{id}/open", post(group_blobs::open))
+        .route(
+            "/v1/group-blobs/{id}",
+            get(group_blobs::get).delete(group_blobs::delete),
+        )
         .route(
             "/v1/groups/{id}/invites/{username}",
             delete(groups::revoke_invite),

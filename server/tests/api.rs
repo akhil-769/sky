@@ -6141,3 +6141,166 @@ async fn signed_membership_approvals_are_kept_for_admins_only() {
         .await;
     assert_eq!(s, 400);
 }
+
+async fn add_member_db(srv: &Srv, g: &str, name: &str) {
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    sqlx::query("INSERT INTO group_members (group_id, account_id) SELECT $1::uuid, id FROM accounts WHERE username = $2")
+        .bind(uuid::Uuid::parse_str(g).unwrap())
+        .bind(name)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn put_group_blob(srv: &Srv, from: &User, g: &str, views: Option<i16>) -> reqwest::Response {
+    let q = views.map(|v| format!("&views={v}")).unwrap_or_default();
+    srv.http
+        .post(format!("{}/v1/groups/{g}/blobs?ttl=3600{q}", srv.base))
+        .bearer_auth(&from.access)
+        .body(b"sealed-group-photo".to_vec())
+        .send()
+        .await
+        .unwrap()
+}
+
+/// Opens and fetches; returns (open status, views_left, bytes status).
+async fn fetch_group_blob(srv: &Srv, who: &User, id: &str) -> (u16, Option<i64>, u16) {
+    let (s, v) = srv
+        .post(
+            &format!("/v1/group-blobs/{id}/open"),
+            Some(&who.access),
+            json!({}),
+        )
+        .await;
+    if s != 200 {
+        return (s.as_u16(), None, 0);
+    }
+    let r = srv
+        .http
+        .get(format!(
+            "{}/v1/group-blobs/{id}?t={}&e={}",
+            srv.base,
+            urlencode(v["ticket"].as_str().unwrap()),
+            v["ticket_expires"].as_i64().unwrap()
+        ))
+        .bearer_auth(&who.access)
+        .send()
+        .await
+        .unwrap();
+    let st = r.status().as_u16();
+    if st == 200 {
+        assert_eq!(&r.bytes().await.unwrap()[..], b"sealed-group-photo");
+    }
+    (200, v["views_left"].as_i64(), st)
+}
+
+#[tokio::test]
+async fn group_media_is_for_current_members_with_views_counted_per_member() {
+    let srv = server().await;
+    let (a, b) = pair_bare(&srv).await;
+    let c = register(&srv, "gm").await;
+    let d = register(&srv, "gx").await;
+    let mut alice = mls_user(&srv, a).await;
+    let g = make_group(&srv, &mut alice, json!({})).await;
+    add_member_db(&srv, &g, &b.name).await;
+    add_member_db(&srv, &g, &c.name).await;
+
+    // Only members may upload; the view limit must be one SKY allows.
+    assert_eq!(put_group_blob(&srv, &d, &g, None).await.status(), 404);
+    assert_eq!(
+        put_group_blob(&srv, &alice.u, &g, Some(4)).await.status(),
+        400
+    );
+    let r = put_group_blob(&srv, &alice.u, &g, None).await;
+    assert_eq!(r.status(), 200);
+    let open_id = r.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Unlimited: every member, as often as they like; an outsider sees nothing.
+    for who in [&b, &c, &alice.u, &b] {
+        assert_eq!(
+            fetch_group_blob(&srv, who, &open_id).await,
+            (200, None, 200)
+        );
+    }
+    assert_eq!(fetch_group_blob(&srv, &d, &open_id).await.0, 404);
+
+    // View once, per member: Bob and Carol each get exactly one look; Alice none.
+    let r = put_group_blob(&srv, &alice.u, &g, Some(1)).await;
+    let once = r.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(fetch_group_blob(&srv, &alice.u, &once).await.0, 403);
+    assert_eq!(fetch_group_blob(&srv, &b, &once).await, (200, Some(0), 200));
+    assert_eq!(
+        fetch_group_blob(&srv, &b, &once).await.0,
+        409,
+        "Bob's view is used up"
+    );
+    assert_eq!(
+        fetch_group_blob(&srv, &c, &once).await,
+        (200, Some(0), 200),
+        "Carol still had hers"
+    );
+
+    // A ticket is bound to its account.
+    let (_, v) = srv
+        .post(
+            &format!("/v1/group-blobs/{open_id}/open"),
+            Some(&b.access),
+            json!({}),
+        )
+        .await;
+    let r = srv
+        .http
+        .get(format!(
+            "{}/v1/group-blobs/{open_id}?t={}&e={}",
+            srv.base,
+            urlencode(v["ticket"].as_str().unwrap()),
+            v["ticket_expires"].as_i64().unwrap()
+        ))
+        .bearer_auth(&c.access)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    // A 1:1 ticket label never opens group media.
+    let r = srv
+        .http
+        .get(format!(
+            "{}/v1/blobs/{open_id}?t={}&e={}",
+            srv.base,
+            urlencode(v["ticket"].as_str().unwrap()),
+            v["ticket_expires"].as_i64().unwrap()
+        ))
+        .bearer_auth(&b.access)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+
+    // Removed from the group: no more access, at once.
+    let mut tx = sky_server::db::begin_system(&srv.db).await.unwrap();
+    sqlx::query("DELETE FROM group_members WHERE account_id = (SELECT id FROM accounts WHERE username = $1)")
+        .bind(&c.name)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(fetch_group_blob(&srv, &c, &open_id).await.0, 404);
+
+    // Only the sender can take it back.
+    let del = |u: &User| {
+        srv.http
+            .delete(format!("{}/v1/group-blobs/{open_id}", srv.base))
+            .bearer_auth(u.access.clone())
+            .send()
+    };
+    assert_eq!(del(&b).await.unwrap().status(), 404);
+    assert_eq!(del(&alice.u).await.unwrap().status(), 204);
+    assert_eq!(fetch_group_blob(&srv, &b, &open_id).await.0, 404);
+}
