@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { checkIntegrity, type Integrity } from '@/features/device/integrity';
 import { View } from 'react-native';
 import { router } from 'expo-router';
 import { Screen, TopBar } from '@/ui/components/Screen';
@@ -12,7 +13,7 @@ type Item = { what: string; where: string; kept: string; status: 'live' | 'proto
 
 const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
   { n: '01', title: 'On this phone', intro: 'Readable only here, protected by keys in your phone’s secure hardware.', items: [
-    { what: 'Your messages, decrypted', where: 'Encrypted database (SQLCipher, AES-256; key in the OS keystore, this device only)', kept: 'Until they expire. 24 h by default. Deleted rows are overwritten', status: 'live' },
+    { what: 'Your messages, decrypted', where: 'Encrypted database (SQLCipher, AES-256; key in the OS keystore, this device only). Never in Google backups; on iPhone also excluded from iCloud and Finder backups', kept: 'Until they expire. 24 h by default. Deleted rows are overwritten', status: 'live' },
     { what: 'Demo chats', where: 'App memory only', kept: 'Until SKY closes', status: 'prototype' },
     { what: 'Signal identity key (private half)', where: 'OS keystore, this device only', kept: 'Until you sign out, restore elsewhere or delete the account', status: 'live' },
     { what: 'Signal prekeys and session state', where: 'Encrypted database (SQLCipher, key in the OS keystore), this device only', kept: 'One-time keys are deleted as soon as they are used; old signed keys after rotation', status: 'live' },
@@ -42,7 +43,6 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
     { what: 'Recovery key and PIN', where: 'Identity server holds one-way fingerprints only', kept: 'Never the key or PIN themselves', status: 'live' },
     { what: 'Your Signal public keys (identity, signed and one-time prekeys)', where: 'Key directory, shown only to your connections', kept: 'One-time keys are deleted when handed out; the rest while this device is signed in', status: 'live' },
     { what: 'Your identity public key in the public key log', where: 'Key transparency log (AKD): username → identity key, append-only, with a signed head per update. Proofs show only the entry asked for', kept: 'Permanently, by design: every key ever published for your username, and a tombstone if you delete the account. Your phone checks it every few hours', status: 'live' },
-    { what: 'Key transparency log', where: 'Directory', kept: 'While your account exists', status: 'planned', phase: 10 },
     { what: 'Encrypted photos and voice notes', where: 'Relay storage, readable only by sender and recipient accounts, and only with a ticket that lasts a minute', kept: 'Until the chat timer expires them, the view limit is used up, or the sender deletes the message. Each has its own key, which travels only inside the encrypted message. Location and camera details are removed before sending', status: 'live' },
     { what: 'How many times a photo was opened', where: 'Relay, next to the encrypted photo', kept: 'Deleted with it', status: 'live' },
     { what: 'Encrypted files (PDFs, documents)', where: 'Relay storage, like photos: own key per file, ticket per download, up to 200 MB per account', kept: 'Until opened once, or the chat timer expires them, or the sender deletes the message. Anyone who opens a file can keep a copy', status: 'live' },
@@ -63,15 +63,34 @@ const SECTIONS: { n: string; title: string; intro: string; items: Item[] }[] = [
   ] },
 ];
 
+/** Heuristic root/jailbreak/hooking hints (ADR-027). Shown only when something fired. */
+function PhoneIntegrity() {
+  const { t } = useTheme();
+  const [r, setR] = useState<Integrity | null>(null);
+  useEffect(() => {
+    let live = true;
+    checkIntegrity().then((x) => { if (live) setR(x); });
+    return () => { live = false; };
+  }, []);
+  if (r?.state !== 'warning') return null;
+  return (
+    <View accessibilityRole="alert" style={{ marginTop: 16, padding: 16, borderRadius: radius.m, backgroundColor: t.surface, borderWidth: 1, borderColor: t.danger, gap: 6 }}>
+      <T v="bodyStrong" color={t.danger}>{r.title}</T>
+      <T v="small">{r.body}</T>
+    </View>
+  );
+}
+
 export default function PrivacyDashboard() {
   const { t } = useTheme();
   return (
     <Screen>
       <TopBar kicker="Privacy dashboard" />
       <T v="mega" style={{ fontSize: 56, lineHeight: 54 }}>Where your{'\n'}stuff lives.</T>
+      <PhoneIntegrity />
       <View style={{ marginTop: 16, padding: 16, borderRadius: radius.m, backgroundColor: t.surface, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}><Tag kind="live" /><Tag kind="prototype" /><Tag kind="planned" /></View>
-        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 10: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy, safety numbers and sealed sender), on up to five linked devices, with view-limited photos, voice notes and files, locked chats, a sealed Vault, decoy PIN, optional Tor routing on Android, opt-in auto-delete, notifications and Remote VIBEs over encrypted push, group chats encrypted with MLS (RFC 9420, via the audited OpenMLS library) where removed members can’t read anything new, and a public key log (key transparency, Meta’s audited AKD) that your phone checks, so the server can’t quietly swap keys. The Android build is tested; the iPhone build hasn’t been tested yet. Nothing here is claimed before it’s built and tested.</T>
+        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 12: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy, safety numbers and sealed sender), on up to five linked devices, with view-limited photos, voice notes and files, locked chats, a sealed Vault, decoy PIN, optional Tor routing on Android, opt-in auto-delete, notifications and Remote VIBEs over encrypted push, group chats encrypted with MLS (RFC 9420, via the audited OpenMLS library) where removed members can’t read anything new, and a public key log (key transparency, Meta’s audited AKD) that your phone checks, so the server can’t quietly swap keys. The Android build is tested; the iPhone build compiles in CI but hasn’t run on a phone yet. Nothing here is claimed before it’s built and tested.</T>
       </View>
       {SECTIONS.map((s) => (
         <View key={s.n}>

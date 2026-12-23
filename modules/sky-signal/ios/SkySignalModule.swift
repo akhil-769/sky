@@ -1,10 +1,9 @@
 // SKY's Signal module for iOS: Signal's official LibSignalClient (0.86 line).
 //
-// UNTESTED PROTOTYPE: written against LibSignalClient v0.86.5's Swift API, but
-// SKY's build machines have no macOS, so this file has never been compiled or
-// run. The Android module implements the same bridge and is tested (unit tests,
-// a Node interop run and a replay of the JS bridge transcript); this one must
-// get the same treatment on a Mac before an iOS release. See ADR-017.
+// Built against LibSignalClient v0.86.7 and compiled in CI on macOS (Phase 12), but
+// not yet run on a phone. The Android module implements the same bridge and is tested
+// (unit tests, a Node interop run and a replay of the JS bridge transcript); this one
+// needs the same before an iOS release. See ADR-017.
 //
 // Same wire format as SignalDispatch.kt: `call(op, json)`, byte arrays as
 // standard base64, JSON back. All cryptography is libsignal's.
@@ -236,7 +235,7 @@ func signalDispatch(_ op: String, _ a: J) throws -> Any {
 
   case "hpkeSeal":
     let pk = try PublicKey(try bytes(a, "publicKey"))
-    return ["ciphertext": b64(Data(try pk.seal(try bytes(a, "plaintext"), info: try string(a, "info"))))] as J
+    return ["ciphertext": b64(Data(pk.seal(try bytes(a, "plaintext"), info: try string(a, "info"))))] as J
 
   case "hpkeOpen":
     let sk = try PrivateKey(try bytes(a, "privateKey"))

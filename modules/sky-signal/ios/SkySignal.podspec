@@ -1,4 +1,4 @@
-# SKY's Signal module for iOS (UNTESTED prototype; see SkySignalModule.swift).
+# SKY's Signal module for iOS (compiled in CI; not yet run on a phone). See SkySignalModule.swift.
 Pod::Spec.new do |s|
   s.name           = 'SkySignal'
   s.version        = '0.1.0'
@@ -13,7 +13,7 @@ Pod::Spec.new do |s|
 
   s.dependency 'ExpoModulesCore'
   # Resolved from Signal's repository at the pinned tag by app.plugin.js.
-  s.dependency 'LibSignalClient', '0.86.5'
+  s.dependency 'LibSignalClient', '0.86.7'
 
   s.source_files = "**/*.{h,m,swift}"
   s.pod_target_xcconfig = {

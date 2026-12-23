@@ -26,3 +26,4 @@ modules/sky-signal/jvm/build/
 google-services.json
 GoogleService-Info.plist
 modules/sky-mls/jvm/build/
+modules/sky-mls/ios/SkyMlsCore.xcframework/

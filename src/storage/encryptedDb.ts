@@ -8,6 +8,7 @@
  */
 import { Platform } from 'react-native';
 import * as SQLite from 'expo-sqlite';
+import { excludeFromBackup } from '@/features/device/integrity';
 import { secureRandomBytes } from '@/lib/random';
 import { KEYS, getSecure, setSecure } from './secure';
 import { migrate, type SqlDb, type SqlValue } from './sql';
@@ -53,6 +54,12 @@ export function openEncryptedDb(): Promise<SqlDb> {
       throw new Error('SQLCipher is not active; refusing to store data unencrypted');
     }
     await db.execAsync('PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
+    // iOS: keep the (encrypted) database out of iCloud and Finder backups. Its key is
+    // `ThisDeviceOnly`, so a backup copy couldn't be opened, but it stays off Apple's
+    // servers too. Android: allowBackup=false already covers it.
+    if (Platform.OS === 'ios' && typeof SQLite.defaultDatabaseDirectory === 'string') {
+      void excludeFromBackup(SQLite.defaultDatabaseDirectory);
+    }
     const wrapped = wrap(db);
     await migrate(wrapped);
     return wrapped;
