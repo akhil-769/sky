@@ -64,8 +64,11 @@ jobs:
           SKY_SIGNAL_INTEROP=check npx jest --ci __tests__/signalInterop.test.ts
 
   android:
-    name: Android · prebuild and debug build (native modules, SQLCipher)
+    name: Android · release build (R8, Hermes), APK checks, MobSF
     runs-on: ubuntu-latest
+    env:
+      # An https host so the certificate-pinning config is generated and compiled in.
+      EXPO_PUBLIC_SKY_API: https://api.sky.example
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,45 +88,65 @@ jobs:
           workspaces: native/sky-mls
       - name: cargo-ndk
         run: cargo install cargo-ndk --version 4.1.2 --locked
-      # An https host so the certificate-pinning config is generated and compiled in.
       - run: npx expo prebuild -p android --no-install
-        env:
-          EXPO_PUBLIC_SKY_API: https://api.sky.example
-      - name: Build
+      # What ships: a release build, shrunk and obfuscated by R8, JavaScript as Hermes
+      # bytecode. Signed with the debug key here unless the upload key is configured
+      # (see "Sign for distribution").
+      - name: Build (release)
         working-directory: android
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a --no-daemon
-      - name: The test-only libsignal library is not shipped
-        run: |
-          apk=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
-          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libsignal_jni.so'
-          ! unzip -l "$apk" | grep -q 'libsignal_jni_testing.so'
-      - name: The MLS core is in the app
-        run: |
-          apk=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
-          unzip -l "$apk" | grep -q 'lib/arm64-v8a/libsky_mls.so'
-      # The merged manifests (app + every library): no storage, media, contacts or location
-      # access, or overlays; camera and microphone only, each asked on first tap.
-      # Release is checked strictly. The debug APK also carries React Native's dev-menu
-      # overlay and dev-server permissions (SYSTEM_ALERT_WINDOW, ACCESS_LOCAL_NETWORK),
-      # which come from its debug-only manifest and are not in release builds.
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+          apk=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "APK=$PWD/$apk" >> "$GITHUB_ENV"
+      - name: Release APK checks (MASVS)
+        run: scripts/check-apk.sh "$APK"
+      # The merged manifest of app + every library: no storage, media, contacts or
+      # location access, or overlays; camera and microphone only, each asked on first tap.
       - name: No broad permissions in the built app
         run: |
-          deny='READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_|ACCESS_MEDIA_LOCATION|READ_CONTACTS|ACCESS_(FINE|COARSE|BACKGROUND)_LOCATION|READ_PHONE|READ_SMS|GET_ACCOUNTS'
-          apk=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -1)
+          deny='READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|READ_MEDIA_|ACCESS_MEDIA_LOCATION|READ_CONTACTS|ACCESS_(FINE|COARSE|BACKGROUND)_LOCATION|READ_PHONE|READ_SMS|GET_ACCOUNTS|SYSTEM_ALERT_WINDOW|ACCESS_LOCAL_NETWORK'
           aapt=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt
-          "$aapt" dump permissions "$apk" | tee perms-debug.txt
-          ! grep -E "$deny" perms-debug.txt
-          (cd android && JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew :app:processReleaseMainManifest --no-daemon -q)
-          release=$(find android/app/build/intermediates -path '*release*' -name AndroidManifest.xml | grep -i merged | head -1)
-          echo "release manifest: $release"
-          # Elements with several attributes span lines: flatten first. Covers -sdk-23 too.
-          tr '\n' ' ' < "$release" | grep -o '<uses-permission[^>]*>' | tr -s ' ' | tee perms-release.txt
-          grep -q DETECT_SCREEN_CAPTURE perms-release.txt # sanity: multi-line entries are seen
-          test -s perms-release.txt
-          ! grep -E "$deny|SYSTEM_ALERT_WINDOW|ACCESS_LOCAL_NETWORK" perms-release.txt
+          "$aapt" dump permissions "$APK" | tee perms-release.txt
+          grep -q DETECT_SCREEN_CAPTURE perms-release.txt # sanity: the list was read
+          ! grep -E "$deny" perms-release.txt
+      - name: MobSF static analysis
+        run: |
+          docker run -d --name mobsf -p 8000:8000 -e MOBSF_API_KEY=ci-only-local-key \
+            opensecurity/mobile-security-framework-mobsf@sha256:1b45341273da0e3e520a979903b5c75a5814d165e31e3093fe20540ae70dec96 # v4.7.1
+          MOBSF_API_KEY=ci-only-local-key scripts/mobsf-scan.sh "$APK" mobsf-report
+      - name: Sign for distribution (when the upload key is configured)
+        env:
+          KS_B64: ${{ secrets.SKY_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.SKY_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SKY_ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KS_B64" ]; then
+            echo "::notice::No upload key configured: this APK is debug-signed and not for distribution."
+            exit 0
+          fi
+          bt=$(printf '%s\n' "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          umask 077
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          "$bt/zipalign" -f -p 4 "$APK" "$RUNNER_TEMP/aligned.apk"
+          mkdir -p dist
+          "$bt/apksigner" sign --ks "$RUNNER_TEMP/upload.jks" --ks-pass env:KS_PASS --ks-key-alias "$KEY_ALIAS" \
+            --out dist/sky-release.apk "$RUNNER_TEMP/aligned.apk"
+          rm -f "$RUNNER_TEMP/upload.jks"
+          "$bt/apksigner" verify --print-certs dist/sky-release.apk
+          (cd dist && sha256sum sky-release.apk > sky-release.apk.sha256)
+      - name: Keep the R8 mapping, the MobSF report and any signed APK
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-release-${{ github.sha }}
+          path: |
+            android/app/build/outputs/mapping/release/mapping.txt
+            mobsf-report/
+            dist/
+          if-no-files-found: ignore
+          retention-days: 30
 
   mls-core:
     name: MLS core · fmt, clippy, tests (OpenMLS)

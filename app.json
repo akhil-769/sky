@@ -48,6 +48,17 @@
       "output": "single"
     },
     "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "usesCleartextTraffic": false,
+            "networkInspector": false
+          }
+        }
+      ],
       "expo-router",
       "expo-font",
       "expo-splash-screen",

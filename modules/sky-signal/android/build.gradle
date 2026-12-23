@@ -14,6 +14,7 @@ expoModule {
 android {
   namespace "expo.modules.skysignal"
   defaultConfig {
+    consumerProguardFiles "proguard-rules.pro"
     versionCode 1
     versionName "0.1.0"
   }

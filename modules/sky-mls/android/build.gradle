@@ -24,6 +24,7 @@ def abis = (findProperty('reactNativeArchitectures') ?: 'armeabi-v7a,arm64-v8a,x
 android {
   namespace "expo.modules.skymls"
   defaultConfig {
+    consumerProguardFiles "proguard-rules.pro"
     versionCode 1
     versionName "0.1.0"
   }

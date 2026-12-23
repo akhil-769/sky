@@ -29,6 +29,19 @@ describe('backups and storage', () => {
   });
 });
 
+describe('release build', () => {
+  it('R8 shrinks and obfuscates release builds; cleartext is off', () => {
+    const bp = appJson.plugins.find((p: unknown) => Array.isArray(p) && p[0] === 'expo-build-properties')?.[1];
+    expect(bp?.android).toMatchObject({ enableMinifyInReleaseBuilds: true, enableShrinkResourcesInReleaseBuilds: true, usesCleartextTraffic: false, networkInspector: false });
+  });
+
+  it('JNI classes keep their names under R8', () => {
+    expect(read('modules/sky-mls/android/proguard-rules.pro')).toContain('-keep class expo.modules.skymls.SkyMlsNative');
+    expect(read('modules/sky-signal/android/proguard-rules.pro')).toContain('-keep class org.signal.libsignal.**');
+    for (const m of ['sky-mls', 'sky-signal']) expect(read(`modules/${m}/android/build.gradle`)).toContain('consumerProguardFiles "proguard-rules.pro"');
+  });
+});
+
 describe('updates', () => {
   it('over-the-air updates are off and the library is absent, so no unsigned code can arrive', () => {
     expect(appJson.updates?.enabled).toBe(false);
