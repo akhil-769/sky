@@ -20,6 +20,7 @@ import { useSkyApi } from '@/features/identity/api';
 import type { ConnectionRequest } from '@/features/identity/types';
 import { DEFAULT_AVATAR, sanitizeAvatar } from '@/features/avatar/config';
 import { describeError } from '@/net/api';
+import { ReportForm } from '@/features/safety/ReportForm';
 
 export default function Requests() {
   const { t } = useTheme();
@@ -37,6 +38,19 @@ export default function Requests() {
   }, [api]);
   useFocusEffect(load);
   const act = (fn: () => Promise<unknown>) => { fn().then(load).catch((e) => setError(describeError(e))); };
+  const sheet = useSheet();
+  const reportRequest = (username: string) => sheet.sheet({
+    title: `Report @${username}`,
+    render: (close) => <ReportForm recent={[]} emptyNote={null}
+      intro="They haven’t been able to message you, so a request report has only the reason. SKY’s safety team sees who sent it and when."
+      blockLabel={`Also block @${username}`}
+      onSend={async (reason, evidence, block) => {
+        await api.reportAccount(username, reason, evidence);
+        if (block) await api.block(username);
+        close();
+        load();
+      }} />,
+  });
 
   return (
     <Screen>
@@ -60,13 +74,14 @@ export default function Requests() {
             <Button label="Accept" size="s" onPress={() => act(() => api.accept(r.id))} />
             <Button label="Decline" size="s" variant="ghost" onPress={() => act(() => api.dropRequest(r.id))} />
             <Button label="Block" size="s" variant="danger" onPress={() => act(() => api.block(r.profile.username))} />
+            <Button label="Report" size="s" variant="outline" onPress={() => reportRequest(r.profile.username)} />
           </View>
         </View>
       ))}
 
       <SectionLabel n="02">Message requests</SectionLabel>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 8 }}>
-        <Tag kind="prototype" /><T v="small" muted style={{ flex: 1 }}>Sample messages. Real message requests need encrypted messaging (Phase 4). Readers can’t see whether you’ve read them, and images stay blurred until you tap.</T>
+        <Tag kind="prototype" /><T v="small" muted style={{ flex: 1 }}>Sample messages, to show filters and blurred images. In SKY, strangers can only send a connection request above: nothing they write reaches you until you accept.</T>
       </View>
 
       {clean.length === 0 && filtered.length === 0 ? <T v="h3" style={{ marginTop: 40 }}>All clear.</T> : null}
@@ -137,7 +152,7 @@ function RequestCard({ r, filteredBy }: { r: MessageRequest; filteredBy?: string
         <Button label="Accept" size="s" onPress={() => a.acceptRequest(r.id)} />
         <Button label="Delete" size="s" variant="ghost" onPress={() => a.rejectRequest(r.id)} />
         <Button label="Block" size="s" variant="danger" onPress={() => a.blockRequest(r.id)} />
-        <Button label="Report" size="s" variant="outline" onPress={() => sheet.show({ title: 'Report a request', phase: 3, body: 'You choose which messages to include. They are decrypted on your phone and sent to SKY’s safety team. Nothing else is shared.' })} />
+        <Button label="Report" size="s" variant="outline" onPress={() => sheet.show({ title: 'Report a request', kind: 'notice', body: 'This is a sample, so there’s no one to report. Real connection requests above have a Report button.' })} />
       </View>
     </View>
   );

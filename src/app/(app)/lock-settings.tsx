@@ -104,7 +104,7 @@ export default function LockSettings() {
       <Row label="Change PIN" detail="Six digits, only on this phone" onPress={changePin} />
       {lock.biometricsAvailable ? (
         <ToggleRow label="Unlock with biometrics" detail="Face ID or fingerprint. If new biometrics are added to this phone, SKY asks for the PIN again." value={s.biometric}
-          onChange={(v) => { lock.updateSettings({ biometric: v }).catch(() => sheet.show({ title: 'Not turned on', phase: 7, body: 'Biometrics couldn’t be set up on this phone. Your PIN still works.' })); }} />
+          onChange={(v) => { lock.updateSettings({ biometric: v }).catch(() => sheet.show({ title: 'Not turned on', kind: 'notice', body: 'Biometrics couldn’t be set up on this phone. Your PIN still works.' })); }} />
       ) : null}
 
       <SectionLabel>Locking</SectionLabel>
@@ -133,7 +133,7 @@ export default function LockSettings() {
       <SectionLabel>Turn off</SectionLabel>
       <Row label="Turn off the PIN" danger detail="Only when nothing is locked and the Vault is empty" onPress={async () => {
         const r = await lock.turnOff();
-        if (r === 'not_empty') sheet.show({ title: 'Not yet', phase: 7, body: 'Move your locked chats back to the inbox and empty the Vault first, so nothing is lost by accident.' });
+        if (r === 'not_empty') sheet.show({ title: 'Not yet', kind: 'notice', body: 'Move your locked chats back to the inbox and empty the Vault first, so nothing is lost by accident.' });
         else router.back();
       }} />
       <T v="small" muted style={{ marginTop: 18 }}>Honest limits: this protects against someone using your phone. It isn’t protection against forensic tools with full access to the phone: a 6-digit PIN can be guessed offline with enough effort. Notifications for locked chats come with push (Phase 8) and will never show a preview.</T>

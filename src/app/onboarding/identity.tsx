@@ -51,8 +51,7 @@ export default function Identity() {
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button label="Use SKY Self" size="m" variant="ghost" onPress={() => router.push('/onboarding/self')} />
         <Button label="Choose photo" size="m" variant="outline" onPress={() => sheet.show({
-          title: 'Photo picker', phase: 6,
-          body: 'SKY will open the system photo picker. It needs no permission: you hand over one photo, not your library.',
+          title: 'Photo picker', body: 'SKY will open the system photo picker. It needs no permission: you hand over one photo, not your library.',
           points: ['EXIF data (location, device, time) is removed before upload', 'Encrypted before it leaves your phone'],
         })} />
       </View>

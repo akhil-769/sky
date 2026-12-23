@@ -24,7 +24,7 @@ import { Icon } from '@/ui/components/Icon';
 import { ContactAvatar, GroupAvatar } from '@/ui/components/People';
 import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
-import { useSheet } from '@/ui/components/PhaseSheet';
+import { useSheet, type PhaseInfo } from '@/ui/components/PhaseSheet';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { CHAT_FONTS, CHAT_TEXT_SIZES, effectiveChatFont, personalityById, withBubble } from '@/ui/theme/themes';
 import { CURSIVE_INPUT, fonts, palette } from '@/ui/theme/tokens';
@@ -260,10 +260,10 @@ export default function ChatScreen() {
         <Row label={chat.muted ? 'Unmute' : 'Mute'} onPress={() => { if (real) msgr.savePrefs(id, { muted: !chat.muted }); else a.patchChat(id, { muted: !chat.muted }); close(); }} detail={chat.muted ? 'Muted: no alerts from this chat' : 'Alerts on'} right={<Tag kind={chat.muted ? 'prototype' : 'live'} text={chat.muted ? 'Muted' : 'Alerts on'} />} />
         {realGroup ? null : real && chat.peer
           ? <Row label="Verify safety number" detail="Compare 60 digits or scan each other’s code" onPress={() => { close(); router.push(`/safety/${encodeURIComponent(chat.peer!)}`); }} />
-          : <Row label="Verify safety number" detail="Compare keys in person" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Safety numbers', phase: 4, body: 'Available in real chats: compare a 60-digit number or scan each other’s code to confirm no one is in the middle.' }), 350); }} />}
-        {isGroup ? <Row label="Invite link & QR" detail="Expiring, revocable invites" onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } setTimeout(() => sheet.show({ title: 'Group invites', phase: 9, body: 'Invite links and QR invites with expiry, revocation and optional admin approval. Group encryption uses MLS (RFC 9420): people who are removed can’t read anything new.' }), 350); }} /> : null}
+          : <Row label="Verify safety number" detail="Compare keys in person" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Safety numbers', kind: 'notice', body: 'Available in real chats: compare a 60-digit number or scan each other’s code to confirm no one is in the middle.' }), 350); }} />}
+        {isGroup ? <Row label="Invite link & QR" detail="Expiring, revocable invites" onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } setTimeout(() => sheet.show({ title: 'Group invites', kind: 'notice', body: 'Invite links and QR invites with expiry, revocation and optional admin approval. Group encryption uses MLS (RFC 9420): people who are removed can’t read anything new.' }), 350); }} /> : null}
         <Row label={isGroup ? 'Leave group' : 'Delete chat'} danger onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } a.leaveChat(id); router.replace('/chats'); }} />
-        <Row label="Report" danger detail="You choose which messages to include" onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } if (chat.peer) { setTimeout(openReport, 350); return; } setTimeout(() => sheet.show({ title: 'Reporting', phase: 3, body: 'Demo chats can’t be reported. In real chats, reports include only the specific messages you pick, decrypted on your phone and sent to SKY’s safety team. Nothing else in the chat is shared.' }), 350); }} />
+        <Row label="Report" danger detail="You choose which messages to include" onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } if (chat.peer) { setTimeout(openReport, 350); return; } setTimeout(() => sheet.show({ title: 'Reporting', kind: 'notice', body: 'Demo chats can’t be reported. In real chats, reports include only the specific messages you pick, decrypted on your phone and sent to SKY’s safety team. Nothing else in the chat is shared.' }), 350); }} />
       </ScrollView>
     ),
   });
@@ -304,7 +304,7 @@ export default function ChatScreen() {
       await msgr.sendImage(id, photo, views);
     } catch (e) {
       const big = e instanceof Error && e.message === 'photo_too_big';
-      sheet.show({ title: 'Photo not sent', phase: 5, body: big ? 'It’s too large to send, even after shrinking it.' : 'It couldn’t be prepared or uploaded. Check your connection and try again.' });
+      sheet.show({ title: 'Photo not sent', kind: 'notice', body: big ? 'It’s too large to send, even after shrinking it.' : 'It couldn’t be prepared or uploaded. Check your connection and try again.' });
     } finally {
       setPhotoBusy(false);
     }
@@ -331,7 +331,7 @@ export default function ChatScreen() {
     const p = await getRecordingPermissionsAsync().catch(() => null);
     if (p?.granted) { setRecording(true); return; }
     if (p && !p.canAskAgain) {
-      sheet.show({ title: 'Microphone is off', phase: 3, body: 'SKY needs the microphone only to record voice notes. You can allow it in your phone’s settings; everything else works without it.' });
+      sheet.show({ title: 'Microphone is off', kind: 'notice', body: 'SKY needs the microphone only to record voice notes. You can allow it in your phone’s settings; everything else works without it.' });
       return;
     }
     sheet.sheet({
@@ -353,12 +353,12 @@ export default function ChatScreen() {
     if (kind === 'photo' && real) { choosePhotoLimit(); return; }
     if (kind === 'camera' && real) { router.push(`/camera/${id}`); return; }
     if (kind === 'file' && real) { chooseFileAccess(); return; }
-    const info = {
-      photo: { title: 'Send a photo', phase: 5, body: 'Photos work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['The system photo picker: no permission, SKY sees only the photo you pick', 'Location, camera and time details (EXIF) removed before sending', 'View once, twice, three or five times, or until it expires, counted by the server', 'Each photo gets its own key; opening one needs a ticket that lasts a minute'] },
-      camera: { title: 'SKY Camera', phase: 6, body: 'SKY Camera works in real chats with your connections. Camera permission is asked only when you take a photo, with an explanation first. Say no and you can still edit a photo you pick.', points: ['Drop your SKY Self into the photo as a layer: drag, pinch, twist, flip, change mood', 'Text, doodles and stickers', 'Flattened on your phone, stripped of metadata, sent encrypted with optional view limits'] },
-      voice: { title: 'Voice notes', phase: 3, body: 'Voice notes work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['Microphone permission is asked the first time you tap Voice, never before', 'Encrypted on your phone; the server stores only scrambled bytes until they expire'] },
-      file: { title: 'Files', phase: 7, body: 'Files work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['PDFs, text, Office and OpenDocument files up to 15 MB, picked with no storage permission', 'Encrypted on your phone with a key only the chat has', 'Open once, or until the chat timer runs out; take it back with Delete for everyone', 'Anyone you send a file to can keep a copy they open. SKY can’t take that back.'] },
-    }[kind];
+    const info = ({
+      photo: { title: 'Send a photo', kind: 'notice', body: 'Photos work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['The system photo picker: no permission, SKY sees only the photo you pick', 'Location, camera and time details (EXIF) removed before sending', 'View once, twice, three or five times, or until it expires, counted by the server', 'Each photo gets its own key; opening one needs a ticket that lasts a minute'] },
+      camera: { title: 'SKY Camera', kind: 'notice', body: 'SKY Camera works in real chats with your connections. Camera permission is asked only when you take a photo, with an explanation first. Say no and you can still edit a photo you pick.', points: ['Drop your SKY Self into the photo as a layer: drag, pinch, twist, flip, change mood', 'Text, doodles and stickers', 'Flattened on your phone, stripped of metadata, sent encrypted with optional view limits'] },
+      voice: { title: 'Voice notes', kind: 'notice', body: 'Voice notes work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['Microphone permission is asked the first time you tap Voice, never before', 'Encrypted on your phone; the server stores only scrambled bytes until they expire'] },
+      file: { title: 'Files', kind: 'notice', body: 'Files work in real chats with your connections. Open one from People. This demo chat can’t send anything.', points: ['PDFs, text, Office and OpenDocument files up to 15 MB, picked with no storage permission', 'Encrypted on your phone with a key only the chat has', 'Open once, or until the chat timer runs out; take it back with Delete for everyone', 'Anyone you send a file to can keep a copy they open. SKY can’t take that back.'] },
+    } satisfies Record<string, PhaseInfo>)[kind];
     sheet.show(info);
   };
 
@@ -386,7 +386,7 @@ export default function ChatScreen() {
       await msgr.sendFile(id, f, once);
     } catch (e) {
       const m = e instanceof Error ? e.message : '';
-      sheet.show({ title: 'File not sent', phase: 7, body: m === 'file_too_big' ? 'Files can be up to 15 MB.' : m === 'file_type' ? 'SKY sends PDFs, text, and Office or OpenDocument files. That file isn’t one of them (or isn’t what its name says).' : 'It couldn’t be uploaded. Check your connection and try again.' });
+      sheet.show({ title: 'File not sent', kind: 'notice', body: m === 'file_too_big' ? 'Files can be up to 15 MB.' : m === 'file_type' ? 'SKY sends PDFs, text, and Office or OpenDocument files. That file isn’t one of them (or isn’t what its name says).' : 'It couldn’t be uploaded. Check your connection and try again.' });
     } finally { setPhotoBusy(false); }
   };
 
@@ -534,7 +534,7 @@ export default function ChatScreen() {
 
           {tray === 'gifs' ? (
             <GifPicker ink={p.onTheirs} muted={p.meta} animate={!reduceMotion}
-              onPick={(g) => { setTray('none'); setPhotoBusy(true); msgr.sendGif(id, g).catch(() => sheet.show({ title: 'GIF not sent', phase: 6, body: 'It couldn’t be fetched or uploaded. Try again.' })).finally(() => setPhotoBusy(false)); }} />
+              onPick={(g) => { setTray('none'); setPhotoBusy(true); msgr.sendGif(id, g).catch(() => sheet.show({ title: 'GIF not sent', kind: 'notice', body: 'It couldn’t be fetched or uploaded. Try again.' })).finally(() => setPhotoBusy(false)); }} />
           ) : null}
           {photoBusy ? <T v="small" color={p.meta} style={{ marginLeft: 8 }}>Encrypting and sending…</T> : null}
           {recording ? (
@@ -551,8 +551,8 @@ export default function ChatScreen() {
           ) : recording ? (
             <VoiceRecorder ink={p.onTheirs} meta={p.meta} bg={p.theirs} accent={p.accent}
               onCancel={() => setRecording(false)}
-              onDenied={() => { setRecording(false); sheet.show({ title: 'Microphone is off', phase: 3, body: 'SKY needs the microphone only to record voice notes. You can allow it in your phone’s settings; everything else works without it.' }); }}
-              onDone={(audio, ms, ext) => { setRecording(false); msgr.sendVoice(id, audio, ms, ext, listenOnce).catch(() => sheet.show({ title: 'Voice note not sent', phase: 3, body: 'It couldn’t be uploaded. Check your connection and try again.' })); }} />
+              onDenied={() => { setRecording(false); sheet.show({ title: 'Microphone is off', kind: 'notice', body: 'SKY needs the microphone only to record voice notes. You can allow it in your phone’s settings; everything else works without it.' }); }}
+              onDone={(audio, ms, ext) => { setRecording(false); msgr.sendVoice(id, audio, ms, ext, listenOnce).catch(() => sheet.show({ title: 'Voice note not sent', kind: 'notice', body: 'It couldn’t be uploaded. Check your connection and try again.' })); }} />
           ) : (
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
             <IconButton name={tray === 'attach' ? 'close' : 'plus'} label={tray === 'attach' ? 'Close attachments' : 'Attach'} color={p.onTheirs} bg={p.theirs} onPress={() => setTray(tray === 'attach' ? 'none' : 'attach')} />

@@ -38,7 +38,7 @@ export default function Settings() {
     a.updateSettings({ autoDelete });
     api.updateMe({ auto_delete_days: AUTO_DELETE_DAYS[autoDelete] }).catch(() => {
       a.updateSettings({ autoDelete: before });
-      sheet.show({ title: 'Not changed', phase: 7, body: 'SKY couldn’t reach its server, so the setting wasn’t saved. Try again when you’re online.' });
+      sheet.show({ title: 'Not changed', kind: 'notice', body: 'SKY couldn’t reach its server, so the setting wasn’t saved. Try again when you’re online.' });
     });
   };
   const lock = useLock();
@@ -111,7 +111,7 @@ export default function Settings() {
       <Row label="Chat lock, app lock & Vault PIN" detail={lock.hasPin ? `On${lock.settings.appLock ? ' · SKY locks itself' : ''}${lock.settings.biometric ? ' · biometrics' : ''}` : 'Off · set a PIN'} tag={lock.hasPin ? <Tag kind="live" text="On" /> : undefined} onPress={() => router.push('/lock-settings')} />
       <Row label="Locked chats" detail="Sealed with your PIN, hidden from the inbox" onPress={() => router.push('/locked')} />
       <Row label="Decoy PIN" detail={lock.hasPin ? 'Opens a harmless decoy Vault and inbox' : 'Set a PIN first'} onPress={() => router.push('/lock-settings')} />
-      <Row label="Safety numbers" detail="In each chat’s ••• menu: compare 60 digits or scan" tag={<Tag kind="live" />} onPress={() => sheet.show({ title: 'Safety numbers', phase: 4, body: 'Open a chat, tap ••• and choose “Verify safety number”. Compare 60 digits or scan each other’s code. A key change shows a warning you can’t dismiss without looking.' })} />
+      <Row label="Safety numbers" detail="In each chat’s ••• menu: compare 60 digits or scan" tag={<Tag kind="live" />} onPress={() => sheet.show({ title: 'Safety numbers', kind: 'notice', body: 'Open a chat, tap ••• and choose “Verify safety number”. Compare 60 digits or scan each other’s code. A key change shows a warning you can’t dismiss without looking.' })} />
       <Row label="Public key log" detail={ktOpen ? `${ktOpen} alert${ktOpen === 1 ? '' : 's'} · check now` : 'Key transparency: your key and your contacts’, checked'} tag={<Tag kind={ktOpen ? 'prototype' : 'live'} text={ktOpen ? 'Alert' : undefined} />} onPress={() => router.push('/key-log')} />
       <Row label="Security alerts" detail={alerts ? `${alerts} new · devices added or removed, restores` : 'New device, removal, restore'} tag={<Tag kind="live" text={alerts ? `${alerts} new` : undefined} />} onPress={() => router.push('/devices')} />
 

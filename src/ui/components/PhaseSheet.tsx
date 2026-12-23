@@ -8,11 +8,13 @@ import { Tag } from './Controls';
 import { T } from './T';
 
 /**
- * A feature that is designed but not built yet opens this sheet instead of
- * pretending to work. It says which phase builds it and how it will behave.
- * This is how SKY keeps "no dead buttons" without faking functionality.
+ * Two kinds of short sheet:
+ * - `planned` (the default): a feature that is designed but not built yet opens this
+ *   instead of pretending to work, and says so. This is how SKY keeps "no dead
+ *   buttons" without faking functionality.
+ * - `notice`: an explanation or an error, about something that exists. No tag.
  */
-export type PhaseInfo = { title: string; phase: number; body: string; points?: string[] };
+export type PhaseInfo = { title: string; body: string; points?: string[]; kind?: 'planned' | 'notice'; phase?: number };
 type Ctx = { show: (info: PhaseInfo) => void; sheet: (content: SheetContent) => void; close: () => void };
 type SheetContent = { title: string; render: (close: () => void) => React.ReactNode };
 
@@ -42,10 +44,12 @@ function PhaseBody({ info, onClose }: { info: PhaseInfo; onClose: () => void }) 
   const { t } = useTheme();
   return (
     <View style={{ gap: space.l }}>
-      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-        <Tag kind="planned" text={`Phase ${info.phase}`} />
-        <T v="label" muted>Designed · not built yet</T>
-      </View>
+      {info.kind === 'notice' ? null : (
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <Tag kind="planned" text={info.phase ? `Phase ${info.phase}` : 'Planned'} />
+          <T v="label" muted>Designed · not built yet</T>
+        </View>
+      )}
       <T v="h2">{info.title}</T>
       <T muted>{info.body}</T>
       {info.points?.map((p) => (

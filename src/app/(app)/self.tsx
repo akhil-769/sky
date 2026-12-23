@@ -41,9 +41,9 @@ export default function SelfEditor() {
       <SectionLabel n="02">Use it</SectionLabel>
       <Row label="Use as profile picture" right={<Toggle label="Use SKY Self as profile picture" value={me.useAvatarAsPhoto} onChange={(v) => a.updateMe({ useAvatarAsPhoto: v })} />} />
       <Row label="My avatar stickers" detail="Six moods, in every chat's sticker tray" onPress={() => router.push('/stickers')} />
-      <Row label="Duo stickers" detail="Only when both of you allow them" onPress={() => sheet.show({ title: 'Duo stickers', phase: 6, body: 'Stickers featuring you and a friend together. Each of you turns on “Allow duo stickers” for the other; without both, they can’t be made.' })} />
+      <Row label="Duo stickers" detail="Only when both of you allow them" onPress={() => sheet.show({ title: 'Duo stickers', kind: 'notice', body: 'Stickers featuring you and a friend together. Each of you turns on “Allow duo stickers” for the other; without both, they can’t be made.' })} />
       <Row label="Build from a selfie" detail="Optional · colours only · on this phone" onPress={() => router.push('/selfie')} />
-      <Row label="Avatar in photos" detail="Drop SKY Self into pictures" onPress={() => sheet.show({ title: 'Avatar in photos', phase: 6, body: 'Your avatar becomes a layer you can drag, resize, rotate and flip. Works on photos from the picker too, so no camera permission is needed.' })} />
+      <Row label="Avatar in photos" detail="Drop SKY Self into pictures" onPress={() => sheet.show({ title: 'Avatar in photos', kind: 'notice', body: 'Your avatar becomes a layer you can drag, resize, rotate and flip. Works on photos from the picker too, so no camera permission is needed.' })} />
       <T v="small" muted style={{ marginTop: 14 }}>Your avatar is a small settings file drawn on each phone. Only your connections see it, per your profile settings.</T>
     </Screen>
   );

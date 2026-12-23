@@ -76,7 +76,7 @@ export default function Stickers() {
             </View>
           ))}
           <SectionLabel n="03">Your own packs</SectionLabel>
-          <Row label="Make stickers from your images" detail="Cut-outs made on your phone" onPress={() => sheet.show({ title: 'Custom sticker packs', phase: 6, body: 'Turn photos into stickers with on-device background removal. Packs are shared end-to-end encrypted: sending a sticker never weakens the chat’s encryption.' })} />
+          <Row label="Make stickers from your images" detail="Cut-outs made on your phone" onPress={() => sheet.show({ title: 'Custom sticker packs', body: 'Turn photos into stickers with on-device background removal. Packs are shared end-to-end encrypted: sending a sticker never weakens the chat’s encryption.' })} />
         </>
       ) : tab === 'self' ? (
         <>
