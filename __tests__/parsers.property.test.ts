@@ -7,7 +7,7 @@
  * These are randomised property tests, not coverage-guided fuzzing (see
  * docs/security/THREAT_MODEL.md §6).
  */
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { decodeWire, encodeWire, MAX_TEXT, type Wire } from '@/features/messaging/protocol';
 import { decodeEnvelope, encodeEnvelope, type Wire as Envelope } from '@/features/security/signal/wire';
 import { parseIdentity, parseJoinLink } from '@/features/groups/links';

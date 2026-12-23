@@ -79,6 +79,46 @@ fn arg_str<'a>(args: &'a Value, k: &str) -> R<&'a str> {
 /// `{signing_key, vrf_key, head: {epoch, root, signature}, username, proof}`.
 /// Lookup returns `{version, epoch, entry}`; history returns `{versions: [...]}`, newest
 /// first. `entry` is `{kind: "identity", key}` or `{kind: "deleted"}`.
+/// The largest received photo accepted: a SKY sender makes at most 2048 px on the
+/// long side (2048 × 2048 = 4.19 MP).
+const JPEG_MAX_PIXELS: u64 = 4_300_000;
+
+/// Received photos (§25.5): decoded by a memory-safe Rust decoder with a size cap and
+/// re-encoded, so the phone's native image decoder only sees SKY's own JPEG.
+fn jpeg_reencode(a: &Value) -> R<Value> {
+    let raw = arg_bytes(a, "data")?;
+    let quality = a["quality"].as_u64().unwrap_or(85).clamp(50, 95) as u8;
+    let mut dec = jpeg_decoder::Decoder::new(std::io::Cursor::new(&raw));
+    dec.read_info().map_err(|_| Error("bad_image"))?;
+    let info = dec.info().ok_or(Error("bad_image"))?;
+    let (w, h) = (u64::from(info.width), u64::from(info.height));
+    if w == 0 || h == 0 || w * h > JPEG_MAX_PIXELS {
+        return Err(Error("bad_image"));
+    }
+    dec.set_max_decoding_buffer_size((JPEG_MAX_PIXELS * 4) as usize);
+    let px = dec.decode().map_err(|_| Error("bad_image"))?;
+    let rgb: Vec<u8> = match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => px,
+        jpeg_decoder::PixelFormat::L8 => px.iter().flat_map(|&l| [l, l, l]).collect(),
+        jpeg_decoder::PixelFormat::L16 => px.chunks_exact(2).flat_map(|c| [c[0], c[0], c[0]]).collect(),
+        jpeg_decoder::PixelFormat::CMYK32 => px
+            .chunks_exact(4)
+            .flat_map(|c| {
+                let k = u16::from(c[3]);
+                [c[0], c[1], c[2]].map(|v| ((u16::from(v) * k) / 255) as u8)
+            })
+            .collect(),
+    };
+    if rgb.len() as u64 != w * h * 3 {
+        return Err(Error("bad_image"));
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    jpeg_encoder::Encoder::new(&mut out, quality)
+        .encode(&rgb, info.width, info.height, jpeg_encoder::ColorType::Rgb)
+        .map_err(|_| Error("bad_image"))?;
+    Ok(json!({ "data": b64(&out), "width": info.width, "height": info.height }))
+}
+
 fn kt_verify(a: &Value, history: bool) -> R<Value> {
     let fixed32 = |v: Vec<u8>| -> R<[u8; 32]> { v.try_into().map_err(|_| Error("bad_args")) };
     let keys = sky_kt::Keys {
@@ -193,6 +233,7 @@ impl Core {
             "members" => self.members(a),
             "forget" => self.forget(a),
             // Key transparency (ADR-024): no MLS state involved.
+            "jpeg_reencode" => jpeg_reencode(a),
             "kt_lookup" => kt_verify(a, false),
             "kt_history" => kt_verify(a, true),
             _ => Err(Error("unknown_op")),

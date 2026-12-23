@@ -40,7 +40,8 @@ fn json_value() -> impl Strategy<Value = Value> {
     })
 }
 
-const OPS: [&str; 18] = [
+const OPS: [&str; 19] = [
+    "jpeg_reencode",
     "load",
     "init",
     "identity",
@@ -63,6 +64,19 @@ const OPS: [&str; 18] = [
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn jpeg_reencode_never_panics(raw in proptest::collection::vec(any::<u8>(), 0..4096), flips in proptest::collection::vec((any::<usize>(), 1u8..), 1..8)) {
+        let mut c = Core::new();
+        let out = c.call("jpeg_reencode", &json!({ "data": b64(&raw) }));
+        prop_assert!(out.is_object());
+        // A real JPEG with a few bytes flipped: an error or a clean re-encode.
+        let mut img = vec![];
+        jpeg_encoder::Encoder::new(&mut img, 80).encode(&[90u8; 24 * 24 * 3], 24, 24, jpeg_encoder::ColorType::Rgb).unwrap();
+        for (at, x) in flips { let i = at % img.len(); img[i] ^= x; }
+        let out = c.call("jpeg_reencode", &json!({ "data": b64(&img) }));
+        prop_assert!(out.get("error").is_some() || out.get("data").is_some(), "{}", out);
+    }
 
     #[test]
     fn inspectors_never_panic(raw in proptest::collection::vec(any::<u8>(), 0..4096)) {

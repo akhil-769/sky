@@ -9,6 +9,7 @@
  * that isn't a well-formed JPEG is refused (null), never sent half-cleaned.
  */
 import { decode, encode } from 'jpeg-js';
+import { b64url, fromB64url } from '@/lib/b64';
 
 /** A minimal JFIF header (APP0, version 1.01, no thumbnail). */
 const JFIF = new Uint8Array([0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00]);
@@ -95,5 +96,26 @@ export function reencodeReceived(b: Uint8Array, quality = 85): Uint8Array | null
     return null;
   } finally {
     if (had) g.Buffer = prev; else delete g.Buffer;
+  }
+}
+
+/** The native core's call (sky-mls), or null where it isn't built in. */
+type CoreCall = (op: string, args?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+/**
+ * As reencodeReceived, preferring the Rust core (pure-Rust jpeg-decoder/jpeg-encoder,
+ * same size cap; about 15× faster than jpeg-js, off the UI thread). Falls back to
+ * jpeg-js where the core isn't present (web, tests). Refused input is null either way.
+ */
+export async function reencodeReceivedAsync(b: Uint8Array, core: CoreCall | null): Promise<Uint8Array | null> {
+  if (!isJpeg(b)) return null;
+  if (!core) return reencodeReceived(b);
+  try {
+    const r = await core('jpeg_reencode', { data: b64url(b) });
+    if (typeof r.data !== 'string') return null;
+    const out = fromB64url(r.data);
+    return isJpeg(out) ? out : null;
+  } catch {
+    return null;
   }
 }

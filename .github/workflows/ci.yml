@@ -31,9 +31,9 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx eslint src __tests__ testsupport modules/sky-signal/app.plugin.js plugins scripts
       - run: npx jest --ci
-      # Fails on high/critical advisories in shipped dependencies. Moderate
-      # findings are triaged in docs/security/DEPENDENCIES.md.
-      - run: npm audit --omit=dev --audit-level=high
+      # Fails on high/critical advisories in shipped dependencies unless each is
+      # triaged (reason + review date) in tools/npm-audit/triage.json.
+      - run: node scripts/audit-npm.mjs
       - name: No secrets in the production bundle (§33)
         run: |
           npx expo export --platform android --platform ios --output-dir "$RUNNER_TEMP/bundle"

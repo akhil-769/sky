@@ -50,7 +50,7 @@ import { duoCanReceive, duoCanSend, type Prefs } from './prefs';
 import { fetchBlob, revokeBlob, uploadBlob } from '@/features/media/blobAccess';
 import { forget, forgetAll, keepOnly } from '@/features/media/mediaMemory';
 import { fetchGif, sniffAnimated, type GifResult } from '@/features/media/gifs';
-import { reencodeReceived } from '@/features/media/jpegClean';
+import { reencodeReceivedAsync } from '@/features/media/jpegClean';
 import { checkFile } from '@/features/media/fileTypes';
 import { useLock } from '@/features/lock/LockProvider';
 import { emitVibe } from '@/features/push/vibeBus';
@@ -451,7 +451,7 @@ export function MessengerProvider({ children }: { children: React.ReactNode }) {
   const loadImage = useCallback(async (m: Extract<Message, { kind: 'image' | 'gif' }>) => {
     const b = await openMedia(m);
     if (m.kind === 'image') {
-      const clean = reencodeReceived(b);
+      const clean = await reencodeReceivedAsync(b, nativeMls());
       if (!clean) throw new Error('media is not the type it claims');
       b.fill(0);
       return clean;

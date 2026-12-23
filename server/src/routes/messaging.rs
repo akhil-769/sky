@@ -115,23 +115,16 @@ fn yes() -> bool {
 /// An account's live Signal devices as (Signal device id, device uuid), leaving out
 /// `except` (the sending device, for sends to my own devices). Elevated read.
 pub async fn live_devices(
-    db: &sqlx::PgPool,
+    tx: &mut Tx,
     account: Uuid,
     except: Option<Uuid>,
 ) -> Result<Vec<(i32, Uuid)>, sqlx::Error> {
-    let mut tx = db::begin_system(db).await?;
-    let rows: Vec<(i32, Uuid)> = sqlx::query_as(
-        "SELECT signal_device_id, id FROM devices
-          WHERE account_id = $1 AND revoked_at IS NULL AND signal_device_id IS NOT NULL
-            AND id IS DISTINCT FROM $2
-          ORDER BY signal_device_id",
-    )
-    .bind(account)
-    .bind(except)
-    .fetch_all(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(rows)
+    // In the caller's transaction (one connection per request; migration 0014).
+    sqlx::query_as("SELECT signal_device_id, id FROM sky_live_devices($1, $2)")
+        .bind(account)
+        .bind(except)
+        .fetch_all(&mut **tx)
+        .await
 }
 
 /// Check the sender's device list against the live one; on success, the device
@@ -227,7 +220,7 @@ pub async fn send(
         tx.commit().await?;
         return Ok(Json(json!({ "accepted": true })));
     }
-    let live = live_devices(&st.db, peer, to_self.then_some(me.device)).await?;
+    let live = live_devices(&mut tx, peer, to_self.then_some(me.device)).await?;
     let targets = match_devices(&req.devices, &live)?;
     let from = my_username(&mut tx, me.account).await?;
     let (id, sent, expires) = enqueue(

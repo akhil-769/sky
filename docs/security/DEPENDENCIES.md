@@ -83,3 +83,15 @@ anything high or critical appears.
 - `jest` and `jest-expo` moved to devDependencies, where test tooling belongs. This
   takes `jsdom`/`parse5` (GHSA-wp8c-jm64-5g84, a DoS) out of the shipped dependency set.
 
+
+### 2026-12-23: domutils GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr (high; accepted until 2027-03-31)
+Published after Phase 10; they turned the CI audit red. Both are denial of service on
+deeply nested or wide HTML/XML (and RSS feeds). `domutils` 3.x reaches SKY only through
+`react-native-svg` → `css-select`, used by react-native-svg's `SvgCss`/`SvgXml` CSS
+inlining, which SKY never calls: it renders only its own SVG components and never parses
+received SVG or CSS. No patched 3.x exists; the patched `css-select` 7 is ESM-only, and
+react-native-svg 15 still requires `css-select` 5, so an override isn't safe.
+
+The CI audit is now `scripts/audit-npm.mjs`: it fails on any high or critical advisory
+unless it is triaged in `tools/npm-audit/triage.json` with a reason and a review date,
+and it fails again when that date passes.

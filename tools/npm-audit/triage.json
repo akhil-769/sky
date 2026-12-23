@@ -1,0 +1,7 @@
+{
+  "_doc": "High/critical npm advisories in shipped dependencies that were reviewed and accepted, each with the reason and a date by which it must be reviewed again. scripts/audit-npm.mjs fails CI on any other high/critical advisory, or on an expired entry.",
+  "advisories": {
+    "GHSA-42h4-gpjh-8xhf": { "package": "domutils", "until": "2027-03-31", "reason": "Denial of service on deeply nested/wide HTML or XML. Reached only through react-native-svg's SvgCss/SvgXml CSS inlining (css-select), which SKY never calls: it renders only its own SVG components, never received SVG or CSS. No patched domutils 3.x exists; css-select 7 (patched) is ESM-only and react-native-svg 15 still requires css-select 5." },
+    "GHSA-67qx-9g9r-35qr": { "package": "domutils", "until": "2027-03-31", "reason": "getFeed() (RSS/Atom parsing) is never used by react-native-svg or SKY. Same dependency path as GHSA-42h4-gpjh-8xhf." }
+  }
+}

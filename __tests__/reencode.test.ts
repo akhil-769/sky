@@ -1,4 +1,4 @@
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { encode, decode } from 'jpeg-js';
 import { hasJpegMetadata, reencodeReceived } from '@/features/media/jpegClean';
 
@@ -55,5 +55,34 @@ describe('received photos are re-encoded by a memory-safe decoder', () => {
       const out = reencodeReceived(b);
       if (out) expect(out[0]).toBe(0xff);
     }), { numRuns: 300 });
+  });
+});
+
+describe('the native core is preferred when present', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { reencodeReceivedAsync } = require('@/features/media/jpegClean') as typeof import('@/features/media/jpegClean');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { b64url, fromB64url } = require('@/lib/b64') as typeof import('@/lib/b64');
+
+  it('sends the bytes to jpeg_reencode and returns its JPEG', async () => {
+    const src = jpeg(8, 8);
+    const out = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const calls: [string, Record<string, unknown> | undefined][] = [];
+    const core = async (op: string, args?: Record<string, unknown>) => { calls.push([op, args]); return { data: b64url(out), width: 8, height: 8 }; };
+    expect(await reencodeReceivedAsync(src, core)).toEqual(out);
+    expect(calls[0]![0]).toBe('jpeg_reencode');
+    expect(fromB64url(calls[0]![1]!.data as string)).toEqual(src);
+  });
+
+  it('a core refusal, or a non-JPEG answer, is a refusal', async () => {
+    const src = jpeg(8, 8);
+    expect(await reencodeReceivedAsync(src, async () => { throw new Error('mls: bad_image'); })).toBeNull();
+    expect(await reencodeReceivedAsync(src, async () => ({ data: b64url(new Uint8Array([1, 2, 3])) }))).toBeNull();
+    expect(await reencodeReceivedAsync(new Uint8Array([1, 2]), async () => { throw new Error('never called'); })).toBeNull();
+  });
+
+  it('without the core, falls back to the JavaScript decoder', async () => {
+    const out = await reencodeReceivedAsync(jpeg(16, 16, true), null);
+    expect(out && out[0]).toBe(0xff);
   });
 });

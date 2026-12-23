@@ -1,7 +1,6 @@
 import { APP_VERSION } from '@/lib/version';
 import { request, setUpgradeListener, ApiError } from '@/net/api';
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const appJson = require('../app.json') as { expo: { version: string } };
 
 describe('app version', () => {

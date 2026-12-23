@@ -82,8 +82,18 @@ async fn server_push(
         .expect("owner db (run scripts/dev-db.sh start)");
     sqlx::migrate!("./migrations").run(&owner).await.unwrap();
     owner.close().await;
+    // 5 connections for the test suite; SKY_TEST_POOL matches production (20, 5 s
+    // acquire timeout, src/main.rs) for the load test.
+    let pool: Option<u32> = std::env::var("SKY_TEST_POOL")
+        .ok()
+        .and_then(|v| v.parse().ok());
     let db = PgPoolOptions::new()
-        .max_connections(5)
+        .max_connections(pool.unwrap_or(5))
+        .acquire_timeout(std::time::Duration::from_secs(if pool.is_some() {
+            5
+        } else {
+            30
+        }))
         .connect(&app_url())
         .await
         .unwrap();
@@ -5570,4 +5580,235 @@ fn collect_keys(v: &Value, out: &mut std::collections::BTreeSet<String>) {
         Value::Array(a) => a.iter().for_each(|x| collect_keys(x, out)),
         _ => {}
     }
+}
+
+// ---------------------------------------------------------------- performance
+
+/// Regression (found by relay_load): sending held its transaction and took a second
+/// pool connection, so concurrent sends deadlocked the pool. 16 senders at once on the
+/// suite's 5-connection pool must all get through quickly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_sends_never_exhaust_the_pool() {
+    let srv = std::sync::Arc::new(server_with(vec!["127.0.0.1".parse().unwrap()]).await);
+    let mut pairs = vec![];
+    for i in 0..16 {
+        let a = register_at(&srv, "pa", &format!("10.200.{}.1", 2 * i)).await;
+        let b = register_at(&srv, "pb", &format!("10.200.{}.1", 2 * i + 1)).await;
+        srv.post(
+            "/v1/requests",
+            Some(&a.access),
+            json!({ "username": b.name }),
+        )
+        .await;
+        let id = srv.get("/v1/requests", &b.access).await.1["incoming"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            srv.post(
+                &format!("/v1/requests/{id}/accept"),
+                Some(&b.access),
+                json!({})
+            )
+            .await
+            .0,
+            200
+        );
+        let (s, v) = srv
+            .call(
+                "PUT",
+                "/v1/keys",
+                Some(&b.access),
+                Some(signal_upload(&b, &ec_key(7), 1)),
+            )
+            .await;
+        assert_eq!(s, 200, "{v}");
+        pairs.push((a, b));
+    }
+    let t = std::time::Instant::now();
+    let sends = pairs.into_iter().map(|(a, b)| {
+        let srv = srv.clone();
+        tokio::spawn(async move {
+            for n in 0..5 {
+                let (s, v) =
+                    send(&srv, &a, &b.name, "message", format!("m{n}").as_bytes(), 60).await;
+                assert_eq!(s, 200, "{v}");
+            }
+        })
+    });
+    for h in sends.collect::<Vec<_>>() {
+        h.await.unwrap();
+    }
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(10),
+        "80 sends took {:?}",
+        t.elapsed()
+    );
+}
+
+/// A user registered from their own address (through a trusted proxy), so a load test
+/// can create a realistic population without tripping per-address limits.
+async fn register_at(srv: &Srv, prefix: &str, ip: &str) -> User {
+    let name = uname(prefix);
+    let key = new_key();
+    let pk = b64(key.verifying_key().as_bytes());
+    let mut recovery = [0u8; 32];
+    OsRng.fill_bytes(&mut recovery);
+    let c: Value = srv
+        .http
+        .post(format!("{}/v1/auth/challenge", srv.base))
+        .header("x-forwarded-for", ip)
+        .json(&json!({ "purpose": "register" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let sig = b64(&key
+        .sign(&msg(&[
+            "register",
+            c["nonce"].as_str().unwrap(),
+            &name,
+            &pk,
+        ]))
+        .to_bytes());
+    let v: Value = srv.http.post(format!("{}/v1/accounts", srv.base)).header("x-forwarded-for", ip)
+        .json(&json!({ "challenge_id": c["challenge_id"], "username": name, "public_key": pk, "signature": sig, "recovery_verifier": b64(&recovery) }))
+        .send().await.unwrap().json().await.unwrap();
+    User {
+        name,
+        key,
+        recovery,
+        device: v["device_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{v}"))
+            .into(),
+        access: v["access_token"].as_str().unwrap().into(),
+        refresh: v["refresh_token"].as_str().unwrap().into(),
+        sky_id: v["sky_id"].as_str().unwrap().into(),
+    }
+}
+
+fn pct(sorted: &[f64], p: f64) -> f64 {
+    sorted[((sorted.len() as f64 - 1.0) * p).round() as usize]
+}
+
+/// Relay performance: PAIRS connected pairs, every person with a live socket; every
+/// sender posts MSGS messages back to back, all pairs at once. Measures the time from
+/// starting the POST to the frame arriving on the recipient's socket.
+/// Run: cargo test --release --test api relay_load -- --ignored --nocapture
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "performance run; see docs/PERFORMANCE.md"]
+async fn relay_load() {
+    const PAIRS: usize = 50;
+    const MSGS: usize = 40;
+    let srv = std::sync::Arc::new(server_with(vec!["127.0.0.1".parse().unwrap()]).await);
+    let t0 = std::time::Instant::now();
+    let mut pairs = vec![];
+    for i in 0..PAIRS {
+        let a = register_at(
+            &srv,
+            "la",
+            &format!("10.{}.{}.1", 1 + 2 * i / 250, (2 * i) % 250),
+        )
+        .await;
+        let b = register_at(
+            &srv,
+            "lb",
+            &format!("10.{}.{}.1", 1 + (2 * i + 1) / 250, (2 * i + 1) % 250),
+        )
+        .await;
+        srv.post(
+            "/v1/requests",
+            Some(&a.access),
+            json!({ "username": b.name }),
+        )
+        .await;
+        let id = srv.get("/v1/requests", &b.access).await.1["incoming"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            srv.post(
+                &format!("/v1/requests/{id}/accept"),
+                Some(&b.access),
+                json!({})
+            )
+            .await
+            .0,
+            200
+        );
+        for u in [&a, &b] {
+            let (s, v) = srv
+                .call(
+                    "PUT",
+                    "/v1/keys",
+                    Some(&u.access),
+                    Some(signal_upload(u, &ec_key(7), 1)),
+                )
+                .await;
+            assert_eq!(s, 200, "{v}");
+        }
+        pairs.push((a, b));
+    }
+    let setup = t0.elapsed();
+
+    let mut tasks = vec![];
+    let start = std::time::Instant::now();
+    for (a, b) in pairs {
+        let srv = srv.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut rx = ws(&srv, &b.access).await;
+            let _tx_socket = ws(&srv, &a.access).await;
+            let (mut lat, mut post) = (vec![], vec![]);
+            for n in 0..MSGS {
+                let body = format!("load-{n}-{}", "x".repeat(200));
+                let t = std::time::Instant::now();
+                let (s, v) = send(&srv, &a, &b.name, "message", body.as_bytes(), 600).await;
+                post.push(t.elapsed().as_secs_f64() * 1e3);
+                assert_eq!(s, 200, "{v}");
+                let want = json!(b64(body.as_bytes()));
+                loop {
+                    let f = next(&mut rx).await.expect("frame within 1.5 s");
+                    if f["type"] == "envelope" && f["body"] == want {
+                        break;
+                    }
+                }
+                lat.push(t.elapsed().as_secs_f64() * 1e3);
+            }
+            (lat, post)
+        }));
+    }
+    let (mut lat, mut post) = (vec![], vec![]);
+    for t in tasks {
+        let (l, p) = t.await.unwrap();
+        lat.extend(l);
+        post.extend(p);
+    }
+    let wall = start.elapsed().as_secs_f64();
+    lat.sort_by(f64::total_cmp);
+    post.sort_by(f64::total_cmp);
+    let n = lat.len();
+    println!(
+        "relay_load: {PAIRS} pairs ({} sockets), {n} messages in {wall:.2} s = {:.0} msg/s\n  \
+         send→delivered ms: p50 {:.1}  p95 {:.1}  p99 {:.1}  max {:.1}\n  \
+         POST ms:           p50 {:.1}  p95 {:.1}  p99 {:.1}\n  setup (register+connect+keys for {} accounts): {:.1} s",
+        PAIRS * 2,
+        n as f64 / wall,
+        pct(&lat, 0.5),
+        pct(&lat, 0.95),
+        pct(&lat, 0.99),
+        lat[n - 1],
+        pct(&post, 0.5),
+        pct(&post, 0.95),
+        pct(&post, 0.99),
+        PAIRS * 2,
+        setup.as_secs_f64()
+    );
+    assert_eq!(n, PAIRS * MSGS);
+    assert!(
+        pct(&lat, 0.99) < 1000.0,
+        "p99 delivery under a second on one machine"
+    );
 }

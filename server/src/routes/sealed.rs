@@ -139,7 +139,7 @@ pub async fn send_sealed(
     };
     st.limiter
         .hit(&format!("sealed-to:{recipient}"), 120, MINUTE)?;
-    let live = live_devices(&st.db, recipient, None).await?;
+    let live = live_devices(&mut tx, recipient, None).await?;
     let targets = match_devices(&req.devices, &live)?;
     let (id, sent, expires) = enqueue(
         &mut tx, recipient, None, "message", &body, req.ttl, &targets,
