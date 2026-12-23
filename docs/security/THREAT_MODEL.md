@@ -258,8 +258,11 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
 | Memory-safety bugs in parsers and decoders | cargo-fuzz with ASan on every core op, the image re-encoders, MLS inspectors and KT verification, in CI |
 
 ## 6. Known gaps (tracked)
-- **iOS Signal module is untested** (ADR-017): written against LibSignalClient's API but
-  never compiled. Android is built in CI; neither has run on a physical phone yet.
+- **The iOS app doesn't build completely yet** (ADR-029): every Swift module (Signal,
+  MLS, device) compiles in CI against LibSignalClient 0.86.7, but the final link failed.
+  The likely fix (hiding the core's Rust runtime symbols) is in, but unverified: GitHub
+  stopped starting macOS jobs at the account's spending limit. Android is built and
+  tested in CI; neither has run on a physical phone yet.
 - ~~Undecryptable messages are dropped~~: retry receipts re-request them once (ADR-018).
 - **The relay still sees some metadata:** recipients, timing, sizes (padded to 256 B),
   IP addresses, and the sender of receipts and typing (kept identified for Ghost Mode).

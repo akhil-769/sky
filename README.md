@@ -11,7 +11,8 @@ with a look of its own. **You start invisible.**
 > the audited OpenMLS library, and removed members can't read anything new. SKY is not
 > yet independently audited (see [`SECURITY.md`](SECURITY.md)). Also built: ephemeral media, locked chats and Vault, decoy PIN, Tor
 > routing, encrypted push and Remote VIBEs. The Android build is built and tested in CI;
-> the iOS build hasn't been tested, and nothing has run on physical phones yet. Demo chats
+> SKY's iOS code compiles in CI but the iOS app doesn't link yet, and nothing has run on
+> physical phones yet. Demo chats
 > are labelled as such. Release preparation is done: the release build and its checks run in CI,
 > along with DAST, a load test, the privacy review and the [whitepaper](docs/WHITEPAPER.md).
 > The audit, the pen test and device testing still need outside parties and real phones.

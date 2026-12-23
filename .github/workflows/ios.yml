@@ -1,26 +1,13 @@
 # iOS: builds the Rust MLS core for iOS, compiles SKY's Swift modules (Signal, MLS,
 # device) inside a Release simulator build of the app, and launches it in the simulator.
-# macOS runners cost about ten times Linux minutes, so this runs only when something
-# that reaches the iOS build changes, weekly, and on demand. Actions pinned by SHA.
+# Actions pinned by SHA.
 name: ios
 
+# Manual only for now: macOS minutes cost about ten times Linux ones, and GitHub stopped
+# starting these jobs when the account's spending limit was reached (2026-12-23). Put the
+# push (paths) and weekly triggers back once the link step passes and billing allows.
 on:
-  push:
-    branches: [main]
-    paths:
-      - modules/**
-      - native/sky-mls/src/**
-      - native/sky-mls/Cargo.toml
-      - native/sky-mls/Cargo.lock
-      - app.json
-      - app.config.js
-      - package.json
-      - package-lock.json
-      - plugins/**
-      - .github/workflows/ios.yml
   workflow_dispatch:
-  schedule:
-    - cron: '23 4 * * 1'
 
 permissions:
   contents: read
@@ -60,19 +47,9 @@ jobs:
           v=$(xcodebuild -version | awk 'NR==1{print $2}')
           printf '%s\n26.4\n' "$v" | sort -V -C -r || { echo "::error::Xcode $v is older than 26.4"; exit 1; }
       # SkyMls.podspec vendors SkyMlsCore.xcframework: the core as a static library for
-      # devices and for the Apple-silicon simulator.
+      # devices and for the Apple-silicon simulator, exporting only its C ABI.
       - name: Build the MLS core for iOS
-        working-directory: native/sky-mls
-        run: |
-          for t in aarch64-apple-ios aarch64-apple-ios-sim; do
-            cargo build --release --locked --lib --target "$t"
-          done
-          out=../../modules/sky-mls/ios/SkyMlsCore.xcframework
-          rm -rf "$out"
-          xcodebuild -create-xcframework \
-            -library target/aarch64-apple-ios/release/libsky_mls.a \
-            -library target/aarch64-apple-ios-sim/release/libsky_mls.a \
-            -output "$out"
+        run: scripts/ios-core-xcframework.sh
       - name: Prebuild
         env:
           EXPO_PUBLIC_SKY_API: https://api.sky.example

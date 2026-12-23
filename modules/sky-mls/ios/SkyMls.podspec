@@ -1,7 +1,6 @@
-# SKY's MLS module for iOS (UNTESTED prototype; see SkyMlsModule.swift and ADR-023).
-# Needs the Rust core built as a static library for the iOS targets first:
-#   cd native/sky-mls && cargo build --release --locked --lib --target aarch64-apple-ios
-# (and aarch64-apple-ios-sim for the simulator), combined into SkyMlsCore.xcframework.
+# SKY's MLS module for iOS (compiles in CI; not yet linked or run, see ADR-023).
+# Needs SkyMlsCore.xcframework first: scripts/ios-core-xcframework.sh (macOS) builds the
+# Rust core for devices and the simulator, exporting only its C ABI.
 Pod::Spec.new do |s|
   s.name           = 'SkyMls'
   s.version        = '0.1.0'

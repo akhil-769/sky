@@ -876,3 +876,43 @@ chats.
 - `__tests__/kt.test.ts`: consistent, split with evidence, older epochs compared,
   adopt-then-rollback, adopt-then-split, forged and malformed heads ignored.
 - `__tests__/ktGossipWire.test.ts`: wire round-trip and refusals.
+
+## ADR-029: iOS build in CI
+
+**Context.** Until Phase 12, no Swift in SKY had ever been compiled (ADR-017, ADR-023).
+
+**Decision.** A macOS workflow (`.github/workflows/ios.yml`) runs these steps:
+1. Builds the Rust core for `aarch64-apple-ios` and `aarch64-apple-ios-sim` into
+   `SkyMlsCore.xcframework` (`scripts/ios-core-xcframework.sh`).
+2. Runs `expo prebuild` and `pod install`.
+3. Builds the app for the simulator (Release), then launches it there and checks it
+   stays up.
+
+Running it found the following, and each item was fixed:
+- **Xcode.** Expo SDK 58 needs Xcode 26.4 or newer. The macos-15 image stops at 26.3,
+  where Expo's own ExpoModulesJSI fails to compile. Moved to macos-26 (Xcode 26.6),
+  with an explicit version check.
+- **LibSignalClient version.** iOS now uses v0.86.7. Its podspec checks the downloaded
+  prebuilt FFI against `LIBSIGNAL_FFI_PREBUILD_CHECKSUM`. Signal-iOS never pinned
+  0.86.5, so no checksum from Signal exists for it. 0.86.7's is taken from Signal-iOS's
+  Podfile (commit d3fb2763eb) and set by `app.plugin.js`. Android stays on 0.86.5 and
+  the tests on 0.86.6: one 0.86 line, one wire format.
+- **SignalFfi search path.** LibSignalClient's Swift module imports its C module
+  `SignalFfi`, but LibSignalClient sets the search path only for its own target.
+  `SkySignal.podspec` adds it for itself and, through `user_target_xcconfig`, for the
+  app target, which imports SkySignal through Expo's module provider.
+- **Swift fixes.** A `try` on the non-throwing `PublicKey.seal`, and a function exposing
+  a private type.
+
+**Open.** With those fixed, every target compiled and the final link failed. The step
+printed only "linker command failed", so the exact cause wasn't captured. The likely
+cause is that two Rust static libraries, SKY's core and Signal's `libsignal_ffi.a`, both
+define the Rust runtime's unmangled `rust_eh_personality`; `nm` on the core confirms it
+exports that symbol. The script now merges each slice into one relocatable object
+(`ld -r`) that exports only `sky_mls_call` and `sky_mls_free`, and checks that nothing
+else is visible.
+
+That run never started: GitHub refused macOS jobs because the account's spending limit
+was reached. The workflow is manual-only until the build passes and billing allows;
+then the path and weekly triggers go back. The job now prints the linker's own message
+if it fails.

@@ -1,4 +1,4 @@
-# SKY's Signal module for iOS (compiled in CI; not yet run on a phone). See SkySignalModule.swift.
+# SKY's Signal module for iOS (compiles in CI; app not yet linked or run, ADR-029). See SkySignalModule.swift.
 Pod::Spec.new do |s|
   s.name           = 'SkySignal'
   s.version        = '0.1.0'

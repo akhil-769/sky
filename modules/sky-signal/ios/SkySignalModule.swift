@@ -1,7 +1,7 @@
 // SKY's Signal module for iOS: Signal's official LibSignalClient (0.86 line).
 //
-// Built against LibSignalClient v0.86.7 and compiled in CI on macOS (Phase 12), but
-// not yet run on a phone. The Android module implements the same bridge and is tested
+// Built against LibSignalClient v0.86.7. It compiles in CI on macOS (Xcode 26.6, Phase 12);
+// the app doesn't link yet (see ADR-029), and it has never run on a phone. The Android module implements the same bridge and is tested
 // (unit tests, a Node interop run and a replay of the JS bridge transcript); this one
 // needs the same before an iOS release. See ADR-017.
 //

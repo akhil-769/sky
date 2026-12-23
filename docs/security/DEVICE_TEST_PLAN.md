@@ -136,6 +136,22 @@ This records what an attacker with a rooted phone *can* do. SKY doesn't claim to
 - [ ] TalkBack and VoiceOver read every control on the main screens.
 - [ ] Font size at 200 %: nothing is clipped on the chat list, chat, settings or lock.
 
+## D-14: Phase 12 additions
+- [ ] Rooted Android with Magisk (DenyList off): the privacy dashboard shows the
+  integrity warning naming Magisk and su. With Frida attached: "Something is hooked
+  into SKY". A stock phone shows nothing.
+- [ ] Jailbroken iPhone (rootless, `/var/jb`): the warning shows. A stock iPhone shows
+  nothing.
+- [ ] iPhone: after first launch, the SQLite directory has `isExcludedFromBackup` set
+  (check with a device backup: the database isn't in it).
+- [ ] Two phones on one test server: tamper with one phone's KT state so it holds a
+  different root for the current epoch. After the daily gossip (or a forced check),
+  one of them shows a split alert with both heads.
+- [ ] Auto-delete set to 30 days, deadline moved to 6 days away on the server: one
+  reminder notification within the hour, none after; opening SKY moves the deadline.
+- [ ] Report from a 1:1 chat and from a connection request; the row in `reports` has
+  only the picked messages.
+
 ---
 
 ## Results
@@ -155,3 +171,4 @@ This records what an attacker with a rooted phone *can* do. SKY doesn't claim to
 | D-11 | | | | Not run | |
 | D-12 | | | | Not run | |
 | D-13 | | | | Not run | |
+| D-14 | | | | Not run | |

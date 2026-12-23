@@ -5,7 +5,7 @@
  * (libsignal_jni_testing.so, about 80 MB per ABI). Signal's own app drops it,
  * and so do we. It also needs core library desugaring, which is switched on here.
  *
- * iOS (built in CI since Phase 12): LibSignalClient is not on the CocoaPods
+ * iOS (compiled in CI since Phase 12, ADR-029): LibSignalClient is not on the CocoaPods
  * trunk, so the Podfile takes it from Signal's repository at the pinned tag. Its
  * build downloads Signal's prebuilt FFI library and checks it against
  * LIBSIGNAL_FFI_PREBUILD_CHECKSUM, which this plugin pins in the Podfile.

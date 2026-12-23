@@ -26,8 +26,8 @@ built and checked without phones, accounts or outside people.
 | Deliverable | Where |
 |---|---|
 | Coverage-guided fuzzing (cargo-fuzz, libFuzzer + ASan) in CI: every core op, image re-encoders, MLS inspectors, KT proof verification; seeded | `native/sky-mls/fuzz`, `native/sky-kt/fuzz`, CI job `fuzz` |
-| iOS build in CI (macOS 26, Xcode 26.4+): the Rust core as an xcframework, prebuild, pods, Release simulator build of all Swift modules, launch in the simulator. LibSignalClient on iOS moved to 0.86.7 with Signal's own pinned prebuild checksum | `.github/workflows/ios.yml`, `modules/sky-signal/app.plugin.js` |
-| First compile of SKY's Swift on a Mac found and fixed: a `try` on a non-throwing call, a non-private function using a private type, and SignalFfi search paths for importers | `modules/sky-signal/ios` |
+| iOS build in CI (macOS 26, Xcode 26.6): Rust core as an xcframework, prebuild, pods, Release simulator build, launch. LibSignalClient on iOS moved to 0.86.7 with Signal's own pinned prebuild checksum. **Every Swift module compiles; the final link failed** (likely fix in, unverified) | `.github/workflows/ios.yml`, `scripts/ios-core-xcframework.sh`, ADR-029 |
+| First compile of SKY's Swift on a Mac found and fixed: a `try` on a non-throwing call, a non-private function using a private type, SignalFfi search paths for importers, Xcode 26.4+ for Expo SDK 58 | `modules/sky-signal/ios` |
 | Key transparency gossip: contacts swap signed heads in encrypted messages; split views and rollbacks between people are caught, with signed evidence | `features/kt/transparency.ts`, core `kt_head` (ADR-028) |
 | Reporting from 1:1 chats and from connection requests (picked messages only, optional block) | `features/safety/ReportForm.tsx`, `report.ts` |
 | Auto-delete reminder: one encrypted push 7 days before, once per deadline | migration 0015, `push.rs`, `features/push` |
@@ -40,7 +40,11 @@ built and checked without phones, accounts or outside people.
   exclusion and fuzzing: audits, a pen test, the bug bounty, every physical-device test
   (now including the integrity checks on a rooted and a jailbroken phone), Play
   Integrity / App Attest, store submission.
-- **iOS on a phone:** IOS_STATUS
+- **iOS link and launch:** the last build compiled every target and failed at the link.
+  The likely cause (two Rust static libraries both defining `rust_eh_personality`) is
+  addressed by `scripts/ios-core-xcframework.sh`, but the run to confirm it never started:
+  GitHub refused macOS jobs at the account's spending limit. The workflow is manual-only
+  until that's resolved. Then: run it, and test on an iPhone.
 - **Incognito keyboard flag** (Android): React Native has no prop for it; still a gap.
 
 ## Phase 11 (Testing and release)
