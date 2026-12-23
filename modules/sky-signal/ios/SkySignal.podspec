@@ -16,8 +16,13 @@ Pod::Spec.new do |s|
   s.dependency 'LibSignalClient', '0.86.7'
 
   s.source_files = "**/*.{h,m,swift}"
+  # LibSignalClient's Swift module imports its C module SignalFfi, whose search path
+  # LibSignalClient sets only for its own target; importers need it too.
+  signal_ffi = '"$(PODS_ROOT)/LibSignalClient/swift/Sources/SignalFfi"'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_COMPILATION_MODE' => 'wholemodule'
+    'SWIFT_COMPILATION_MODE' => 'wholemodule',
+    'SWIFT_INCLUDE_PATHS' => "$(inherited) #{signal_ffi}",
+    'HEADER_SEARCH_PATHS' => "$(inherited) #{signal_ffi}"
   }
 end
