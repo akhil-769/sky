@@ -16,14 +16,11 @@ import { useGroups } from '@/features/groups/GroupProvider';
 import type { Roster } from '@/features/groups/engine';
 import { GROUP_DESC_MAX, GROUP_NAME_MAX } from '@/features/messaging/protocol';
 import { describeError } from '@/net/api';
+import { ReportForm } from '@/features/safety/ReportForm';
 import { GROUP_TIMERS } from '../new-group';
 
 const LINK_TTLS = [{ value: 3600, label: '1 h' }, { value: 86_400, label: '24 h' }, { value: 7 * 86_400, label: '7 days' }];
 const LINK_USES = [{ value: 0, label: 'Any' }, { value: 1, label: '1' }, { value: 10, label: '10' }, { value: 50, label: '50' }];
-const REASONS = [
-  { value: 'spam', label: 'Spam' }, { value: 'harassment', label: 'Harassment' }, { value: 'abuse', label: 'Abuse' },
-  { value: 'illegal', label: 'Illegal content' }, { value: 'impersonation', label: 'Impersonation' }, { value: 'other', label: 'Something else' },
-];
 
 const when = (ms: number) => new Date(ms).toLocaleString();
 
@@ -111,8 +108,10 @@ export default function GroupInfo() {
     sheet.sheet({
       title: 'Report this group',
       render: (close) => <ReportForm recent={recent.map((m) => ({ id: m.id, text: `${nameOf(m.from)}: ${(m as { text: string }).text}` }))}
+        intro="SKY can’t read this group. Pick messages to include if you want us to see them; nothing else is sent."
+        blockLabel="Also leave and block the group"
         onSend={async (reason, evidence, leave) => {
-          await groups.report(gid, reason, evidence || undefined);
+          await groups.report(gid, reason, evidence);
           if (leave) await groups.leave(gid, true);
           close();
           if (leave) router.replace('/chats');
@@ -218,43 +217,5 @@ export default function GroupInfo() {
       <View style={{ height: 24 }} />
       <Press onPress={() => router.back()} accessibilityLabel="Back to chat" style={{ alignItems: 'center' }}><Icon name="chevron" size={20} color={t.textMuted} /></Press>
     </Screen>
-  );
-}
-
-function ReportForm({ recent, onSend }: { recent: { id: string; text: string }[]; onSend: (reason: string, evidence: string, leave: boolean) => Promise<void> }) {
-  const { t } = useTheme();
-  const [reason, setReason] = useState('spam');
-  const [picked, setPicked] = useState<string[]>([]);
-  const [leave, setLeave] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <View style={{ gap: 8 }}>
-      <Segmented label="Reason" options={REASONS.slice(0, 3)} value={REASONS.slice(0, 3).some((r) => r.value === reason) ? reason : ''} onChange={setReason} />
-      <Segmented label="Reason" options={REASONS.slice(3)} value={REASONS.slice(3).some((r) => r.value === reason) ? reason : ''} onChange={setReason} />
-      <T v="small" muted>SKY can’t read this group. Pick messages to include if you want us to see them; nothing else is sent.</T>
-      {recent.map((m) => {
-        const on = picked.includes(m.id);
-        return (
-          <Press key={m.id} onPress={() => setPicked(on ? picked.filter((x) => x !== m.id) : [...picked, m.id])} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={m.text}
-            style={{ flexDirection: 'row', gap: 10, alignItems: 'center', paddingVertical: 6 }}>
-            <View style={{ width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: on ? t.accent : t.line, backgroundColor: on ? t.accent : 'transparent' }} />
-            <T v="small" style={{ flex: 1 }} numberOfLines={2}>{m.text}</T>
-          </Press>
-        );
-      })}
-      <Row label="Also leave and block the group" right={<Toggle label="Also leave and block the group" value={leave} onChange={setLeave} />} />
-      {error ? <T v="small" color={t.danger}>{error}</T> : null}
-      <Button label={busy ? 'Sending…' : 'Send report'} full disabled={busy} onPress={async () => {
-        setBusy(true);
-        setError(null);
-        try {
-          await onSend(reason, recent.filter((m) => picked.includes(m.id)).map((m) => m.text).join('\n').slice(0, 12_000), leave);
-        } catch (e) {
-          setError(describeError(e));
-          setBusy(false);
-        }
-      }} />
-    </View>
   );
 }

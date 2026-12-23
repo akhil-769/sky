@@ -25,6 +25,9 @@ export function useSkyApi() {
     block: (username: string) => call<{ ok: true }>('POST', '/v1/blocks', { username }),
     blocks: () => call<{ blocks: { username: string; sky_id: string }[] }>('GET', '/v1/blocks'),
     unblock: (username: string) => call<{ ok: true }>('DELETE', `/v1/blocks/${encodeURIComponent(username)}`),
+    /** A 1:1 report: evidence is only what the reporter picked, decrypted on this phone. */
+    reportAccount: (username: string, reason: string, evidence?: string) =>
+      call<{ ok: true }>('POST', '/v1/reports', { kind: 'account', target: username, reason, ...(evidence ? { evidence } : {}) }),
     rotateQr: () => call<{ token: string; link: string }>('POST', '/v1/qr', {}),
     resolveQr: (token: string) => call<Profile>('POST', '/v1/qr/resolve', { token }),
     redeemQr: (token: string) => call<Profile>('POST', '/v1/qr/redeem', { token }),

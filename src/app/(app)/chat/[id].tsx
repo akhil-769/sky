@@ -38,6 +38,8 @@ import { useLock } from '@/features/lock/LockProvider';
 import { isTextMime, openDocument, pickDocument } from '@/features/media/files';
 import { strFromU8 } from '@/features/messaging/utf8';
 import { EmojiPicker } from '@/features/messaging/components/EmojiPicker';
+import { ReportForm } from '@/features/safety/ReportForm';
+import { useSkyApi } from '@/features/identity/api';
 import { PollComposer } from '@/features/messaging/components/PollComposer';
 import { PollVotes } from '@/features/messaging/components/PollBubble';
 import { DOUBLE_TAP_REACTION, reactionOf, reactionSummary, toggleChoice } from '@/features/messaging/reactions';
@@ -50,6 +52,7 @@ export default function ChatScreen() {
   const state = useAppState();
   const a = useActions();
   const nameOf = useContactName();
+  const skyApi = useSkyApi();
   const sheet = useSheet();
   const { textScale, effects, reduceMotion, cursive } = useTheme();
   const insets = useSafeAreaInsets();
@@ -260,10 +263,33 @@ export default function ChatScreen() {
           : <Row label="Verify safety number" detail="Compare keys in person" onPress={() => { close(); setTimeout(() => sheet.show({ title: 'Safety numbers', phase: 4, body: 'Available in real chats: compare a 60-digit number or scan each other’s code to confirm no one is in the middle.' }), 350); }} />}
         {isGroup ? <Row label="Invite link & QR" detail="Expiring, revocable invites" onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } setTimeout(() => sheet.show({ title: 'Group invites', phase: 9, body: 'Invite links and QR invites with expiry, revocation and optional admin approval. Group encryption uses MLS (RFC 9420): people who are removed can’t read anything new.' }), 350); }} /> : null}
         <Row label={isGroup ? 'Leave group' : 'Delete chat'} danger onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } a.leaveChat(id); router.replace('/chats'); }} />
-        <Row label="Report" danger detail="You choose which messages to include" onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } setTimeout(() => sheet.show({ title: 'Reporting', phase: 3, body: 'Reports include only the specific messages you pick, decrypted on your phone and sent to SKY’s safety team. Nothing else in the chat is shared.' }), 350); }} />
+        <Row label="Report" danger detail="You choose which messages to include" onPress={() => { close(); if (realGroup) { router.push(`/group/${id}`); return; } if (chat.peer) { setTimeout(openReport, 350); return; } setTimeout(() => sheet.show({ title: 'Reporting', phase: 3, body: 'Demo chats can’t be reported. In real chats, reports include only the specific messages you pick, decrypted on your phone and sent to SKY’s safety team. Nothing else in the chat is shared.' }), 350); }} />
       </ScrollView>
     ),
   });
+
+  /** 1:1 report (real chats): their last 20 messages to pick from; optionally block them. */
+  const openReport = () => {
+    const peer = chat?.peer;
+    if (!peer) return;
+    const recent = messages.filter((m) => m.from !== 'me' && m.kind === 'text').slice(-20)
+      .map((m) => ({ id: m.id, text: `${nameOf(m.from)}: ${(m as { text: string }).text}` }));
+    sheet.sheet({
+      title: `Report ${nameOf(chat.members[0]!)}`,
+      render: (close) => <ReportForm recent={recent}
+        intro="SKY can’t read this chat. Pick messages to include if you want SKY’s safety team to see them; they’re sent as you see them here, and nothing else is shared. They aren’t told who reported them."
+        blockLabel={`Also block @${peer}`}
+        onSend={async (reason, evidence, block) => {
+          await skyApi.reportAccount(peer, reason, evidence);
+          if (block) {
+            await skyApi.block(peer);
+            msgr.refreshConnections().catch(() => {});
+          }
+          close();
+          if (block) router.replace('/chats');
+        }} />,
+    });
+  };
 
   const openAlias = () => sheet.sheet({
     title: 'Private alias',

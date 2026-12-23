@@ -4671,6 +4671,33 @@ async fn group_links_expire_can_be_revoked_need_approval_and_respect_blocks() {
         )
         .await;
     assert_eq!(s, 200);
+    // 1:1 reports (Phase 12): with picked evidence; never yourself or a missing account.
+    let (s, _) = srv
+        .post(
+            "/v1/reports",
+            Some(&frank.access),
+            json!({ "kind": "account", "target": george.name, "reason": "spam", "evidence": "george: buy my coins" }),
+        )
+        .await;
+    assert_eq!(s, 200);
+    for target in [frank.name.as_str(), "nobody_here_at_all"] {
+        let (s, _) = srv
+            .post(
+                "/v1/reports",
+                Some(&frank.access),
+                json!({ "kind": "account", "target": target, "reason": "spam" }),
+            )
+            .await;
+        assert_eq!(s, 404, "{target}");
+    }
+    let (s, _) = srv
+        .post(
+            "/v1/reports",
+            Some(&frank.access),
+            json!({ "kind": "account", "target": george.name, "reason": "spam", "evidence": "x".repeat(12_001) }),
+        )
+        .await;
+    assert_eq!(s, 400);
     // Nobody can read report contents through the app role, not even elevated (the
     // sweep may read only created_at).
     for q in [
