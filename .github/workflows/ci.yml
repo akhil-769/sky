@@ -105,8 +105,8 @@ jobs:
       # The incognito keyboard (ADR-033) is an autolinked package: it must be registered.
       - name: Incognito keyboard is linked into the app
         run: |
-          f=$(find node_modules/expo/android/build android/app/build -name 'ExpoModulesPackageList.java' 2>/dev/null | head -1)
-          test -n "$f" || { echo "::error::ExpoModulesPackageList.java not found"; exit 1; }
+          f=$(find node_modules/expo android -path '*/build/*' -name 'ExpoModulesPackageList.*' 2>/dev/null | head -1)
+          test -n "$f" || { echo "::error::ExpoModulesPackageList not found"; find . -name 'ExpoModulesPackageList*' -not -path './.git/*' 2>/dev/null | head; exit 1; }
           grep -q 'expo.modules.skydevice.IncognitoKeyboardPackage' "$f" || { echo "::error::IncognitoKeyboardPackage is not registered in $f"; exit 1; }
       # The merged manifest of app + every library: no storage, media, contacts or
       # location access, or overlays; camera and microphone only, each asked on first tap.
