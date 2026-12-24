@@ -170,6 +170,146 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  android-bundle:
+    name: Android · Play bundle (AAB), emulator smoke test
+    runs-on: ubuntu-latest
+    env:
+      # Release builds point at the real server: set the repository variable SKY_API_URL
+      # (an https address; it ships inside the app, so it isn't a secret). Otherwise a
+      # placeholder, so the pinning config is still generated and checked.
+      EXPO_PUBLIC_SKY_API: ${{ vars.SKY_API_URL || 'https://api.sky.example' }}
+      SKY_VERSION_CODE: ${{ github.run_number }}
+      BUNDLETOOL_VERSION: 1.18.3
+      BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native/sky-mls
+          key: bundle
+      - name: cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+      # Push needs the Firebase app config; it's specific to the owner, so it comes from
+      # a secret and is never committed. Without it the app builds; push just stays off.
+      - name: Firebase app config (when configured)
+        env:
+          GS_JSON: ${{ secrets.SKY_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GS_JSON" ]; then
+            umask 077
+            printf '%s' "$GS_JSON" > "$RUNNER_TEMP/google-services.json"
+            echo "SKY_GOOGLE_SERVICES_FILE=$RUNNER_TEMP/google-services.json" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No Firebase config: this bundle builds without push."
+          fi
+      - run: npx expo prebuild -p android --no-install
+      # 64-bit ARM (nearly all phones), 32-bit ARM (older and low-cost phones) and x86_64
+      # (emulators and Chromebooks). Play serves each phone only its own.
+      - name: Build the Play bundle (release)
+        working-directory: android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          ./gradlew :app:bundleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64 --no-daemon
+          echo "AAB=$PWD/app/build/outputs/bundle/release/app-release.aab" >> "$GITHUB_ENV"
+      - name: bundletool
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          echo "$BUNDLETOOL_SHA256  $RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+      - name: Bundle checks (contents, ABIs, version, no backup)
+        run: |
+          bt() { "$JAVA_HOME_17_X64/bin/java" -jar "$RUNNER_TEMP/bundletool.jar" "$@"; }
+          bt validate --bundle "$AAB" > bundle-validate.txt
+          bt dump manifest --bundle "$AAB" > bundle-manifest.xml
+          grep -q 'android:allowBackup="false"' bundle-manifest.xml
+          grep -q "android:versionCode=\"$SKY_VERSION_CODE\"" bundle-manifest.xml
+          if grep -q 'android:debuggable="true"' bundle-manifest.xml; then echo "::error::debuggable bundle"; exit 1; fi
+          unzip -l "$AAB" > bundle-files.txt
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            grep -q "base/lib/$abi/libsky_mls.so" bundle-files.txt || { echo "::error::no MLS core for $abi"; exit 1; }
+          done
+          if grep -qE 'base/lib/x86/' bundle-files.txt; then echo "::error::unexpected 32-bit x86 libraries"; exit 1; fi
+      # A universal APK from the bundle, signed with a throwaway key, for the emulator.
+      - name: Universal APK for the emulator
+        run: |
+          bt() { "$JAVA_HOME_17_X64/bin/java" -jar "$RUNNER_TEMP/bundletool.jar" "$@"; }
+          "$JAVA_HOME_17_X64/bin/keytool" -genkeypair -keystore "$RUNNER_TEMP/smoke.jks" -storepass smoke-only -keypass smoke-only \
+            -alias smoke -keyalg RSA -keysize 3072 -sigalg SHA256withRSA -validity 2 -dname CN=sky-ci-smoke
+          bt build-apks --bundle "$AAB" --output "$RUNNER_TEMP/sky.apks" --mode universal \
+            --ks "$RUNNER_TEMP/smoke.jks" --ks-pass pass:smoke-only --ks-key-alias smoke --key-pass pass:smoke-only
+          unzip -o -q "$RUNNER_TEMP/sky.apks" universal.apk -d "$RUNNER_TEMP"
+          echo "SMOKE_APK=$RUNNER_TEMP/universal.apk" >> "$GITHUB_ENV"
+      - name: Free disk for the emulator
+        run: |
+          (cd android && ./gradlew --stop) || true
+          rm -rf android/app/build/intermediates android/app/build/tmp android/build
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # The release build on a real Android system image (Android 14, x86_64): installs,
+      # asks for nothing up front, renders its first screen, stays up, logs no crash.
+      - name: Emulator smoke test
+        uses: reactivecircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        env:
+          SMOKE_OUT: emulator-smoke
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: scripts/emulator-smoke.sh "$SMOKE_APK"
+      - name: Sign the bundle for Play (when the upload key is configured)
+        env:
+          KS_B64: ${{ secrets.SKY_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.SKY_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SKY_ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KS_B64" ]; then
+            echo "::notice::No upload key configured: the bundle is debug-signed and Play won't accept it."
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          mkdir -p dist
+          cp "$AAB" dist/sky-release.aab
+          # Replace the debug signature with the upload key's (SHA-256 digests).
+          zip -q -d dist/sky-release.aab 'META-INF/*' || true
+          "$JAVA_HOME_17_X64/bin/jarsigner" -keystore "$RUNNER_TEMP/upload.jks" -storepass:env KS_PASS \
+            -sigalg SHA256withRSA -digestalg SHA-256 dist/sky-release.aab "$KEY_ALIAS"
+          rm -f "$RUNNER_TEMP/upload.jks"
+          "$JAVA_HOME_17_X64/bin/jarsigner" -verify -strict dist/sky-release.aab
+          if [ "$EXPO_PUBLIC_SKY_API" = "https://api.sky.example" ]; then
+            echo "::warning::Signed, but built against the placeholder server address: set the SKY_API_URL repository variable before uploading to Play."
+          fi
+          (cd dist && sha256sum sky-release.aab > sky-release.aab.sha256)
+      - name: Keep the bundle checks, emulator results and any signed bundle
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-bundle-${{ github.sha }}
+          path: |
+            bundle-validate.txt
+            bundle-manifest.xml
+            emulator-smoke/
+            dist/
+          if-no-files-found: ignore
+          retention-days: 30
+
   mls-core:
     name: MLS core · fmt, clippy, tests (OpenMLS)
     runs-on: ubuntu-latest
