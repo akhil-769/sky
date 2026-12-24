@@ -67,8 +67,13 @@ jobs:
     name: Android · release build (R8, Hermes), APK checks, MobSF
     runs-on: ubuntu-latest
     env:
-      # An https host so the certificate-pinning config is generated and compiled in.
-      EXPO_PUBLIC_SKY_API: https://api.sky.example
+      # The real server from the SKY_API_URL repository variable; otherwise a placeholder
+      # https host, so the certificate-pinning config is still generated and compiled in.
+      EXPO_PUBLIC_SKY_API: ${{ vars.SKY_API_URL || 'https://api.sky.example' }}
+      EXPO_PUBLIC_SKY_TRUST_ROOT: ${{ vars.SKY_TRUST_ROOT }}
+      EXPO_PUBLIC_SKY_KT_SIGNING_KEY: ${{ vars.SKY_KT_SIGNING_KEY }}
+      EXPO_PUBLIC_SKY_KT_VRF_KEY: ${{ vars.SKY_KT_VRF_KEY }}
+      SKY_VERSION_CODE: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,6 +93,17 @@ jobs:
           workspaces: native/sky-mls
       - name: cargo-ndk
         run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Firebase app config (when configured)
+        env:
+          GS_JSON: ${{ secrets.SKY_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GS_JSON" ]; then
+            umask 077
+            printf '%s' "$GS_JSON" > "$RUNNER_TEMP/google-services.json"
+            echo "SKY_GOOGLE_SERVICES_FILE=$RUNNER_TEMP/google-services.json" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No Firebase config: this APK builds without push."
+          fi
       - run: npx expo prebuild -p android --no-install
       # What ships: a release build, shrunk and obfuscated by R8, JavaScript as Hermes
       # bytecode. Signed with the debug key here unless the upload key is configured
@@ -178,6 +194,12 @@ jobs:
       # (an https address; it ships inside the app, so it isn't a secret). Otherwise a
       # placeholder, so the pinning config is still generated and checked.
       EXPO_PUBLIC_SKY_API: ${{ vars.SKY_API_URL || 'https://api.sky.example' }}
+      # Public keys the app pins (deploy/README.md): sealed sender's trust root and key
+      # transparency's two keys. Repository variables; without them the app works but
+      # doesn't use sealed sender or check key transparency, and says so.
+      EXPO_PUBLIC_SKY_TRUST_ROOT: ${{ vars.SKY_TRUST_ROOT }}
+      EXPO_PUBLIC_SKY_KT_SIGNING_KEY: ${{ vars.SKY_KT_SIGNING_KEY }}
+      EXPO_PUBLIC_SKY_KT_VRF_KEY: ${{ vars.SKY_KT_VRF_KEY }}
       SKY_VERSION_CODE: ${{ github.run_number }}
       BUNDLETOOL_VERSION: 1.18.3
       BUNDLETOOL_SHA256: a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29

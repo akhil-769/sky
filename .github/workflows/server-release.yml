@@ -8,7 +8,15 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-24.04   # same glibc as the target server
+    # Same glibc as the target server. ARM64 too: Oracle Cloud's free VMs (Ampere) are ARM.
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
     defaults:
       run:
         working-directory: server
@@ -25,9 +33,10 @@ jobs:
         run: |
           mkdir -p ../dist
           cp target/release/sky-server ../dist/
+          file ../dist/sky-server
           cd ../dist && sha256sum sky-server > sky-server.sha256 && cat sky-server.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sky-server-linux-x86_64-${{ github.sha }}
+          name: sky-server-linux-${{ matrix.arch }}-${{ github.sha }}
           path: dist/
           retention-days: 30
