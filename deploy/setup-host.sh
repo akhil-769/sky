@@ -20,7 +20,7 @@ step() { printf '\n== %s\n' "$*"; }
 step "packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq postgresql-16 caddy ufw unattended-upgrades age >/dev/null
+apt-get install -y -qq postgresql-16 caddy unattended-upgrades age >/dev/null
 
 step "automatic security updates"
 cat > /etc/apt/apt.conf.d/20auto-upgrades <<'CONF'
@@ -29,12 +29,24 @@ APT::Periodic::Unattended-Upgrade "1";
 CONF
 
 step "firewall: SSH, HTTP (certificate challenge + redirect), HTTPS only"
-ufw default deny incoming >/dev/null
-ufw default allow outgoing >/dev/null
-ufw allow 22/tcp >/dev/null   # SSH (change if you moved sshd to another port)
-ufw allow 80/tcp >/dev/null
-ufw allow 443/tcp >/dev/null
-if [ "$HAS_SYSTEMD" = 1 ]; then ufw --force enable >/dev/null; else echo "(no systemd: skipping ufw enable)"; fi
+# Oracle Cloud's Ubuntu image ships its own iptables rules (everything but SSH rejected)
+# through netfilter-persistent. Ubuntu's ufw package removes that one, and Oracle advises
+# against ufw there, so keep the image's rules and only open the web ports.
+if command -v netfilter-persistent >/dev/null 2>&1 && iptables -S INPUT | grep -qE '^-P INPUT DROP|-j (REJECT|DROP)'; then
+  for port in 80 443; do
+    iptables -C INPUT -p tcp --dport "$port" -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p tcp --dport "$port" -j ACCEPT
+  done
+  netfilter-persistent save >/dev/null 2>&1
+  echo "kept the image's iptables firewall; opened 80 and 443"
+else
+  apt-get install -y -qq ufw >/dev/null
+  ufw default deny incoming >/dev/null
+  ufw default allow outgoing >/dev/null
+  ufw allow 22/tcp >/dev/null   # SSH (change if you moved sshd to another port)
+  ufw allow 80/tcp >/dev/null
+  ufw allow 443/tcp >/dev/null
+  if [ "$HAS_SYSTEMD" = 1 ]; then ufw --force enable >/dev/null; else echo "(no systemd: skipping ufw enable)"; fi
+fi
 
 step "SSH: keys only"
 if compgen -G "/root/.ssh/authorized_keys" >/dev/null || compgen -G "/home/*/.ssh/authorized_keys" >/dev/null; then

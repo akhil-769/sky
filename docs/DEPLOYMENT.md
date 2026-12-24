@@ -17,12 +17,12 @@ can all be free. Google Play charges a one-time developer registration fee.
 ## 1. A server (you)
 1. Create a free VM: **Oracle Cloud Always Free**, shape *VM.Standard.A1.Flex* (ARM),
    Ubuntu 24.04, 2 OCPU / 12 GB is plenty. Add your SSH public key.
-2. Open ports 80 and 443 in **two** places (Oracle-specific):
-   - the VM's subnet *Security List* in the Oracle console (ingress TCP 80 and 443);
-   - Oracle's Ubuntu image also ships its own iptables rules. On the VM:
-     ```bash
-     sudo iptables -I INPUT 6 -p tcp -m multiport --dports 80,443 -j ACCEPT && sudo netfilter-persistent save
-     ```
+2. Open ports 80 and 443 in the VM's subnet *Security List* in the Oracle console
+   (ingress TCP 80 and 443, source `0.0.0.0/0`). `setup-host.sh` opens them in the VM's
+   own firewall; it keeps Oracle's iptables rules and doesn't install `ufw` there.
+   **Idle VMs:** Oracle can reclaim an Always Free VM that stays mostly idle for 7 days,
+   and a small SKY server is mostly idle. Read Oracle's "Always Free Resources" page
+   before relying on one, and keep backups off the VM (`RCLONE_REMOTE`).
 3. Get a free name at **duckdns.org** and point it at the VM's public IP.
 4. Make the backup key on **your computer** (never the server), as `deploy/README.md`
    describes (`age-keygen`).
