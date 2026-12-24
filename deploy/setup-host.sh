@@ -32,7 +32,7 @@ step "firewall: SSH, HTTP (certificate challenge + redirect), HTTPS only"
 # Oracle Cloud's Ubuntu image ships its own iptables rules (everything but SSH rejected)
 # through netfilter-persistent. Ubuntu's ufw package removes that one, and Oracle advises
 # against ufw there, so keep the image's rules and only open the web ports.
-if command -v netfilter-persistent >/dev/null 2>&1 && iptables -S INPUT | grep -qE '^-P INPUT DROP|-j (REJECT|DROP)'; then
+if command -v netfilter-persistent >/dev/null 2>&1 && grep -qE '^-P INPUT DROP|-j (REJECT|DROP)' <<<"$(iptables -S INPUT)"; then
   for port in 80 443; do
     iptables -C INPUT -p tcp --dport "$port" -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p tcp --dport "$port" -j ACCEPT
   done
