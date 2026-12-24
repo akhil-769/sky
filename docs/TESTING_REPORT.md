@@ -17,8 +17,8 @@ done, and nothing here claims it is.
 | Signal native (Kotlin) | 10 JVM tests + Node ↔ Kotlin interop, both directions | Pass, none skipped (CI checks `skipped="0"`) |
 | Fuzzing | 4 libFuzzer targets with AddressSanitizer, 2 min each per run | No crashes |
 | Android release APK | R8 + Hermes build; MASVS checks; permission deny-list; MobSF static scan | Pass |
-| Android Play bundle (AAB) | bundletool validation; ABIs; no backup; not debuggable; version code | New in this release (job `android-bundle`) |
-| Android emulator | Release build on Android 14 x86_64: install, start, first screen, no crash, no secrets in the log | New in this release (job `android-bundle`) |
+| Android Play bundle (AAB) | bundletool validation; ABIs (arm64-v8a, armeabi-v7a, x86_64); no backup; not debuggable; version code | Pass |
+| Android emulator | Release build on Android 14 x86_64: install, nothing granted up front, start, first screen, no crash, no secrets in the log | Pass: first screen after 8 s, still running 20 s later |
 | Security gates | Secret scan, dependency advisories (npm + cargo), SBOM | Pass |
 
 ## What the automated tests cover, by requirement
