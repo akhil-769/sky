@@ -219,7 +219,7 @@ async fn security_txt(State(st): State<Shared>) -> Response {
 /// CORS for the browser preview only (native apps don't send Origin). Exact
 /// origins from SKY_CORS_ORIGINS, comma-separated; no wildcard, no credentials.
 pub fn with_cors(router: Router, origins: &str) -> Router {
-    use axum::http::{HeaderValue, Method, header};
+    use axum::http::{HeaderName, HeaderValue, Method, header};
     use tower_http::cors::CorsLayer;
     let list: Vec<HeaderValue> = origins
         .split(',')
@@ -238,7 +238,12 @@ pub fn with_cors(router: Router, origins: &str) -> Router {
                 Method::PUT,
                 Method::DELETE,
             ])
-            .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]),
+            .allow_headers([
+                header::AUTHORIZATION,
+                header::CONTENT_TYPE,
+                // The app says which version it is, so an outdated one can be told to update.
+                HeaderName::from_static("x-sky-app"),
+            ]),
     )
 }
 

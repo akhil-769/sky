@@ -5,7 +5,7 @@ import { Screen } from '@/ui/components/Screen';
 import { StepHeader } from '@/ui/components/StepHeader';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
-import { Tag, Toggle } from '@/ui/components/Controls';
+import { HowItWorks, Toggle } from '@/ui/components/Controls';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { radius } from '@/ui/theme/tokens';
 import { generateRecoveryKey, RECOVERY_KEY_ENTROPY_BITS } from '@/features/identity/codes';
@@ -32,7 +32,7 @@ export default function Recovery() {
         {groups.map((g, i) => (
           <View key={i} style={{ width: '22%', flexGrow: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 10, backgroundColor: '#00000014' }}>
             <T v="label" color={t.onAccent} style={{ opacity: 0.6, fontSize: 9 }}>{String(i + 1).padStart(2, '0')}</T>
-            <T v="h3" color={t.onAccent} selectable style={{ letterSpacing: 1.5 }}>{g}</T>
+            <T v="code" color={t.onAccent} selectable style={{ fontSize: 20, lineHeight: 26, letterSpacing: 1.5 }}>{g}</T>
           </View>
         ))}
       </View>
@@ -42,10 +42,7 @@ export default function Recovery() {
         <T v="small" muted>SKY can’t reset it for you. We never hold a copy, so there’s nothing to recover from us.</T>
       </View>
 
-      <View style={{ marginTop: 18, padding: 16, borderRadius: 14, backgroundColor: t.surface, gap: 8 }}>
-        <Tag kind="live" />
-        <T v="small" muted>SKY keeps only a one-way fingerprint of this key, so it can recognise the key without being able to recreate it. On a new phone, choose “I already have a SKY”.</T>
-      </View>
+      <HowItWorks style={{ marginTop: 18 }}>{`SKY keeps only a one-way fingerprint of this key, so it can recognise the key without being able to recreate it. On a new phone, choose “I already have a SKY”.`}</HowItWorks>
 
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 26, gap: 16 }}>
         <T v="bodyStrong" style={{ flex: 1 }}>I wrote it down somewhere safe</T>

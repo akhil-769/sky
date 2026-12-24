@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { Message } from '@/features/messaging/types';
 import { readableSize } from '@/features/media/fileTypes';
+import { Dots } from '@/ui/components/Dots';
 import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
 import type { Personality } from '@/ui/theme/themes';
@@ -43,7 +44,7 @@ export function FileBubble({ m, p, mine, radius, onOpen }: { m: FileMsg; p: Pers
         <T v="small" color={ink + 'BB'}>{readableSize(m.size)}{once ? ' · open once' : ''}</T>
         <T v="small" color={failed ? p.accent : ink + 'BB'}>{status}</T>
       </View>
-      {busy ? <ActivityIndicator color={ink} /> : null}
+      {busy ? <Dots color={ink} /> : null}
     </Press>
   );
 }

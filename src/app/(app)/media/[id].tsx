@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, useWindowDimensions, View } from 'react-native';
+import { Image, useWindowDimensions, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +9,7 @@ import { useMessenger } from '@/features/messaging/MessengerProvider';
 import { viewLabel } from '@/features/messaging/preview';
 import { recall, remember, toDataUri } from '@/features/media/mediaMemory';
 import { useScreenProtection, useScreenshotDetection } from '@/features/media/screen';
+import { Dots } from '@/ui/components/Dots';
 import { IconButton } from '@/ui/components/Button';
 import { T } from '@/ui/components/T';
 
@@ -67,7 +68,7 @@ export default function MediaViewer() {
           <T v="body" color="#fff" align="center" style={{ paddingHorizontal: 32 }}>{error}</T>
         ) : (
           <View style={{ alignItems: 'center', gap: 12 }}>
-            <ActivityIndicator color="#fff" />
+            <Dots color="#fff" />
             <T v="small" color="#FFFFFFAA">Decrypting on your phone…</T>
           </View>
         )}

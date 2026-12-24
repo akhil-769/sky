@@ -3,7 +3,7 @@ import { useFocusEffect } from 'expo-router';
 import { View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Screen, TopBar } from '@/ui/components/Screen';
-import { T } from '@/ui/components/T';
+import { Code, T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
 import { Field, SectionLabel, Tag } from '@/ui/components/Controls';
 import { Press } from '@/ui/components/Press';
@@ -67,7 +67,7 @@ export default function Requests() {
             <ContactAvatar avatar={r.profile.avatar ? sanitizeAvatar(r.profile.avatar) : DEFAULT_AVATAR} size={44} />
             <View style={{ flex: 1 }}>
               <T v="bodyStrong">{r.profile.display_name ?? `@${r.profile.username}`}</T>
-              <T v="small" muted>{r.profile.display_name ? `@${r.profile.username} · ` : ''}{r.profile.sky_id} · {r.via === 'qr' ? 'scanned your QR' : 'found your username'}</T>
+              <T v="small" muted>{r.profile.display_name ? `@${r.profile.username} · ` : ''}<Code>{r.profile.sky_id}</Code> · {r.via === 'qr' ? 'scanned your QR' : 'found your username'}</T>
             </View>
           </View>
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
@@ -79,10 +79,14 @@ export default function Requests() {
         </View>
       ))}
 
-      <SectionLabel n="02">Message requests</SectionLabel>
-      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 8 }}>
-        <Tag kind="prototype" /><T v="small" muted style={{ flex: 1 }}>Sample messages, to show filters and blurred images. In SKY, strangers can only send a connection request above: nothing they write reaches you until you accept.</T>
-      </View>
+      {requests.length ? (
+        <>
+          <SectionLabel n="02">Message requests</SectionLabel>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 8 }}>
+            <Tag kind="prototype" text="Prototype" /><T v="small" muted style={{ flex: 1 }}>Sample messages, to show filters and blurred images. In SKY, strangers can only send a connection request above: nothing they write reaches you until you accept.</T>
+          </View>
+        </>
+      ) : null}
 
       {clean.length === 0 && filtered.length === 0 ? <T v="h3" style={{ marginTop: 40 }}>All clear.</T> : null}
       {clean.map((r) => <RequestCard key={r.id} r={r} />)}

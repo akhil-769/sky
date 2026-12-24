@@ -6,7 +6,7 @@ import { Screen } from '@/ui/components/Screen';
 import { StepHeader } from '@/ui/components/StepHeader';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
-import { Field, Tag } from '@/ui/components/Controls';
+import { Field, HowItWorks } from '@/ui/components/Controls';
 import { useSheet } from '@/ui/components/PhaseSheet';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { radius } from '@/ui/theme/tokens';
@@ -34,14 +34,11 @@ export default function Identity() {
           <T v="label" color={t.bg}>SKY ID</T>
           <View style={{ backgroundColor: t.accent, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}><T v="label" color={t.onAccent} style={{ fontSize: 9.5 }}>Your key</T></View>
         </View>
-        <T v="h2" color={t.bg} selectable>{skyId || '…'}</T>
+        <T v="code" color={t.bg} selectable style={{ fontSize: 26, lineHeight: 32 }}>{skyId || '…'}</T>
         <T v="mono" color={t.bg + 'AA'}>@{draft.username}</T>
       </Animated.View>
 
-      <View style={{ marginTop: 14, padding: 16, borderRadius: 14, backgroundColor: t.surface, gap: 8 }}>
-        <Tag kind="live" />
-        <T v="small" muted>Your phone just made an identity key. Your SKY ID is that key’s fingerprint, and it stays with your account if you ever restore on a new phone. The private half is kept in the phone’s secure keystore and never leaves it. The server only sees the public half and your signatures.</T>
-      </View>
+      <HowItWorks style={{ marginTop: 14 }}>{`Your phone just made an identity key. Your SKY ID is that key’s fingerprint, and it stays with your account if you ever restore on a new phone. The private half is kept in the phone’s secure keystore and never leaves it. The server only sees the public half and your signatures.`}</HowItWorks>
 
       <T v="label" muted style={{ marginTop: 32, marginBottom: 6 }}>Display name · optional</T>
       <Field value={draft.displayName} onChangeText={(v) => set({ displayName: v.slice(0, 32) })} placeholder="Anything. Or nothing." accessibilityLabel="Display name" />

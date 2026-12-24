@@ -46,7 +46,7 @@ export default function Welcome() {
         ) : null}
         <Animated.View entering={enter(0)}><Wordmark size={112} color={palette.softWhite} dot={t.accent} /></Animated.View>
         <Animated.View entering={enter(1)}>
-          <T v="h1" color={palette.softWhite} style={{ maxWidth: 330 }}>Say it.{'\n'}<T v="h1" color={t.accent}>Let it go.</T></T>
+          <T v="h1" color={palette.softWhite} style={{ maxWidth: 330 }}>Say it.{'\n'}<T v="h1" color={t.accentText}>Let it go.</T></T>
         </Animated.View>
         <Animated.View entering={enter(2)} style={{ gap: 4, borderLeftWidth: 2, borderColor: t.accent, paddingLeft: 12 }}>
           <T color="#B9BEDD">No phone number. No email. No real name.</T>

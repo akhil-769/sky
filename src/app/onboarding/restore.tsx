@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { Screen, TopBar } from '@/ui/components/Screen';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
-import { Field, Tag } from '@/ui/components/Controls';
+import { Field, HowItWorks } from '@/ui/components/Controls';
 import { PinPad } from '@/ui/components/PinPad';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { useSession } from '@/features/identity/session';
@@ -63,7 +63,7 @@ export default function Restore() {
           <T v="label" muted style={{ marginTop: 26, marginBottom: 6 }}>Username</T>
           <Field value={username} onChangeText={(v) => setUsername(v.replace(/\s/g, '').toLowerCase())} placeholder="yourname" autoCapitalize="none" accessibilityLabel="Username" autoComplete="off" />
           <T v="label" muted style={{ marginTop: 18, marginBottom: 6 }}>Recovery key · 32 characters</T>
-          <Field value={key} onChangeText={setKey} placeholder="XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX" autoCapitalize="characters" autoCorrect={false}
+          <Field code value={key} onChangeText={setKey} placeholder="XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX" autoCapitalize="characters" autoCorrect={false}
             accessibilityLabel="Recovery key" autoComplete="off" multiline style={{ minHeight: 64 }} />
           <T v="small" muted style={{ marginTop: 6 }}>Spaces and dashes don’t matter. O and 0, I and 1 are treated the same.</T>
           {error ? <T v="small" color={t.danger} style={{ marginTop: 14 }} accessibilityLiveRegion="assertive">{error}</T> : null}
@@ -71,10 +71,7 @@ export default function Restore() {
         </>
       )}
 
-      <View style={{ marginTop: 24, padding: 16, borderRadius: 14, backgroundColor: t.surface, gap: 8 }}>
-        <Tag kind="live" />
-        <T v="small" muted>Restoring signs out every other phone on this account. Your old chats don’t come along: they were only on the old phone, and most have faded by now anyway.</T>
-      </View>
+      <HowItWorks style={{ marginTop: 24 }}>{`Restoring signs out every other phone on this account. Your old chats don’t come along: they were only on the old phone, and most have faded by now anyway.`}</HowItWorks>
     </Screen>
   );
 }

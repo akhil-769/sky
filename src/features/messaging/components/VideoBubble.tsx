@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 import type { Message } from '@/features/messaging/types';
 import { readableSize } from '@/features/media/fileTypes';
+import { Dots } from '@/ui/components/Dots';
 import { Icon } from '@/ui/components/Icon';
 import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
@@ -41,7 +42,7 @@ export function VideoBubble({ m, p, mine, radius, onOpen }: { m: VideoMsg; p: Pe
       style={[{ backgroundColor: bg, width, overflow: 'hidden', opacity: gone ? 0.6 : 1 }, radius]}>
       <View style={{ height, backgroundColor: '#0B0D17', alignItems: 'center', justifyContent: 'center' }}>
         <View style={{ width: 58, height: 58, borderRadius: 29, backgroundColor: '#FFFFFF26', alignItems: 'center', justifyContent: 'center' }}>
-          {busy ? <ActivityIndicator color="#fff" /> : <Icon name="play" size={28} color="#fff" />}
+          {busy ? <Dots color="#fff" /> : <Icon name="play" size={28} color="#fff" />}
         </View>
         <View style={{ position: 'absolute', right: 8, bottom: 8, backgroundColor: '#0B0D17AA', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 }}>
           <T v="label" color="#fff">{clock(m.ms)}</T>

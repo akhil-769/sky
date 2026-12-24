@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Screen, TopBar } from '@/ui/components/Screen';
-import { T } from '@/ui/components/T';
+import { Code, T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
 import { Field, SectionLabel, Tag } from '@/ui/components/Controls';
 import { ContactAvatar } from '@/ui/components/People';
 import { useTheme } from '@/ui/theme/ThemeProvider';
-import { radius } from '@/ui/theme/tokens';
+import { fonts, radius } from '@/ui/theme/tokens';
 import { PAIRING_CODE_TTL_MS, parsePairingCode } from '@/features/identity/codes';
 import { useSkyApi } from '@/features/identity/api';
 import type { Profile } from '@/features/identity/types';
@@ -70,7 +70,7 @@ export default function Pairing() {
         <T v="label" color={t.bg}>Your code</T>
         {mine && !expired ? (
           <>
-            <T v="mega" color={t.bg} style={{ fontSize: 50, lineHeight: 54, letterSpacing: 2 }} selectable accessibilityLabel={`Pairing code ${mine.code.replace('-', '').split('').join(' ')}`}>{mine.code}</T>
+            <T v="code" color={t.bg} style={{ fontFamily: fonts.display, fontSize: 46, lineHeight: 54, letterSpacing: 2 }} selectable accessibilityLabel={`Pairing code ${mine.code.replace('-', '').split('').join(' ')}`}>{mine.code}</T>
             <View style={{ height: 4, backgroundColor: t.bg + '33', borderRadius: 2 }}>
               <View style={{ height: 4, width: `${(left / PAIRING_CODE_TTL_MS) * 100}%`, backgroundColor: t.accent, borderRadius: 2 }} />
             </View>
@@ -85,12 +85,12 @@ export default function Pairing() {
         </View>
       </View>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, alignItems: 'center' }}>
-        <Tag kind="live" /><T v="small" muted style={{ flex: 1 }}>Made by the SKY server. It lasts 5 minutes and works once. After 5 wrong guesses a phone has to wait.</T>
+        <T v="small" muted style={{ flex: 1 }}>Made by the SKY server. It lasts 5 minutes and works once. After 5 wrong guesses a phone has to wait.</T>
       </View>
 
       <SectionLabel n="01">Enter their code</SectionLabel>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
-        <Field value={input} onChangeText={(v) => { setInput(v.toUpperCase()); setMsg(null); }} placeholder="XXXX-XXXX" autoCapitalize="characters" maxLength={9} style={{ flex: 1, letterSpacing: 2 }} accessibilityLabel="Their pairing code" autoCorrect={false} />
+        <Field code value={input} onChangeText={(v) => { setInput(v.toUpperCase()); setMsg(null); }} placeholder="XXXX-XXXX" autoCapitalize="characters" maxLength={9} style={{ flex: 1, letterSpacing: 2 }} accessibilityLabel="Their pairing code" autoCorrect={false} />
         <Button label="Connect" size="m" variant="ink" disabled={input.replace(/[\s-]/g, '').length < 8 || busy} onPress={redeem} />
       </View>
       {msg ? <T v="small" color={msg.ok ? t.text : t.danger} style={{ marginTop: 10 }} accessibilityLiveRegion="polite">{msg.text}</T> : null}
@@ -99,7 +99,7 @@ export default function Pairing() {
           <ContactAvatar avatar={joined.avatar ? sanitizeAvatar(joined.avatar) : DEFAULT_AVATAR} size={48} />
           <View style={{ flex: 1 }}>
             <T v="bodyStrong">@{joined.username}</T>
-            <T v="small" muted>{joined.sky_id} · connected</T>
+            <T v="small" muted><Code>{joined.sky_id}</Code> · connected</T>
           </View>
           <Tag kind="live" text="Connected" />
         </View>

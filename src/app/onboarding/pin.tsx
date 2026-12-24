@@ -5,15 +5,13 @@ import { Screen } from '@/ui/components/Screen';
 import { StepHeader } from '@/ui/components/StepHeader';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
-import { Tag } from '@/ui/components/Controls';
+import { HowItWorks } from '@/ui/components/Controls';
 import { PinPad } from '@/ui/components/PinPad';
-import { useTheme } from '@/ui/theme/ThemeProvider';
 import { useDraft, STEPS } from '@/features/onboarding/draft';
 import { pinVerifier } from '@/features/identity/secrets';
 import { secureRandomBytes } from '@/lib/random';
 
 export default function Pin() {
-  const { t } = useTheme();
   const { draft, set } = useDraft();
   const [mode, setMode] = useState<'ask' | 'enter' | 'confirm' | 'working' | 'done'>('ask');
   const [first, setFirst] = useState('');
@@ -29,10 +27,7 @@ export default function Pin() {
       {mode === 'ask' ? (
         <>
           <T muted>With a PIN, nobody can take over @{draft.username} on a new phone, even if they get your recovery key, unless they also know the PIN.</T>
-          <View style={{ marginTop: 18, padding: 16, borderRadius: 14, backgroundColor: t.surface, gap: 8 }}>
-            <Tag kind="live" />
-            <T v="small" muted>Your phone stretches the PIN with Argon2id and sends only the result. SKY never sees the PIN. Each wrong recovery attempt doubles the wait before the next one, up to a day.</T>
-          </View>
+          <HowItWorks style={{ marginTop: 18 }}>{`Your phone stretches the PIN with Argon2id and sends only the result. SKY never sees the PIN. Each wrong recovery attempt doubles the wait before the next one, up to a day.`}</HowItWorks>
           <View style={{ gap: 10, marginTop: 28 }}>
             <Button label="Set a 6-digit PIN" full icon="lock" onPress={() => setMode('enter')} />
             <Button label="Not now" variant="ghost" full onPress={skip} />

@@ -93,8 +93,7 @@ export default function PrivacyDashboard() {
       <T v="mega" style={{ fontSize: 56, lineHeight: 54 }}>Where your{'\n'}stuff lives.</T>
       <PhoneIntegrity />
       <View style={{ marginTop: 16, padding: 16, borderRadius: radius.m, backgroundColor: t.surface, gap: 10 }}>
-        <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}><Tag kind="live" /><Tag kind="prototype" /><Tag kind="planned" /></View>
-        <T v="small" muted>This page describes SKY’s design. The tags show what is actually built today. SKY is in Phase 12: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy, safety numbers and sealed sender), on up to five linked devices, with view-limited photos, voice notes and files, locked chats, a sealed Vault, decoy PIN, optional Tor routing on Android, opt-in auto-delete, notifications and Remote VIBEs over encrypted push, group chats encrypted with MLS (RFC 9420, via the audited OpenMLS library) where removed members can’t read anything new, and a public key log (key transparency, Meta’s audited AKD) that your phone checks, so the server can’t quietly swap keys. The Android build is tested. SKY’s iPhone code compiles, but the iPhone app doesn’t build completely yet and hasn’t run on a phone. Nothing here is claimed before it’s built and tested.</T>
+        <T v="small" muted>Everything on this page is built and running unless its line says otherwise. SKY is in Phase 12: 1:1 chats use the Signal protocol (Signal’s own libsignal, with post-quantum PQXDH, forward secrecy, safety numbers and sealed sender), on up to five linked devices, with view-limited photos, voice notes and files, locked chats, a sealed Vault, decoy PIN, optional Tor routing on Android, opt-in auto-delete, notifications and Remote VIBEs over encrypted push, group chats encrypted with MLS (RFC 9420, via the audited OpenMLS library) where removed members can’t read anything new, and a public key log (key transparency, Meta’s audited AKD) that your phone checks, so the server can’t quietly swap keys. The Android build is tested. SKY’s iPhone code compiles, but the iPhone app doesn’t build completely yet and hasn’t run on a phone. Nothing here is claimed before it’s built and tested.</T>
       </View>
       {SECTIONS.map((s) => (
         <View key={s.n}>
@@ -104,7 +103,7 @@ export default function PrivacyDashboard() {
             <View key={it.what} style={{ paddingVertical: 12, borderBottomWidth: 1, borderColor: t.line, gap: 4 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}>
                 <T v="bodyStrong" style={{ flex: 1 }}>{it.what}</T>
-                <Tag kind={it.status} text={it.status === 'planned' ? `Phase ${it.phase}` : undefined} />
+                {it.status === 'live' ? null : <Tag kind={it.status} text={it.status === 'planned' ? `Planned · phase ${it.phase}` : 'Prototype'} />}
               </View>
               <T v="small"><T v="small" muted>Where · </T>{it.where}</T>
               <T v="small"><T v="small" muted>Kept · </T>{it.kept}</T>

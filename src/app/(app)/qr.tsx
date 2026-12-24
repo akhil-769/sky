@@ -58,7 +58,7 @@ export default function QrProfile() {
       <View style={{ backgroundColor: t.accent, borderRadius: radius.l, padding: 20, overflow: 'hidden' }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
           <View style={{ flex: 1 }}>
-            <T v="label" color={t.onAccent}>{me.skyId}</T>
+            <T v="code" color={t.onAccent}>{me.skyId}</T>
             <T v="h1" color={t.onAccent} style={{ marginTop: 6, fontSize: me.username.length > 9 ? 30 : 42 }} numberOfLines={1} adjustsFontSizeToFit>@{me.username}</T>
             {me.displayName ? <T color={t.onAccent}>{me.displayName}</T> : null}
             {me.status ? <View style={{ marginTop: 8, alignSelf: 'flex-start', backgroundColor: t.onAccent, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}><T v="small" color={t.accent}>{me.status}</T></View> : null}

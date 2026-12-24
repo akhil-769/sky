@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useSession } from '@/features/identity/session';
 import { ApiError } from '@/net/api';
+import { Dots } from '@/ui/components/Dots';
 import { Field } from '@/ui/components/Controls';
 import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
@@ -63,7 +64,7 @@ export function GifPicker({ ink, muted, onPick, animate, height = 230 }: { ink: 
       {state === 'off' ? <T v="small" color={muted}>GIF search isn’t set up on this server yet.</T>
         : state === 'error' ? <T v="small" color={muted}>Couldn’t reach GIF search. Try again in a moment.</T> : null}
       <ScrollView style={{ maxHeight: height }} contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        {state === 'loading' && !results ? <ActivityIndicator color={ink} /> : null}
+        {state === 'loading' && !results ? <Dots color={ink} /> : null}
         {(results ?? []).map((g) => (
           <Press key={g.id} onPress={() => onPick(g)} accessibilityLabel={`GIF ${g.title || g.id}. Tap to send`} style={{ width: '31.5%', aspectRatio: g.w / g.h, borderRadius: 10, overflow: 'hidden', backgroundColor: ink + '22' }}>
             {previews[g.id] ? <Image source={{ uri: previews[g.id] }} style={{ flex: 1 }} contentFit="cover" cachePolicy="none" autoplay={animate} accessibilityIgnoresInvertColors /> : null}

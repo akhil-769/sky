@@ -1009,7 +1009,7 @@ async fn cors_allows_only_configured_origins() {
         http.request(reqwest::Method::OPTIONS, format!("{base}/v1/me"))
             .header("Origin", origin)
             .header("Access-Control-Request-Method", "GET")
-            .header("Access-Control-Request-Headers", "authorization")
+            .header("Access-Control-Request-Headers", "authorization,x-sky-app")
             .send()
     };
     let ok = preflight("http://localhost:8081").await.unwrap();
@@ -1017,6 +1017,9 @@ async fn cors_allows_only_configured_origins() {
         ok.headers().get("access-control-allow-origin").unwrap(),
         "http://localhost:8081"
     );
+    // The app sends its version with every request: the browser build needs that allowed.
+    let allowed = ok.headers().get("access-control-allow-headers").unwrap();
+    assert!(allowed.to_str().unwrap().contains("x-sky-app"));
     assert!(
         ok.headers()
             .get("access-control-allow-credentials")

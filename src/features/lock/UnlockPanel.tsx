@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
+import { Dots } from '@/ui/components/Dots';
 import { PinPad } from '@/ui/components/PinPad';
 import { Button } from '@/ui/components/Button';
 import { T } from '@/ui/components/T';
+import { useTheme } from '@/ui/theme/ThemeProvider';
 import { formatDuration } from '@/lib/time';
 import { useNow } from '@/ui/hooks';
 import { useLock } from './LockProvider';
@@ -13,6 +15,7 @@ import type { Space } from './lockKeys';
  * are the same whichever PIN is typed, so nothing on screen tells the two apart.
  */
 export function UnlockPanel({ color, muted, onUnlocked, autoBiometric = true }: { color?: string; muted?: string; onUnlocked?: (s: Space) => void; autoBiometric?: boolean }) {
+  const { t } = useTheme();
   const lock = useLock();
   const now = useNow(1000);
   const [busy, setBusy] = useState(false);
@@ -47,7 +50,7 @@ export function UnlockPanel({ color, muted, onUnlocked, autoBiometric = true }: 
     <View style={{ gap: 14, alignItems: 'center' }}>
       {busy ? (
         <View style={{ height: 380, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-          <ActivityIndicator color={color} />
+          <Dots color={color ?? t.text} />
           <T v="small" color={muted} align="center">Checking. This takes a moment on purpose: it makes guessing slow.</T>
         </View>
       ) : wait ? (

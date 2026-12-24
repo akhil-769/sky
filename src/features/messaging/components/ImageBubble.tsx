@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, View } from 'react-native';
+import { Image, View } from 'react-native';
 import { router } from 'expo-router';
 import type { Message } from '@/features/messaging/types';
 import { viewLabel } from '@/features/messaging/preview';
 import { recall, remember, toDataUri } from '@/features/media/mediaMemory';
+import { Dots } from '@/ui/components/Dots';
 import { Icon } from '@/ui/components/Icon';
 import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
@@ -59,7 +60,7 @@ export function ImageBubble({ m, mine, bg, ink, accent, load }: {
       style={{ width: w, height: h, borderRadius: 20, overflow: 'hidden', backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
       {uri ? <Image source={{ uri }} style={{ width: w, height: h }} resizeMode="cover" accessibilityIgnoresInvertColors />
         : failed ? <T v="small" color={ink}>Expired or unavailable</T>
-        : <ActivityIndicator color={ink} />}
+        : <Dots color={ink} />}
     </Press>
   );
 }

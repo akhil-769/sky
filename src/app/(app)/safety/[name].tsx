@@ -100,7 +100,7 @@ export default function SafetyNumber() {
             accessible accessibilityLabel={`Safety number: ${groupDigits(info.digits).join(', ')}`}>
             {groupDigits(info.digits).map((g, i) => (
               <View key={i} style={{ width: '33.3%', alignItems: 'center' }}>
-                <T v="mono" style={{ fontSize: 20, letterSpacing: 2 }}>{g}</T>
+                <T v="code" style={{ fontSize: 20, lineHeight: 26, letterSpacing: 2 }}>{g}</T>
               </View>
             ))}
           </View>
@@ -119,7 +119,7 @@ export default function SafetyNumber() {
               ? <Button label="Stop camera" size="m" variant="ghost" onPress={() => setScanning(false)} />
               : <Button label="Scan their code" size="m" icon="qr" onPress={startCamera} />}
           </View>
-          {result === 'match' ? <T v="small" color={t.accent} style={{ marginTop: 8 }} accessibilityLiveRegion="polite">It matches. @{name} is now verified.</T> : null}
+          {result === 'match' ? <T v="small" color={t.accentText} style={{ marginTop: 8 }} accessibilityLiveRegion="polite">It matches. @{name} is now verified.</T> : null}
           {result === 'mismatch' ? (
             <T v="small" color={t.danger} style={{ marginTop: 8 }} accessibilityLiveRegion="assertive">
               That code doesn’t match. Make sure you scanned @{name}’s safety code for this chat. If it still doesn’t match, someone may be in the middle.

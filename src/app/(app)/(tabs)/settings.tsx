@@ -72,7 +72,7 @@ export default function Settings() {
         </View>
         <View style={{ flex: 1 }}>
           <T v="h2" color={t.onAccent2} numberOfLines={1}>@{s.me.username}</T>
-          <T v="mono" color={t.onAccent2} style={{ opacity: 0.8 }}>{s.me.skyId}</T>
+          <T v="code" color={t.onAccent2} style={{ opacity: 0.85 }}>{s.me.skyId}</T>
           <T v="small" color={t.onAccent2} style={{ opacity: 0.8 }}>Profile · QR · what strangers see</T>
         </View>
       </Press>
@@ -87,7 +87,7 @@ export default function Settings() {
       ) })} />
       <Row label="Registration Lock" detail={s.me.registrationLock ? 'On · PIN needed to restore' : 'Off'} tag={s.me.registrationLock ? <Tag kind="live" text="On" /> : undefined}
         onPress={() => sheet.sheet({ title: 'Registration Lock', render: (close) => <RegistrationLockSheet close={close} /> })} />
-      <Row label="Linked devices" detail="Up to five · link a tablet, laptop or new phone" tag={<Tag kind="live" />} onPress={() => router.push('/devices')} />
+      <Row label="Linked devices" detail="Up to five · link a tablet, laptop or new phone" onPress={() => router.push('/devices')} />
       <View style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}><T v="bodyStrong">Delete account if inactive</T><Tag kind="live" text={s.settings.autoDelete === 'off' ? 'Off' : 'On'} /></View>
         <Segmented<AutoDelete> label="Auto-delete after inactivity" value={s.settings.autoDelete} onChange={setAutoDelete}
@@ -99,7 +99,7 @@ export default function Settings() {
       </View>
 
       <SectionLabel n="02">Privacy</SectionLabel>
-      <Row label="Ghost Mode" detail="Active by default. Read receipts, typing, Close Circle" tag={<Tag kind="live" text="On" />} onPress={() => router.push('/ghost')} />
+      <Row label="Ghost Mode" detail="Active by default. Read receipts, typing, Close Circle" onPress={() => router.push('/ghost')} />
       <Row label="Privacy dashboard" detail="What’s stored, where and for how long" onPress={() => router.push('/privacy')} />
       <Row label="Discoverable by username" detail="Exact-match search only" right={<Toggle label="Discoverable by username" value={s.settings.discoverable} onChange={setDiscoverable} />} />
       <Row label="Message requests & filters" detail={`${s.settings.requestFilters.length} filters`} onPress={() => router.push('/requests')} />
@@ -111,9 +111,9 @@ export default function Settings() {
       <Row label="Chat lock, app lock & Vault PIN" detail={lock.hasPin ? `On${lock.settings.appLock ? ' · SKY locks itself' : ''}${lock.settings.biometric ? ' · biometrics' : ''}` : 'Off · set a PIN'} tag={lock.hasPin ? <Tag kind="live" text="On" /> : undefined} onPress={() => router.push('/lock-settings')} />
       <Row label="Locked chats" detail="Sealed with your PIN, hidden from the inbox" onPress={() => router.push('/locked')} />
       <Row label="Decoy PIN" detail={lock.hasPin ? 'Opens a harmless decoy Vault and inbox' : 'Set a PIN first'} onPress={() => router.push('/lock-settings')} />
-      <Row label="Safety numbers" detail="In each chat’s ••• menu: compare 60 digits or scan" tag={<Tag kind="live" />} onPress={() => sheet.show({ title: 'Safety numbers', kind: 'notice', body: 'Open a chat, tap ••• and choose “Verify safety number”. Compare 60 digits or scan each other’s code. A key change shows a warning you can’t dismiss without looking.' })} />
-      <Row label="Public key log" detail={ktOpen ? `${ktOpen} alert${ktOpen === 1 ? '' : 's'} · check now` : 'Key transparency: your key and your contacts’, checked'} tag={<Tag kind={ktOpen ? 'prototype' : 'live'} text={ktOpen ? 'Alert' : undefined} />} onPress={() => router.push('/key-log')} />
-      <Row label="Security alerts" detail={alerts ? `${alerts} new · devices added or removed, restores` : 'New device, removal, restore'} tag={<Tag kind="live" text={alerts ? `${alerts} new` : undefined} />} onPress={() => router.push('/devices')} />
+      <Row label="Safety numbers" detail="In each chat’s ••• menu: compare 60 digits or scan" onPress={() => sheet.show({ title: 'Safety numbers', kind: 'notice', body: 'Open a chat, tap ••• and choose “Verify safety number”. Compare 60 digits or scan each other’s code. A key change shows a warning you can’t dismiss without looking.' })} />
+      <Row label="Public key log" detail={ktOpen ? `${ktOpen} alert${ktOpen === 1 ? '' : 's'} · check now` : 'Key transparency: your key and your contacts’, checked'} tag={ktOpen ? <Tag kind="live" text="Alert" /> : undefined} onPress={() => router.push('/key-log')} />
+      <Row label="Security alerts" detail={alerts ? `${alerts} new · devices added or removed, restores` : 'New device, removal, restore'} tag={alerts ? <Tag kind="live" text={`${alerts} new`} /> : undefined} onPress={() => router.push('/devices')} />
 
       <SectionLabel n="04">Appearance</SectionLabel>
       <Row label="Theme, text size, motion" detail={`${APP_THEMES[s.settings.theme].name} · ${s.settings.reduceMotion === 'system' ? 'motion follows phone' : s.settings.reduceMotion === 'on' ? 'reduced motion' : 'full motion'}`} onPress={() => router.push('/appearance')} />

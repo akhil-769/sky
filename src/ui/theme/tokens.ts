@@ -57,7 +57,12 @@ export const DISPLAY_FONTS: Record<DisplayFontId, { label: string; family: strin
   grotesk: { label: 'Grotesk', family: 'SpaceGrotesk_700Bold', size: 1, line: 1, tracking: 1 },
 };
 
-export type TypeVariant = 'mega' | 'h1' | 'h2' | 'h3' | 'body' | 'bodyStrong' | 'small' | 'label' | 'mono';
+/**
+ * `code` is for anything read out, compared or copied by hand (SKY IDs, recovery keys,
+ * safety numbers, pairing codes). It is always Space Grotesk with even-width digits,
+ * whatever headline or handwriting font is chosen: a misread character has real costs.
+ */
+export type TypeVariant = 'mega' | 'h1' | 'h2' | 'h3' | 'body' | 'bodyStrong' | 'small' | 'label' | 'mono' | 'code';
 
 export const typeScale: Record<TypeVariant, { fontFamily: string; fontSize: number; lineHeight: number; letterSpacing?: number; textTransform?: 'uppercase' }> = {
   mega: { fontFamily: fonts.display, fontSize: 68, lineHeight: 64, letterSpacing: -3 },
@@ -69,21 +74,15 @@ export const typeScale: Record<TypeVariant, { fontFamily: string; fontSize: numb
   small: { fontFamily: fonts.body, fontSize: 13, lineHeight: 18 },
   label: { fontFamily: fonts.displayMedium, fontSize: 11, lineHeight: 14, letterSpacing: 1.6, textTransform: 'uppercase' },
   mono: { fontFamily: fonts.displayMedium, fontSize: 13, lineHeight: 16, letterSpacing: 0.4 },
+  code: { fontFamily: fonts.displayMedium, fontSize: 14, lineHeight: 20, letterSpacing: 0.8 },
 };
-
-export const motion = {
-  fast: 160,
-  base: 260,
-  slow: 520,
-  spring: { damping: 16, stiffness: 180, mass: 0.9 },
-} as const;
 
 /**
  * "Cursive everywhere": every non-headline text style gets a handwritten face.
  * Caveat has a small x-height, so it is scaled up; labels lose their uppercase
  * tracking because script capitals in tracked caps are unreadable.
  */
-export const CURSIVE_TYPE: Record<Exclude<TypeVariant, 'mega' | 'h1' | 'h2'>, { fontFamily: string; scale: number; line: number }> = {
+export const CURSIVE_TYPE: Record<Exclude<TypeVariant, 'mega' | 'h1' | 'h2' | 'code'>, { fontFamily: string; scale: number; line: number }> = {
   h3: { fontFamily: 'DancingScript_600SemiBold', scale: 1.12, line: 1.22 },
   body: { fontFamily: 'Caveat_500Medium', scale: 1.3, line: 1.22 },
   bodyStrong: { fontFamily: 'Caveat_700Bold', scale: 1.3, line: 1.22 },

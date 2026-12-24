@@ -59,11 +59,11 @@ export default function NetworkProtection() {
             <Field value={port} onChangeText={(v) => setPort(v.replace(/[^0-9]/g, '').slice(0, 5))} placeholder="1080" keyboardType="number-pad" style={{ width: 90 }} accessibilityLabel="Proxy port" />
           </View>
           <Button label="Use this proxy" size="m" style={{ marginTop: 10 }} disabled={custom.mode !== 'custom'} onPress={() => choose(custom)} />
-          {note ? <T v="small" color={t.accent} style={{ marginTop: 10 }}>{note}</T> : null}
+          {note ? <T v="small" color={t.accentText} style={{ marginTop: 10 }}>{note}</T> : null}
 
           <SectionLabel>Check</SectionLabel>
           <Button label={test === 'testing' ? 'Testing…' : 'Test connection to SKY'} variant="ghost" icon="check" disabled={test === 'testing'} onPress={runTest} />
-          {test === 'ok' ? <T v="small" color={t.accent}>SKY’s server answered{current.mode === 'off' ? '' : ' through the route above'}.</T> : null}
+          {test === 'ok' ? <T v="small" color={t.accentText}>SKY’s server answered{current.mode === 'off' ? '' : ' through the route above'}.</T> : null}
           {test === 'fail' ? <T v="small" color={t.danger}>No answer. If a proxy is on, SKY won’t fall back to a direct connection: check that Orbot or your proxy is running.</T> : null}
         </>
       )}

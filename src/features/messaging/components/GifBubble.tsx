@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 import { Image } from 'expo-image';
 import type { Message } from '@/features/messaging/types';
 import { recall, remember, toDataUri } from '@/features/media/mediaMemory';
 import { sniffAnimated } from '@/features/media/gifs';
+import { Dots } from '@/ui/components/Dots';
 import { T } from '@/ui/components/T';
 
 type Gif = Extract<Message, { kind: 'gif' }>;
@@ -24,7 +25,7 @@ export function GifBubble({ m, bg, ink, load, animate }: { m: Gif; bg: string; i
   return (
     <View accessible accessibilityLabel={failed ? 'GIF, expired or unavailable' : 'GIF'} style={{ width: w, height: h, borderRadius: 18, overflow: 'hidden', backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
       {uri ? <Image source={{ uri }} style={{ width: w, height: h }} contentFit="cover" cachePolicy="none" autoplay={animate} accessibilityIgnoresInvertColors />
-        : failed ? <T v="small" color={ink}>Expired or unavailable</T> : <ActivityIndicator color={ink} />}
+        : failed ? <T v="small" color={ink}>Expired or unavailable</T> : <Dots color={ink} />}
       <T v="label" color="#FFFFFFCC" style={{ position: 'absolute', bottom: 4, right: 8, textShadowColor: '#000', textShadowRadius: 3 }}>GIF</T>
     </View>
   );

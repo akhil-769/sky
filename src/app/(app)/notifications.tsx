@@ -87,7 +87,7 @@ export default function NotificationsScreen() {
         ) : (
           <Button label={busy ? 'Turning on…' : 'Turn on notifications'} disabled={busy} onPress={turnOn} />
         )}
-        {note ? <T v="small" color={t.accent}>{note}</T> : null}
+        {note ? <T v="small" color={t.accentText}>{note}</T> : null}
         {!ios ? (
           <T v="small" muted>If your phone limits SKY in the background (battery saver), VIBEs can arrive late. After a force-stop, Android delivers nothing until you open SKY again.</T>
         ) : null}

@@ -115,7 +115,7 @@ export default function Scan() {
             <ContactAvatar avatar={found.profile.avatar ? sanitizeAvatar(found.profile.avatar) : DEFAULT_AVATAR} size={52} />
             <View style={{ flex: 1 }}>
               <T v="h3">@{found.profile.username}</T>
-              <T v="mono" muted>{found.profile.sky_id}</T>
+              <T v="code" muted>{found.profile.sky_id}</T>
             </View>
           </View>
           <T v="small" muted>Check the SKY ID matches the one on their screen.</T>

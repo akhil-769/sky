@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { View } from 'react-native';
 import { router } from 'expo-router';
+import { Dots } from '@/ui/components/Dots';
 import { Screen, TopBar } from '@/ui/components/Screen';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
@@ -16,9 +17,10 @@ import { WIPE_CHOICES } from '@/features/lock/lockKeys';
 /** Asks for a new 6-digit PIN twice. */
 function NewPin({ onDone, note }: { onDone: (pin: string) => Promise<string | null>; note?: string }) {
   const [first, setFirst] = useState('');
+  const { t } = useTheme();
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  if (busy) return <View style={{ height: 300, alignItems: 'center', justifyContent: 'center', gap: 10 }}><ActivityIndicator /><T v="small" muted align="center">Protecting your PIN. This takes a moment on purpose.</T></View>;
+  if (busy) return <View style={{ height: 300, alignItems: 'center', justifyContent: 'center', gap: 10 }}><Dots color={t.text} /><T v="small" muted align="center">Protecting your PIN. This takes a moment on purpose.</T></View>;
   return (
     <View style={{ gap: 12 }}>
       <T muted align="center">{first ? 'Type it again' : note ?? 'Choose a 6-digit PIN'}</T>

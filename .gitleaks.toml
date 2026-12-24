@@ -1,0 +1,16 @@
+# All of gitleaks' default rules stay on. These two exceptions were each checked by hand.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Crate names and checksums in Cargo.lock (the crate 'libcrux-secrets' reads like a key)"
+condition = "AND"
+paths = ['''(^|/)Cargo\.lock$''']
+regexTarget = "line"
+regexes = ['''libcrux-secrets''']
+
+[[allowlists]]
+description = "A made-up refresh token in the server tests: base64 of 'forged-refresh-token-123456'"
+condition = "AND"
+paths = ['''^server/tests/api\.rs$''']
+regexes = ['''^Zm9yZ2VkLXJlZnJlc2gtdG9rZW4tMTIzNDU2$''']

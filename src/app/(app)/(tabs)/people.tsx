@@ -8,7 +8,7 @@ import { useSkyApi } from '@/features/identity/api';
 import type { ConnectionRequest, Profile } from '@/features/identity/types';
 import { ApiError, describeError } from '@/net/api';
 import { Screen } from '@/ui/components/Screen';
-import { T } from '@/ui/components/T';
+import { Code, T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
 import { Field, SectionLabel, Tag, Toggle } from '@/ui/components/Controls';
 import { Press } from '@/ui/components/Press';
@@ -114,7 +114,7 @@ export default function People() {
           <ContactAvatar avatar={avatarOf(result.profile)} size={48} />
           <View style={{ flex: 1 }}>
             <T v="bodyStrong">{result.profile.display_name ?? `@${result.profile.username}`}</T>
-            <T v="small" muted>{result.profile.display_name ? `@${result.profile.username} · ` : ''}{result.profile.sky_id}</T>
+            <T v="small" muted>{result.profile.display_name ? `@${result.profile.username} · ` : ''}<Code>{result.profile.sky_id}</Code></T>
           </View>
           {result.profile.connected ? <Tag kind="live" text="Connected" />
             : result.profile.request === 'outgoing' ? <Tag kind="live" text="Requested" />
@@ -151,7 +151,7 @@ export default function People() {
           <ContactAvatar avatar={avatarOf(p)} size={48} />
           <View style={{ flex: 1 }}>
             <T v="h3">{p.display_name ?? `@${p.username}`}</T>
-            <T v="small" muted>@{p.username} · {p.sky_id}</T>
+            <T v="small" muted>@{p.username} · <Code>{p.sky_id}</Code></T>
           </View>
           <Icon name="chevron" color={t.textMuted} size={18} />
         </Press>
@@ -189,10 +189,14 @@ export default function People() {
         </>
       ) : null}
 
-      <SectionLabel n="·">Demo friends</SectionLabel>
-      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 8 }}>
-        <Tag kind="prototype" /><T v="small" muted style={{ flex: 1 }}>Sample people for trying the app. Nothing you send them leaves your phone. Real, encrypted chats are with your connections above.</T>
-      </View>
+      {friends.length ? (
+        <>
+          <SectionLabel n="·">Demo friends</SectionLabel>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 8 }}>
+            <Tag kind="prototype" text="Prototype" /><T v="small" muted style={{ flex: 1 }}>Sample people for trying the app. Nothing you send them leaves your phone. Real, encrypted chats are with your connections above.</T>
+          </View>
+        </>
+      ) : null}
       {friends.map((c) => (
         <Press key={c.id} onPress={() => openFriend(c.id)} scaleTo={0.985} accessibilityLabel={`${nameOf(c.id)}, @${c.username}`}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, borderBottomWidth: 1, borderColor: t.line }}>
@@ -230,7 +234,7 @@ function ConnectionSheet({ p, close, onChange }: { p: Profile; close: () => void
       <T v="small" muted>@{p.username}</T>
       <View style={{ padding: 14, borderRadius: radius.m, backgroundColor: t.surfaceAlt, gap: 4 }}>
         <T v="label" muted>SKY ID</T>
-        <T v="mono" selectable>{p.sky_id}</T>
+        <T v="code" selectable>{p.sky_id}</T>
         <T v="small" muted>Compare it in person to be sure you found the right account, not a lookalike name. It stays the same if they restore on a new phone, so it can’t show that. SKY warns you in the chat when their security key changes, and checks it against SKY’s public key log. To be sure no one is in the middle, compare safety numbers in the chat’s ••• menu.</T>
       </View>
       {p.bio ? <T>{p.bio}</T> : null}

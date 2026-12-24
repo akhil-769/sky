@@ -33,7 +33,7 @@ export function initialState(): State {
     onboarded: false,
     me: { username: '', displayName: '', skyId: '', avatar: DEFAULT_AVATAR, useAvatarAsPhoto: true, bio: '', status: '', registrationLock: false },
     settings: {
-      theme: 'nightbloom', displayFont: 'script', cursive: true, textScale: 1, reduceMotion: 'system', effects: true, discoverable: true,
+      theme: 'midnight', displayFont: 'grotesk', cursive: false, textScale: 1, reduceMotion: 'system', effects: true, discoverable: true,
       groupInvitesFromStrangers: false, vibeAudience: 'friends', autoDelete: 'off',
       requestFilters: ['crypto', 'giveaway', '🚀'], strangersSee: { displayName: false, avatar: true, bio: false },
     },
@@ -202,7 +202,7 @@ export function makeActions(set: Set) {
         const id = peerId(username);
         // A locked chat that's sealed away is never recreated in the inbox.
         if (s.chats[id] || s.lock.lockedIds[id]) return s;
-        const chat: Chat = { id, kind: 'direct', peer: username, members: [id], ttlMs: DEFAULT_TTL_MS, personality: 'nightbloom', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 0 };
+        const chat: Chat = { id, kind: 'direct', peer: username, members: [id], ttlMs: DEFAULT_TTL_MS, personality: 'midnight', font: 'inter', wallpaper: 'default', textSize: 1, effect: 'pop', locked: false, muted: false, unread: 0 };
         return { ...s, chats: { ...s.chats, [id]: chat }, messages: { ...s.messages, [id]: s.messages[id] ?? [] } };
       }),
     /**
