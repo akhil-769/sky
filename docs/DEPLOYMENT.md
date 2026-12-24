@@ -85,6 +85,9 @@ says "Not checked". Missing secrets give an unsigned
 (debug-signed) build that you shouldn't distribute.
 
 ## 7. Build
+First run **Actions → release-settings → Run workflow**. In under a minute it says which
+settings are missing or wrong, without printing them, and whether the server answers.
+
 **Actions → ci → Run workflow** (or push a commit to `main`). When it's green:
 - `android-release-<commit>` → `dist/sky-release.apk` and its `.sha256`;
 - `android-bundle-<commit>` → `dist/sky-release.aab` and its `.sha256`, plus the

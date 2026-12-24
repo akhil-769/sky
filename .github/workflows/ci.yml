@@ -500,6 +500,7 @@ jobs:
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: 8.30.0 # .gitleaks.toml's [[allowlists]] need 8.25 or newer
       - name: SAST (semgrep)
         run: |
           python3 -m pip install --quiet semgrep==1.190.0

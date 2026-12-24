@@ -1,0 +1,25 @@
+# Checks, in under a minute, that the settings a shareable build needs are saved and
+# usable (docs/DEPLOYMENT.md, step 6). Run it before the full ci build.
+name: release-settings
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/check-release-settings.py
+        env:
+          SKY_API_URL: ${{ vars.SKY_API_URL }}
+          SKY_TRUST_ROOT: ${{ vars.SKY_TRUST_ROOT }}
+          SKY_KT_SIGNING_KEY: ${{ vars.SKY_KT_SIGNING_KEY }}
+          SKY_KT_VRF_KEY: ${{ vars.SKY_KT_VRF_KEY }}
+          SKY_GOOGLE_SERVICES_JSON: ${{ secrets.SKY_GOOGLE_SERVICES_JSON }}
+          SKY_ANDROID_KEYSTORE_B64: ${{ secrets.SKY_ANDROID_KEYSTORE_B64 }}
+          SKY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SKY_ANDROID_KEYSTORE_PASSWORD }}
+          SKY_ANDROID_KEY_ALIAS: ${{ secrets.SKY_ANDROID_KEY_ALIAS }}
