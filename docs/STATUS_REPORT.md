@@ -53,14 +53,12 @@ Everything marked Complete above, plus:
 3. ~~Photos, voice notes and files in groups~~: done (ADR-034).
 4. ~~Group receipts and typing indicators~~: done (ADR-035), opt-in per group.
 5. ~~Incognito keyboard~~: done (ADR-033); device test D-15.
-6. Production AAB in CI (only the APK is built).
+6. ~~Production AAB in CI~~: done (job `android-bundle`, with an emulator smoke test).
 7. Play Integrity (needs a Play Console account and a Google Cloud project).
 
 ## Broken
 - **iOS build**: doesn't complete (out of scope for this Android release; ADR-029).
-- **Demo data in production code**: new installs are seeded with sample contacts,
-  chats, requests and group invites (`src/data/sample.ts`), labelled "demo" in the UI.
-  This is fake content in a production app: to be removed.
+- ~~Demo data in production code~~: removed (2026-12-23).
 
 ## Required backend services
 | Service | Why | Status |
@@ -75,7 +73,7 @@ Everything marked Complete above, plus:
 ## Security problems and open risks
 1. **No independent audit or penetration test.** Briefs are in `docs/security/`; needs
    outside experts.
-2. **Demo data** in production builds (see Broken).
+2. ~~Demo data in production builds~~: removed.
 3. ~~Keyboards may learn typed text~~: fields now ask keyboards not to learn (ADR-033).
 4. **Groups: first admin list is trusted from the server** when a phone joins (ADR-032).
 5. **Push metadata**: Google sees that a wake-up was sent to a device and when (content
@@ -102,3 +100,8 @@ Everything marked Complete above, plus:
 - 2026-12-23: video sharing in 1:1 and groups, metadata removed and checked on both phones (ADR-034).
 - 2026-12-23: group read receipts and typing (opt-in, inside MLS) and group crash recovery (ADR-035).
 - 2026-12-23: voice and video calls removed from scope at the owner's request.
+- 2026-12-24: Play bundle (AAB) and an emulator smoke test of the release build in CI;
+  release builds take the owner's server and pinned keys from repository settings;
+  ARM64 server builds. Reports: `docs/TESTING_REPORT.md`,
+  `docs/security/SECURITY_AUDIT_REPORT.md` (internal, not independent),
+  `docs/DEPLOYMENT.md`.

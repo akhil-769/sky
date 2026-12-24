@@ -282,8 +282,9 @@ to 256 bytes; and commit timing. It never sees content, names, descriptions or k
   messages the reporter picks; a reporter can make up evidence, so reports are leads,
   not proof.
 - **Group senders aren't sealed:** the server knows who posts to which group and when.
-- **Group crash desync:** a crash between posting a commit and saving state can leave a
-  device behind; it has to leave and rejoin.
+- ~~Group crash desync~~: a phone left behind (or with unreadable state) rejoins on its
+  own (ADR-035). Messages sent while it was out can't be read there. If its device key
+  itself is lost, it has to be linked again as a new device.
 - **Ghost members, closed for honest admins' phones** (ADR-030, ADR-031):
   - Devices: MLS device keys are in the public log, so the server can't give an
     account an extra device without that key being logged (where the owner sees the
