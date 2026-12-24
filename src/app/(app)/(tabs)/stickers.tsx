@@ -55,7 +55,7 @@ export default function Stickers() {
               <T v="small" muted style={{ marginTop: 4 }}>Long-press any sticker to add it to favourites. Kept only on this phone.</T>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 8 }}>
                 {[...stickerLib.favs, ...stickerLib.recent.filter((r) => !isFav(r))].map((r, i) => (
-                  <Press key={i} onPress={() => sendRef(r)} onLongPress={() => a.toggleFavSticker(r)} accessibilityLabel={`${r.kind === 'sticker' ? r.id : r.expression}${isFav(r) ? ', favourite' : ''}. Tap to send`}>
+                  <Press key={i} onPress={() => sendRef(r)} scaleTo={1.07} tilt={-5} onLongPress={() => a.toggleFavSticker(r)} accessibilityLabel={`${r.kind === 'sticker' ? r.id : r.expression}${isFav(r) ? ', favourite' : ''}. Tap to send`}>
                     {r.kind === 'sticker' ? <StickerArt id={r.id} size={96} /> : <SkySelf config={me.avatar} size={84} framing="head" expressionOverride={r.expression as AvatarConfig['expression']} />}
                     {isFav(r) ? <T v="label" style={{ position: 'absolute', top: 0, right: 4 }}>★</T> : null}
                   </Press>
@@ -68,7 +68,7 @@ export default function Stickers() {
               <SectionLabel n={String(i + 1).padStart(2, '0')}>{pack === 'core' ? 'SKY originals' : 'Mood pack'}</SectionLabel>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: 6 }}>
                 {STICKERS.filter((s) => s.pack === pack).map((s) => (
-                  <Press key={s.id} onPress={() => sendTo({ kind: 'sticker', stickerId: s.id }, s.text.replace('\n', ' '), { kind: 'sticker', id: s.id })} onLongPress={() => a.toggleFavSticker({ kind: 'sticker', id: s.id })} accessibilityLabel={`Sticker ${s.text}. Tap to send, long press to favourite`} style={{ width: '48%', alignItems: 'center', paddingVertical: 8 }}>
+                  <Press key={s.id} onPress={() => sendTo({ kind: 'sticker', stickerId: s.id }, s.text.replace('\n', ' '), { kind: 'sticker', id: s.id })} scaleTo={1.07} tilt={-5} onLongPress={() => a.toggleFavSticker({ kind: 'sticker', id: s.id })} accessibilityLabel={`Sticker ${s.text}. Tap to send, long press to favourite`} style={{ width: '48%', alignItems: 'center', paddingVertical: 8 }}>
                     <StickerArt id={s.id} size={150} />
                   </Press>
                 ))}
@@ -83,7 +83,7 @@ export default function Stickers() {
           <SectionLabel n="01">Your moods</SectionLabel>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: 8 }}>
             {AVATAR_OPTIONS.expression.map((e) => (
-              <Press key={e} onPress={() => sendTo({ kind: 'avatarSticker', expression: e, caption: CAPTIONS[e] }, CAPTIONS[e], { kind: 'self', expression: e })} onLongPress={() => a.toggleFavSticker({ kind: 'self', expression: e })} accessibilityLabel={`SKY Self sticker ${CAPTIONS[e]}. Long press to favourite`}
+              <Press key={e} onPress={() => sendTo({ kind: 'avatarSticker', expression: e, caption: CAPTIONS[e] }, CAPTIONS[e], { kind: 'self', expression: e })} scaleTo={1.07} tilt={-5} onLongPress={() => a.toggleFavSticker({ kind: 'self', expression: e })} accessibilityLabel={`SKY Self sticker ${CAPTIONS[e]}. Long press to favourite`}
                 style={{ width: '31%', alignItems: 'center', marginBottom: 14, backgroundColor: t.surface, borderRadius: radius.m, paddingTop: 6, paddingBottom: 10 }}>
                 <SkySelf config={me.avatar} size={96} framing="head" expressionOverride={e} />
                 <View style={{ backgroundColor: t.accent, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, marginTop: -8, transform: [{ rotate: '-3deg' }] }}>

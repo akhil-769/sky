@@ -47,7 +47,9 @@ export default function Username() {
     : { color: t.danger, text: current.note ?? 'Couldn’t check' };
 
   return (
-    <Screen>
+    <Screen bg="transparent" footer={
+      <Button label="Continue" icon="chevron" full disabled={!res.ok || !free} onPress={() => { set({ username: name }); router.push('/onboarding/identity'); }} />
+    }>
       <StepHeader step={1} total={STEPS.length} />
       <T v="label" muted>Your handle</T>
       <T v="h1" style={{ marginTop: 8, marginBottom: 28 }}>Pick a{'\n'}username.</T>
@@ -60,9 +62,6 @@ export default function Username() {
         {status ? <T v="small" color={status.color}>{status.text}</T> : <T v="small" muted>3–20 characters · letters, numbers, dot, underscore</T>}
       </View>
       <HowItWorks style={{ marginTop: 24 }}>{`The SKY server checks that the name is free and applies the same rules again. People can find you only by typing your exact username, and you can turn that off.`}</HowItWorks>
-      <View style={{ marginTop: 32 }}>
-        <Button label="Continue" icon="chevron" full disabled={!res.ok || !free} onPress={() => { set({ username: name }); router.push('/onboarding/identity'); }} />
-      </View>
     </Screen>
   );
 }

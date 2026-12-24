@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { protectAppSwitcher } from '@/features/media/screen';
-import { Stack } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider as NavTheme } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -73,6 +73,8 @@ export default function RootLayout() {
 function RootStack() {
   const { status } = useSession();
   const { t, reduceMotion } = useTheme();
+  // What shows between screens while they move: SKY's own background, never the library's grey.
+  const nav = useMemo(() => ({ ...DefaultTheme, dark: t.dark, colors: { ...DefaultTheme.colors, background: t.bg } }), [t.dark, t.bg]);
   // Keep the splash up until the keystore has told us whether this phone has an identity.
   useEffect(() => { if (status !== 'loading') SplashScreen.hideAsync().catch(() => {}); }, [status]);
   // iOS: the app switcher shows a blurred snapshot, not the open chat.
@@ -80,7 +82,7 @@ function RootStack() {
   if (status === 'loading') return null;
   const onboarded = status === 'signedIn';
   return (
-    <>
+    <NavTheme value={nav}>
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg }, animation: reduceMotion ? 'none' : 'fade' }}>
       <Stack.Screen name="index" />
       <Stack.Protected guard={!onboarded}>
@@ -92,6 +94,6 @@ function RootStack() {
     </Stack>
     {onboarded ? <AppLockGate /> : null}
     <UpgradeGate />
-    </>
+    </NavTheme>
   );
 }

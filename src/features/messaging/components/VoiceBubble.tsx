@@ -11,6 +11,7 @@ import { formatClock } from '@/lib/time';
 import { Icon } from '@/ui/components/Icon';
 import { Press } from '@/ui/components/Press';
 import { T } from '@/ui/components/T';
+import { inkOn } from '@/ui/theme/themes';
 
 type Voice = Extract<Message, { kind: 'voice' }>;
 
@@ -64,7 +65,7 @@ export function VoiceBubble({ m, mine, bg, ink, accent, load }: {
     <View style={{ backgroundColor: bg, borderRadius: 22, paddingHorizontal: 10, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', gap: 10, width: 230 }}>
       <Press onPress={start} accessibilityLabel={state === 'error' ? 'Voice note unavailable. Retry' : 'Play voice note'}
         style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: mine ? ink + '22' : accent, alignItems: 'center', justifyContent: 'center' }}>
-        {pb ? <PlayIcon player={pb.player} color={mine ? ink : '#0B0D17'} /> : <Icon name={state === 'error' ? 'close' : 'play'} size={18} color={mine ? ink : '#0B0D17'} />}
+        {pb ? <PlayIcon player={pb.player} color={mine ? ink : inkOn(accent)} /> : <Icon name={state === 'error' ? 'close' : 'play'} size={18} color={mine ? ink : inkOn(accent)} />}
       </Press>
       <View style={{ flex: 1, gap: 4 }}>
         {pb ? <Progress player={pb.player} ink={ink} /> : <View style={{ height: 4, borderRadius: 2, backgroundColor: ink + '33' }} />}

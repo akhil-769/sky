@@ -4,6 +4,7 @@ import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppState } from '@/state/store';
+import { springs } from '../motion';
 import { useTheme } from '../theme/ThemeProvider';
 import { Press } from './Press';
 import { T } from './T';
@@ -18,7 +19,7 @@ export function TabBar({ state, emitter, navigateToTab, descriptors }: BottomTab
   const insets = useSafeAreaInsets();
   const [barW, setBarW] = useState(0);
   const n = state.routes.length;
-  const itemW = barW > 0 ? (barW - 10) / n : 0; // 5px padding each side; tabs are equal width
+  const itemW = barW > 0 ? (barW - 13) / n : 0; // 5px padding and 1.5px edge each side; tabs are equal width
   const x = useSharedValue(0);
   const w = useSharedValue(0);
 
@@ -26,15 +27,15 @@ export function TabBar({ state, emitter, navigateToTab, descriptors }: BottomTab
     if (!itemW) return;
     const target = 5 + state.index * itemW;
     if (reduceMotion || w.value === 0) { x.value = target; w.value = itemW; }
-    else { x.value = withSpring(target, { damping: 20, stiffness: 260, overshootClamping: true }); w.value = itemW; }
+    else { x.value = withSpring(target, springs.slide); w.value = itemW; }
   }, [state.index, itemW, reduceMotion, x, w]);
 
   const slab = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }], width: w.value }));
 
   return (
     <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: Math.max(insets.bottom, 12) + 4, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10 }}>
-      <View accessibilityRole="tablist" onLayout={(e: LayoutChangeEvent) => setBarW(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', backgroundColor: t.dark ? '#000000F2' : t.text, borderRadius: 999, padding: 5, flex: 1, maxWidth: 420,
-        shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 10 }}>
+      <View accessibilityRole="tablist" onLayout={(e: LayoutChangeEvent) => setBarW(e.nativeEvent.layout.width)} style={{ flexDirection: 'row', backgroundColor: t.dark ? '#000000' : t.text, borderRadius: 999, padding: 5, flex: 1, maxWidth: 420,
+        borderWidth: 1.5, borderColor: t.dark ? t.line : t.text }}>
         <Animated.View style={[{ position: 'absolute', top: 5, bottom: 5, left: 0, borderRadius: 999, backgroundColor: t.accent }, slab]} />
         {state.routes.map((route, i) => {
           const focused = state.index === i;

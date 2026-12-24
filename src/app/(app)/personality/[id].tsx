@@ -40,8 +40,8 @@ export default function PersonalityEditor() {
   ];
   const ctx: BubbleCtx = {
     p, fontFamily: CHAT_FONTS[shownFont].regular, fontSize: Math.round(CHAT_TEXT_SIZES[draft.textSize] * textScale * CHAT_FONTS[shownFont].scale),
-    lineHeightFactor: CHAT_FONTS[shownFont].style === 'script' ? 1.5 : 1.38, now, isGroup: false,
-    nameOf, nameColor: () => p.accent, avatarOf: (c) => contacts[c]?.avatar, findMessage: () => undefined,
+    lineHeightFactor: CHAT_FONTS[shownFont].style === 'script' ? 1.5 : 1.38, isGroup: false,
+    nameOf, nameColor: () => p.accent, avatarOf: (c) => contacts[c]?.avatar,
     onLongPress: () => {}, onDoubleTap: () => {}, onVote: () => {}, onShowVotes: () => {}, onShowReactions: () => {}, onReact: () => {}, onReplayVibe: () => {},
   };
 

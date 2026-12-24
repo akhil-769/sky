@@ -8,13 +8,15 @@ import { useTheme } from '../theme/ThemeProvider';
 import { IconButton } from './Button';
 import { T } from './T';
 
-export function Screen({ children, scroll = true, bg, dark, pad = true, bottomInset = 0, style }: {
+export function Screen({ children, scroll = true, bg, dark, pad = true, bottomInset = 0, style, footer }: {
   children: React.ReactNode; scroll?: boolean; bg?: string; dark?: boolean; pad?: boolean; bottomInset?: number; style?: ViewStyle;
+  /** Stays put under the scrolling part (the main button of a step). */
+  footer?: React.ReactNode;
 }) {
   const { t } = useTheme();
   const insets = useSafeAreaInsets();
   const isDark = dark ?? t.dark;
-  const inner: ViewStyle = { paddingTop: insets.top + space.s, paddingBottom: insets.bottom + space.xxl + bottomInset, paddingHorizontal: pad ? space.xl : 0 };
+  const inner: ViewStyle = { paddingTop: insets.top + space.s, paddingBottom: (footer ? space.l : insets.bottom + space.xxl) + bottomInset, paddingHorizontal: pad ? space.xl : 0 };
   return (
     <View style={{ flex: 1, backgroundColor: bg ?? t.bg }}>
       <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -24,6 +26,7 @@ export function Screen({ children, scroll = true, bg, dark, pad = true, bottomIn
         ) : (
           <View style={[{ flex: 1 }, inner, style]}>{children}</View>
         )}
+        {footer ? <View style={{ paddingHorizontal: space.xl, paddingTop: space.s, paddingBottom: insets.bottom + space.l }}>{footer}</View> : null}
       </KeyboardAvoidingView>
     </View>
   );

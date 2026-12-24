@@ -30,7 +30,7 @@ export function StickerTray({ me, duoWith, lib, ink, onSend, onToggleFav }: Prop
     if (!body) return null;
     const label = r.kind === 'sticker' ? `sticker ${STICKERS.find((s) => s.id === r.id)?.text ?? ''}` : `SKY Self sticker, ${r.expression}`;
     return (
-      <Press key={key} onPress={() => onSend(body, r)} onLongPress={() => onToggleFav(r)} delayLongPress={350}
+      <Press key={key} onPress={() => onSend(body, r)} scaleTo={1.07} tilt={-5} onLongPress={() => onToggleFav(r)} delayLongPress={350}
         accessibilityLabel={`Send ${label}${isFav(r) ? ', favourite' : ''}`} accessibilityHint="Long press to add or remove from favourites" style={{ alignItems: 'center' }}>
         {r.kind === 'sticker' ? <StickerArt id={r.id} size={size} /> : <SkySelf config={me} size={size * 0.82} framing="head" expressionOverride={r.expression as AvatarConfig['expression']} shadow="rgba(0,0,0,0.3)" />}
         {isFav(r) ? <T v="label" color={ink} style={{ position: 'absolute', top: 2, right: 4 }}>★</T> : null}

@@ -4,7 +4,7 @@
  * - only `transform` and `opacity` are animated (cheap on slow phones);
  * - callers pass `on` (effects/Reduce Motion), and "off" always means "already in place".
  */
-import { Easing, FadeIn, FadeInDown, FadeOut, ZoomIn, withSpring, withTiming } from 'react-native-reanimated';
+import { Easing, FadeIn, FadeInDown, FadeOut, Keyframe, ZoomIn, withSpring, withTiming } from 'react-native-reanimated';
 
 export const ms = { tap: 90, fast: 160, base: 240, slow: 420 } as const;
 
@@ -44,3 +44,16 @@ export const arrive = (on: boolean, i = 0) => (on ? FadeInDown.delay(staggerDela
 export const appear = (on: boolean, i = 0) => (on ? FadeIn.delay(staggerDelay(i)).duration(ms.base) : undefined);
 export const stamp = (on: boolean, delay = 0) => (on ? ZoomIn.delay(delay).springify().damping(13).stiffness(260) : undefined);
 export const leave = (on: boolean) => (on ? FadeOut.duration(ms.fast) : undefined);
+
+/**
+ * A new message. Mine rises out of the composer; theirs comes in from their side.
+ * The chat's own "message animation" setting decides how much it bounces.
+ */
+const from = (mine: boolean, scale: number) => ({ opacity: 0, transform: [{ translateX: mine ? 0 : -28 }, { translateY: mine ? 30 : 8 }, { scale }] });
+const at = (scale: number) => ({ opacity: 1, transform: [{ translateX: 0 }, { translateY: 0 }, { scale }] });
+const enters = [false, true].map((mine) => ({
+  none: new Keyframe({ 0: from(mine, 1), 100: { ...at(1), easing: out } }).duration(ms.base),
+  pop: new Keyframe({ 0: from(mine, 0.8), 65: { ...at(1.03), easing: out }, 100: { ...at(1), easing: inOut } }).duration(300),
+  bounce: new Keyframe({ 0: from(mine, 0.6), 45: { ...at(1.08), easing: out }, 70: { ...at(0.97), easing: inOut }, 100: { ...at(1), easing: inOut } }).duration(440),
+}));
+export const messageIn = (mine: boolean, effect: 'none' | 'pop' | 'bounce') => enters[mine ? 1 : 0]![effect];

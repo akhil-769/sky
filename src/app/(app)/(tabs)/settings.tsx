@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { router } from 'expo-router';
 import { Screen } from '@/ui/components/Screen';
 import { T } from '@/ui/components/T';
-import { Row, SectionLabel, Segmented, Tag, Toggle } from '@/ui/components/Controls';
+import { HowItWorks, Row, SectionLabel, Segmented, Tag, Toggle } from '@/ui/components/Controls';
 import { Press } from '@/ui/components/Press';
 import { useSheet } from '@/ui/components/PhaseSheet';
 import { SkySelf } from '@/features/avatar/SkySelf';
@@ -16,7 +16,7 @@ import { AUTO_DELETE_DAYS } from '@/features/identity/types';
 import { useSkyApi } from '@/features/identity/api';
 import { useLock } from '@/features/lock/LockProvider';
 import { useVibes } from '@/features/vibe/VibeProvider';
-import { APP_PHASE, APP_VERSION } from '@/lib/version';
+import { APP_VERSION } from '@/lib/version';
 import { useMessenger } from '@/features/messaging/MessengerProvider';
 import { BlockedSheet, LeaveSheet, RegistrationLockSheet } from '@/features/identity/AccountSheets';
 
@@ -49,13 +49,13 @@ export default function Settings() {
     return (
       <Screen bottomInset={90}>
         <T v="mega" style={{ marginTop: 8 }}>Settings</T>
-        <SectionLabel n="01">Appearance</SectionLabel>
+        <SectionLabel>Appearance</SectionLabel>
         <Row label="Theme, text size, motion" detail={APP_THEMES[s.settings.theme].name} onPress={() => router.push('/appearance')} />
-        <SectionLabel n="02">Storage</SectionLabel>
+        <SectionLabel>Storage</SectionLabel>
         <Row label="SKY Vault" detail="Notes, images, documents" onPress={() => router.push('/vault')} />
-        <SectionLabel n="03">Permissions</SectionLabel>
-        <Row label="Every permission, explained" detail="Nothing granted. Nothing requested." onPress={() => router.push('/permissions')} />
-        <SectionLabel n="04">Lock</SectionLabel>
+        <SectionLabel>Permissions</SectionLabel>
+        <Row label="Every permission, explained" detail="What SKY asks for, when, and why" onPress={() => router.push('/permissions')} />
+        <SectionLabel>Lock</SectionLabel>
         <Row label="Lock SKY now" onPress={() => { lock.close().catch(() => {}); a.setAppLocked(true); }} />
       </Screen>
     );
@@ -77,7 +77,7 @@ export default function Settings() {
         </View>
       </Press>
 
-      <SectionLabel n="01">Account</SectionLabel>
+      <SectionLabel>Account</SectionLabel>
       <Row label="SKY Self" detail="Your avatar, stickers, saved looks" onPress={() => router.push('/self')} />
       <Row label="Recovery key" detail="The paper copy you wrote down" onPress={() => sheet.sheet({ title: 'Recovery key', render: () => (
         <View style={{ gap: 10 }}>
@@ -89,16 +89,16 @@ export default function Settings() {
         onPress={() => sheet.sheet({ title: 'Registration Lock', render: (close) => <RegistrationLockSheet close={close} /> })} />
       <Row label="Linked devices" detail="Up to five · link a tablet, laptop or new phone" onPress={() => router.push('/devices')} />
       <View style={{ paddingVertical: 14, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
-        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}><T v="bodyStrong">Delete account if inactive</T><Tag kind="live" text={s.settings.autoDelete === 'off' ? 'Off' : 'On'} /></View>
+        <T v="bodyStrong">Delete account if inactive</T>
         <Segmented<AutoDelete> label="Auto-delete after inactivity" value={s.settings.autoDelete} onChange={setAutoDelete}
           options={[{ value: 'off', label: 'Off' }, { value: '30d', label: '30 d' }, { value: '90d', label: '90 d' }, { value: '6m', label: '6 mo' }, { value: '1y', label: '1 yr' }]} />
         <T v="small" muted>{s.settings.autoDelete === 'off'
           ? 'Off: your account stays until you delete it.'
           : 'If you don’t open SKY on any of your devices for this long, SKY’s server deletes your account and everything it holds for you. Opening SKY resets the clock.'}</T>
-        <T v="small" muted>The server keeps only the date, not when you were online, and only while this is on. Contacts only ever see “deleted”, never why. If notifications are on, you get one encrypted reminder 7 days before; the lock screen shows only “Reminder from SKY” on iPhone.</T>
+        <HowItWorks>{`The server keeps only the date, not when you were online, and only while this is on. Contacts only ever see “deleted”, never why. If notifications are on, you get one encrypted reminder 7 days before; the lock screen shows only “Reminder from SKY” on iPhone.`}</HowItWorks>
       </View>
 
-      <SectionLabel n="02">Privacy</SectionLabel>
+      <SectionLabel>Privacy</SectionLabel>
       <Row label="Ghost Mode" detail="Active by default. Read receipts, typing, Close Circle" onPress={() => router.push('/ghost')} />
       <Row label="Privacy dashboard" detail="What’s stored, where and for how long" onPress={() => router.push('/privacy')} />
       <Row label="Discoverable by username" detail="Exact-match search only" right={<Toggle label="Discoverable by username" value={s.settings.discoverable} onChange={setDiscoverable} />} />
@@ -107,7 +107,7 @@ export default function Settings() {
       <Row label="Blocked" detail="People who can’t find or request you" onPress={() => sheet.sheet({ title: 'Blocked', render: () => <BlockedSheet /> })} />
       <Row label="Network Protection" detail="Tor via Orbot or your own proxy · off by default" onPress={() => router.push('/network')} />
 
-      <SectionLabel n="03">Security</SectionLabel>
+      <SectionLabel>Security</SectionLabel>
       <Row label="Chat lock, app lock & Vault PIN" detail={lock.hasPin ? `On${lock.settings.appLock ? ' · SKY locks itself' : ''}${lock.settings.biometric ? ' · biometrics' : ''}` : 'Off · set a PIN'} tag={lock.hasPin ? <Tag kind="live" text="On" /> : undefined} onPress={() => router.push('/lock-settings')} />
       <Row label="Locked chats" detail="Sealed with your PIN, hidden from the inbox" onPress={() => router.push('/locked')} />
       <Row label="Decoy PIN" detail={lock.hasPin ? 'Opens a harmless decoy Vault and inbox' : 'Set a PIN first'} onPress={() => router.push('/lock-settings')} />
@@ -115,23 +115,19 @@ export default function Settings() {
       <Row label="Public key log" detail={ktOpen ? `${ktOpen} alert${ktOpen === 1 ? '' : 's'} · check now` : 'Key transparency: your key and your contacts’, checked'} tag={ktOpen ? <Tag kind="live" text="Alert" /> : undefined} onPress={() => router.push('/key-log')} />
       <Row label="Security alerts" detail={alerts ? `${alerts} new · devices added or removed, restores` : 'New device, removal, restore'} tag={alerts ? <Tag kind="live" text={`${alerts} new`} /> : undefined} onPress={() => router.push('/devices')} />
 
-      <SectionLabel n="04">Appearance</SectionLabel>
+      <SectionLabel>On this phone</SectionLabel>
       <Row label="Theme, text size, motion" detail={`${APP_THEMES[s.settings.theme].name} · ${s.settings.reduceMotion === 'system' ? 'motion follows phone' : s.settings.reduceMotion === 'on' ? 'reduced motion' : 'full motion'}`} onPress={() => router.push('/appearance')} />
-
-      <SectionLabel n="05">Storage</SectionLabel>
-      <Row label="SKY Vault" detail="Notes, images, documents" onPress={() => router.push('/vault')} />
       <Row label="Notifications & VIBE" detail={`${vibes?.push.on ? 'On' : 'Off'} · VIBEs from ${vibes?.policy === 'everyone' ? 'all connections' : vibes?.policy === 'nobody' ? 'nobody' : 'people you pick'}`} onPress={() => router.push('/notifications')} />
+      <Row label="SKY Vault" detail="Notes, images, documents" onPress={() => router.push('/vault')} />
+      <Row label="Every permission, explained" detail="What SKY asks for, when, and why" onPress={() => router.push('/permissions')} />
 
-      <SectionLabel n="06">Permissions</SectionLabel>
-      <Row label="Every permission, explained" detail="Nothing granted. Nothing requested." onPress={() => router.push('/permissions')} />
-
-      <SectionLabel n="07">Leave</SectionLabel>
+      <SectionLabel>Leave</SectionLabel>
       <Row label="Sign out of this phone" onPress={() => sheet.sheet({ title: 'Sign out?', render: (close) => <LeaveSheet kind="signout" close={close} /> })} />
       <Row label="Delete account" detail="Erase everything on SKY’s server" onPress={() => sheet.sheet({ title: 'Delete your account?', render: (close) => <LeaveSheet kind="delete" close={close} /> })} />
 
       <View style={{ marginTop: 30, gap: 4 }}>
-        <T v="label" muted>SKY · v{APP_VERSION} · Phase {APP_PHASE}</T>
-        <T v="small" muted>Real chats with your connections are end-to-end encrypted with the Signal protocol. Demo chats are marked “Prototype”. See docs/PHASES.md.</T>
+        <T v="label" muted>SKY · v{APP_VERSION}</T>
+        <T v="small" muted>Chats are end-to-end encrypted: one to one with the Signal protocol, groups with MLS. SKY is open source (AGPL-3.0).</T>
       </View>
     </Screen>
   );

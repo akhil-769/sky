@@ -41,13 +41,13 @@ Spacing: 2 · 4 · 8 · 12 · 16 · 24 · 32 · 48 · 72. Radii: 6 · 14 · 24 �
 | label | Space Grotesk Medium, uppercase, +1.6 tracking | 11/14 |
 | mono | Space Grotesk Medium, tabular numbers | 13/16 |
 
-**Cursive everywhere** (on by default): buttons, labels, body, messages and inputs use
+**Cursive everywhere** (off for new installs since the redesign; saved settings are kept): buttons, labels, body, messages and inputs use
 handwritten faces (Dancing Script for h3/buttons, Caveat for text, scaled up for its small
 x-height; labels drop uppercase tracking). It can be switched off in Settings → Appearance
 for plain, extra-readable text.
 
 **Headline style** (Settings → Appearance) restyles the big titles (mega, h1, h2):
-**Script** (Pacifico, default) · **Serif italic** (Playfair Display) · **Handwritten** (Caveat) · **Grotesk** (Space Grotesk).
+**Script** (Pacifico) · **Serif italic** (Playfair Display) · **Handwritten** (Caveat) · **Grotesk** (Space Grotesk, default).
 With Cursive everywhere off, buttons, labels, body and UI text use Space Grotesk / Inter.
 
 Body sizes follow the in-app text size (4 steps) and the OS font scale (capped at 1.8×).
@@ -55,7 +55,7 @@ Chat fonts per conversation: Inter, Space Grotesk, DM Sans, or the script faces 
 
 ## App themes (`themes.ts`)
 Five complete themes, each with a narrow palette:
-**Nightbloom** (default: slate-teal night, magenta bloom, deep teal, plum) · **Midnight** (navy, lime, electric) · **Voltage** (deep violet, pink, lime) ·
+**Midnight** (default: navy, lime, electric) · **Nightbloom** (slate-teal night, magenta bloom, deep teal, plum) · **Voltage** (deep violet, pink, lime) ·
 **Paper** (soft white, navy ink, electric) · **Bubble** (pink paper, plum, violet).
 
 ## Chat personalities
@@ -74,13 +74,13 @@ messages stay readable.
 ## Screen characters
 | Screen | Character |
 |---|---|
-| Onboarding | Navy stage, drifting shapes; Ghost step flips to full lime |
-| Home | Wordmark, lime Ghost pill, editorial list with expiry rings, no online dots |
+| Onboarding | Cut-paper shapes that travel from step to step; one fixed main button; Ghost step flips to full lime |
+| Home | Wordmark and ghost, unread first and larger (the first on paper), expiry rings, no online dots |
 | Chat | Personality wallpaper, asymmetric bubbles with a sharp tail, expiry ring per message |
-| People | Asymmetric tile grid (QR / pairing / requests) |
-| Settings | Numbered sections, hard rules, profile slab |
-| Vault | Its own room: lavender paper, ink, index numbers, rubber stamp |
-| Vibe | Black, lime, oversized "VIBE", live waveform |
+| People | A tilted QR ticket; requests stand out only when someone is waiting |
+| Settings | Profile slab, then Account, Privacy, Security, On this phone, Leave |
+| Vault | Its own room: doors part after unlocking, lavender paper, ink, rubber stamp |
+| Vibe | Black, lime, oversized "VIBE"; the waveform is drawn from the real buzz timings and plays once |
 
 ## SKY Self style
 "Cut-paper": flat fills, a 3px ink outline, a hard 6px offset shadow, round friendly
@@ -88,16 +88,26 @@ geometry. Fully original, drawn in SVG from a config. Inclusive by default: 12 s
 tones, 3 body types, 3 ages, hijab, turban, bindi, kurta, saree, hearing aid, wheelchair.
 Randomise never changes religious headwear, mobility or hearing choices.
 
-## Motion
-Springs for presses and the tab slab; gentle float on the avatar and ghost; message
-entry effects (pop, bounce). Everything respects **Reduce Motion** (follow the phone, or
-force on/off): floats freeze, springs become instant, entry effects are skipped.
+## Motion (`src/ui/motion.ts`)
+One small vocabulary, used everywhere. Paper has weight: it presses down, lands and stops.
+
+- **Press:** controls squash slightly; main buttons (`PaperPress`) press onto their hard shadow; stickers tilt as if peeling.
+- **Arrive:** screens, messages and stamps come in once. Only messages that are new animate, never history or scrolling back.
+- **Time:** each message has its own countdown and wakes only when its label changes, so an idle chat does no work.
+  The ring turns pink near the end, and the message lifts away as it expires.
+- **Meaning:** the ghost is see-through while nobody can see you and fills in when you share something.
+- **No endless loops** except the typing and loading dots, which leave with their cause.
+
+Rules: animate only `transform` and `opacity`; no glows, blurs or gradients. **Reduce Motion** (follow the
+phone, or force on/off) shows everything in place.
 
 ## Honesty components
-- `Tag`: **Works now** (solid) · **Prototype** (dashed) · **Phase N** (muted).
+- `Tag`: used only when something is *not* live: **Prototype** (dashed) · **Phase N** (muted).
+- `HowItWorks`: the longer explanation, one tap away.
 - `PhaseSheet`: an unbuilt feature opens a sheet explaining what it will do and when.
   No dead buttons, no fake success.
 
 ## Accessibility
+Text contrast of at least 4.5:1 in every theme and chat personality is enforced by `__tests__/themes.test.ts`.
 Roles and labels on every control, ≥44 px touch targets, selected/checked states, no
 colour-only meaning (tags carry text), dark and light themes, scalable text.

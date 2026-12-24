@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { Screen, TopBar } from '@/ui/components/Screen';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
+import { EmptyState } from '@/ui/components/EmptyState';
 import { Press } from '@/ui/components/Press';
 import { ContactAvatar } from '@/ui/components/People';
 import { useTheme } from '@/ui/theme/ThemeProvider';
@@ -51,7 +52,7 @@ export default function Locked() {
       <TopBar kicker="Locked chats" right={<Button label="Lock" size="s" variant="ghost" icon="lock" onPress={() => { lock.close().catch(() => {}); router.back(); }} />} />
       <T v="h1">Locked</T>
       <T muted style={{ marginTop: 6 }}>Sealed on this phone and hidden from your inbox. They lock again when you leave SKY.</T>
-      {locked.length === 0 ? <T v="h3" style={{ marginTop: 30 }}>Nothing locked. Lock a chat from its ••• menu.</T> : locked.map((c) => {
+      {locked.length === 0 ? <EmptyState scene="locked" title="Nothing locked." body="Lock a chat from its ••• menu and it moves here." /> : locked.map((c) => {
         const contact = state.contacts[c.members[0]!];
         return (
           <Press key={c.id} onPress={() => router.push(`/chat/${c.id}`)} accessibilityLabel={c.name ?? nameOf(c.members[0]!)}

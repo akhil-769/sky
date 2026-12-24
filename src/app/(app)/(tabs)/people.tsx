@@ -10,8 +10,8 @@ import { ApiError, describeError } from '@/net/api';
 import { Screen } from '@/ui/components/Screen';
 import { Code, T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
-import { Field, SectionLabel, Tag, Toggle } from '@/ui/components/Controls';
-import { Press } from '@/ui/components/Press';
+import { Field, Row, SectionLabel, Tag, Toggle } from '@/ui/components/Controls';
+import { PaperPress, Press } from '@/ui/components/Press';
 import { Icon } from '@/ui/components/Icon';
 import { ContactAvatar } from '@/ui/components/People';
 import { useSheet } from '@/ui/components/PhaseSheet';
@@ -76,35 +76,41 @@ export default function People() {
     });
   };
 
+  const waiting = incoming.length + state.requests.length;
+
   return (
     <Screen bottomInset={90}>
       <T v="mega" style={{ marginTop: 8 }}>People</T>
       <T muted style={{ marginTop: 4 }}>No contact syncing. No suggestions. Just people you choose.</T>
 
-      <View style={{ flexDirection: 'row', gap: 10, marginTop: space.xl, height: 190 }}>
-        <Press onPress={() => router.push('/qr')} accessibilityLabel="My SKY QR" scaleTo={0.97}
-          style={{ flex: 1.1, backgroundColor: t.accent, borderRadius: radius.l, padding: 16, justifyContent: 'space-between' }}>
-          <Icon name="qr" color={t.onAccent} size={34} />
-          <View>
-            <T v="h2" color={t.onAccent}>My QR</T>
-            <T v="small" color={t.onAccent}>Show or share your code</T>
+      <View style={{ marginTop: space.xl, marginHorizontal: 4, transform: [{ rotate: '-1.6deg' }] }}>
+        <PaperPress onPress={() => router.push('/qr')} accessibilityLabel="My SKY QR" shadow={t.accent2} drop={6}
+          face={{ backgroundColor: t.accent, borderRadius: radius.m, flexDirection: 'row', alignItems: 'stretch', overflow: 'hidden' }}>
+          <View style={{ flex: 1, padding: 18, gap: 2 }}>
+            <T v="h1" color={t.onAccent}>My QR</T>
+            <T v="bodyStrong" color={t.onAccent} numberOfLines={1}>@{state.me.username}</T>
+            <T v="small" color={t.onAccent}>Show it. They scan it. You approve.</T>
           </View>
-        </Press>
-        <View style={{ flex: 1, gap: 10 }}>
-          <Press onPress={() => router.push('/pairing')} accessibilityLabel="Pairing code" scaleTo={0.97}
-            style={{ flex: 1, backgroundColor: t.surfaceAlt, borderRadius: radius.l, padding: 14, justifyContent: 'flex-end' }}>
-            <T v="h3">Pairing code</T>
-            <T v="small" muted>Expires in 5 min</T>
-          </Press>
-          <Press onPress={() => router.push('/requests')} accessibilityLabel={`Requests, ${incoming.length + state.requests.length}`} scaleTo={0.97}
-            style={{ flex: 1, backgroundColor: t.accent2, borderRadius: radius.l, padding: 14, justifyContent: 'space-between', flexDirection: 'row', alignItems: 'flex-end' }}>
-            <T v="h3" color={t.onAccent2}>Requests</T>
-            <T v="h1" color={t.onAccent2} style={{ fontSize: 34, lineHeight: 34 }}>{incoming.length + state.requests.length}</T>
-          </Press>
-        </View>
+          {/* the tear line of a ticket */}
+          <View style={{ width: 2, justifyContent: 'space-evenly', alignItems: 'center' }}>
+            {[0, 1, 2, 3, 4, 5, 6].map((i) => <View key={i} style={{ width: 3, height: 7, borderRadius: 2, backgroundColor: t.onAccent, opacity: 0.35 }} />)}
+          </View>
+          <View style={{ width: 104, alignItems: 'center', justifyContent: 'center' }}><Icon name="qr" color={t.onAccent} size={60} /></View>
+        </PaperPress>
       </View>
 
-      <SectionLabel n="01">Find by username</SectionLabel>
+      <View style={{ marginTop: 22 }}>
+        <Row label="Pairing code" detail="Meeting in person? Swap a code that lasts 5 minutes" onPress={() => router.push('/pairing')} />
+        {waiting ? (
+          <PaperPress onPress={() => router.push('/requests')} accessibilityLabel={`Requests, ${waiting}`} shadow={t.accent} drop={4} style={{ marginTop: 14 }}
+            face={{ backgroundColor: t.accent2, borderRadius: radius.m, padding: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <T v="h3" color={t.onAccent2}>{waiting === 1 ? 'Someone wants to connect' : `${waiting} people want to connect`}</T>
+            <Icon name="chevron" color={t.onAccent2} size={18} />
+          </PaperPress>
+        ) : <Row label="Requests" detail="None waiting" onPress={() => router.push('/requests')} />}
+      </View>
+
+      <SectionLabel>Find by username</SectionLabel>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
         <Field value={q} onChangeText={(v) => { setQ(v); setResult(null); }} placeholder="exact @username" autoCapitalize="none" onSubmitEditing={search} style={{ flex: 1 }} accessibilityLabel="Exact username" />
         <Button label="Find" size="m" variant="ink" onPress={search} disabled={q.trim().length < 3} />
@@ -130,7 +136,7 @@ export default function People() {
 
       {outgoing.length ? (
         <>
-          <SectionLabel n="02">Waiting on them</SectionLabel>
+          <SectionLabel>Waiting on them</SectionLabel>
           {outgoing.map((r) => (
             <View key={r.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderColor: t.line }}>
               <ContactAvatar avatar={avatarOf(r.profile)} size={42} />
@@ -141,7 +147,7 @@ export default function People() {
         </>
       ) : null}
 
-      <SectionLabel n="·">Connections</SectionLabel>
+      <SectionLabel>Connections</SectionLabel>
       {connections.length === 0 ? (
         <T v="small" muted style={{ marginTop: 10 }}>Nobody yet. Share your QR, swap a pairing code, or look someone up.</T>
       ) : connections.map((p) => (
@@ -191,7 +197,7 @@ export default function People() {
 
       {friends.length ? (
         <>
-          <SectionLabel n="·">Demo friends</SectionLabel>
+          <SectionLabel>Demo friends</SectionLabel>
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 8 }}>
             <Tag kind="prototype" text="Prototype" /><T v="small" muted style={{ flex: 1 }}>Sample people for trying the app. Nothing you send them leaves your phone. Real, encrypted chats are with your connections above.</T>
           </View>

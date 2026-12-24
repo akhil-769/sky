@@ -48,6 +48,12 @@ export const GHOST_GUARANTEES = [
   'Background activity never exposed',
 ] as const;
 
+/** Has this person chosen to let anyone see anything (receipts, typing, "active now")? */
+export function visibleToAnyone(g: GhostPrefs): boolean {
+  const on = (f: FeatureToggle) => f.global || Object.values(f.perContact).some(Boolean);
+  return on(g.readReceipts) || on(g.typing) || g.closeCircle.length > 0;
+}
+
 export function enabledFor(toggle: FeatureToggle, other: ContactId): boolean {
   const override = toggle.perContact[other];
   return override === undefined ? toggle.global : override;

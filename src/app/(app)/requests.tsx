@@ -6,6 +6,7 @@ import { Screen, TopBar } from '@/ui/components/Screen';
 import { Code, T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
 import { Field, SectionLabel, Tag } from '@/ui/components/Controls';
+import { EmptyState } from '@/ui/components/EmptyState';
 import { Press } from '@/ui/components/Press';
 import { ContactAvatar } from '@/ui/components/People';
 import { useSheet } from '@/ui/components/PhaseSheet';
@@ -88,7 +89,7 @@ export default function Requests() {
         </>
       ) : null}
 
-      {clean.length === 0 && filtered.length === 0 ? <T v="h3" style={{ marginTop: 40 }}>All clear.</T> : null}
+      {incoming?.length === 0 && clean.length === 0 && filtered.length === 0 ? <EmptyState scene="people" title="All clear." body="When someone asks to connect, you decide here." /> : null}
       {clean.map((r) => <RequestCard key={r.id} r={r} />)}
 
       {filtered.length ? (

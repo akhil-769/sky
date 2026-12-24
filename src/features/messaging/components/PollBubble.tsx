@@ -36,7 +36,7 @@ export function PollBubble({ m, p, mine, radius, motion, onVote, onShowVotes }: 
             style={{ gap: 6 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ width: 22, height: 22, borderRadius: m.multi ? 6 : 11, borderWidth: 2, borderColor: voted ? p.accent : ink + '66', backgroundColor: voted ? p.accent : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-                {voted ? <Icon name="check" size={14} color="#0B0D17" strokeWidth={3} /> : null}
+                {voted ? <Icon name="check" size={14} color={p.onAccent} strokeWidth={3} /> : null}
               </View>
               <T v="bodyStrong" color={ink} style={{ flex: 1 }}>{o.label}</T>
               <T v="mono" color={ink + 'CC'}>{o.votes.length}</T>

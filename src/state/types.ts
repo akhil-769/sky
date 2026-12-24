@@ -68,6 +68,8 @@ export type Me = {
 
 export type State = {
   onboarded: boolean;
+  /** What the encrypted database held is back in memory (or there was nothing to read). Never saved. */
+  restored: boolean;
   me: Me;
   settings: Settings;
   ghost: GhostPrefs;

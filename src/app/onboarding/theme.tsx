@@ -48,14 +48,15 @@ export default function ThemeStep() {
   };
 
   return (
-    <Screen>
+    <Screen bg="transparent" footer={
+      <Button label={busy ? 'Creating your SKY…' : 'Enter SKY'} icon="chevron" full disabled={busy} onPress={finish} />
+    }>
       <StepHeader step={7} total={STEPS.length} />
       <T v="label" muted>Look & feel</T>
       <T v="h1" style={{ marginTop: 8, marginBottom: 20 }}>Pick your{'\n'}mood.</T>
       <ThemeCards />
       <T v="small" muted style={{ marginTop: 14 }}>Every chat can also have its own personality. Change both any time.</T>
       {error ? <T v="small" color={t.danger} style={{ marginTop: 14 }} accessibilityLiveRegion="assertive">{error}</T> : null}
-      <Button label={busy ? 'Creating your SKY…' : 'Enter SKY'} icon="chevron" full disabled={busy} style={{ marginTop: 28 }} onPress={finish} />
     </Screen>
   );
 }

@@ -16,11 +16,17 @@ export default function Pin() {
   const [mode, setMode] = useState<'ask' | 'enter' | 'confirm' | 'working' | 'done'>('ask');
   const [first, setFirst] = useState('');
   const [error, setError] = useState<string | undefined>();
+  const [attempt, setAttempt] = useState(0);
   const next = () => router.push('/onboarding/ghost');
   const skip = () => { set({ regLock: null }); next(); };
 
   return (
-    <Screen>
+    <Screen bg="transparent" footer={mode === 'ask' ? (
+      <View style={{ gap: 10 }}>
+        <Button label="Set a 6-digit PIN" full icon="lock" onPress={() => setMode('enter')} />
+        <Button label="Not now" variant="ghost" full onPress={skip} />
+      </View>
+    ) : mode === 'done' ? <Button label="Continue" icon="chevron" full onPress={next} /> : undefined}>
       <StepHeader step={5} total={STEPS.length} onSkip={skip} />
       <T v="label" muted>Registration Lock · optional</T>
       <T v="h1" style={{ marginTop: 8, marginBottom: 12 }}>{mode === 'confirm' ? 'Once more.' : mode === 'done' ? 'Locked in.' : mode === 'working' ? 'Sealing it…' : 'Guard your\nusername.'}</T>
@@ -28,23 +34,16 @@ export default function Pin() {
         <>
           <T muted>With a PIN, nobody can take over @{draft.username} on a new phone, even if they get your recovery key, unless they also know the PIN.</T>
           <HowItWorks style={{ marginTop: 18 }}>{`Your phone stretches the PIN with Argon2id and sends only the result. SKY never sees the PIN. Each wrong recovery attempt doubles the wait before the next one, up to a day.`}</HowItWorks>
-          <View style={{ gap: 10, marginTop: 28 }}>
-            <Button label="Set a 6-digit PIN" full icon="lock" onPress={() => setMode('enter')} />
-            <Button label="Not now" variant="ghost" full onPress={skip} />
-          </View>
         </>
       ) : mode === 'working' ? (
         <T muted>Stretching your PIN on this phone. This takes a moment on purpose: it makes guessing slow.</T>
       ) : mode === 'done' ? (
-        <>
           <T muted>Registration Lock will be on for @{draft.username}.</T>
-          <Button label="Continue" icon="chevron" full onPress={next} style={{ marginTop: 28 }} />
-        </>
       ) : (
         <View style={{ marginTop: 24 }}>
-          <PinPad length={6} error={error} onComplete={(pin) => {
+          <PinPad length={6} error={error} attempt={attempt} onComplete={(pin) => {
             if (mode === 'enter') { setFirst(pin); setError(undefined); setMode('confirm'); return; }
-            if (pin !== first) { setError('Didn’t match. Start again.'); setFirst(''); setMode('enter'); return; }
+            if (pin !== first) { setError('Didn’t match. Start again.'); setAttempt((n) => n + 1); setFirst(''); setMode('enter'); return; }
             setFirst(''); setMode('working');
             const salt = secureRandomBytes(16);
             pinVerifier(pin, salt)

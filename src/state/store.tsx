@@ -7,7 +7,7 @@
  * and the profile is reloaded from the server at launch.
  */
 import { cleanAlias, type Prefs } from '@/features/messaging/prefs';
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_AVATAR, type AvatarConfig } from '@/features/avatar/config';
 import { freshGhostPrefs, type GhostPrefs } from '@/features/ghost/policy';
 import { applyReaction, applyVote, reactionOf, toggleChoice } from '@/features/messaging/reactions';
@@ -31,6 +31,7 @@ export const localId = (p: string) => `${p}_${Date.now().toString(36)}${(seq++).
 export function initialState(): State {
   return {
     onboarded: false,
+    restored: false,
     me: { username: '', displayName: '', skyId: '', avatar: DEFAULT_AVATAR, useAvatarAsPhoto: true, bio: '', status: '', registrationLock: false },
     settings: {
       theme: 'midnight', displayFont: 'grotesk', cursive: false, textScale: 1, reduceMotion: 'system', effects: true, discoverable: true,
@@ -68,6 +69,7 @@ export function makeActions(set: Set) {
     updateMe: (patch: Partial<Me>) => set((s) => ({ ...s, me: { ...s.me, ...patch } })),
     /** Merge what the encrypted database held at launch (see persist.ts). */
     hydrate: (snap: Snapshot) => set((s) => mergeSnapshot(s, snap, Date.now())),
+    setRestored: () => set((s) => (s.restored ? s : { ...s, restored: true })),
     updateSettings: (patch: Partial<Settings>) => set((s) => ({ ...s, settings: { ...s.settings, ...patch } })),
     updateGhost: (fn: (g: GhostPrefs) => GhostPrefs) => set((s) => ({ ...s, ghost: fn(s.ghost) })),
 
@@ -477,10 +479,10 @@ export function useActions(): Actions {
 /** The name I see for a contact: my private alias first (Alias Mode), else their display name. */
 export function useContactName() {
   const { contacts } = useAppState();
-  return (id: string) => {
+  return useCallback((id: string) => {
     const c = contacts[id];
     // Group members I'm not connected with: their username, nothing more.
     if (!c) return id.startsWith('u_') ? `@${id.slice(2)}` : 'Unknown';
     return c.alias ?? c.displayName;
-  };
+  }, [contacts]);
 }

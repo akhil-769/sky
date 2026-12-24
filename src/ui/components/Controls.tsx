@@ -50,7 +50,7 @@ export function Field(props: TextInputProps & { big?: boolean; code?: boolean })
       selectionColor={t.accent}
       autoCorrect={false}
       style={[{
-        minWidth: 0,
+        minWidth: 0, fontVariant: ['no-contextual'],
         color: t.text, fontFamily: big ? DISPLAY_FONTS[displayFont].family : bodyFont, fontSize: big ? 34 * DISPLAY_FONTS[displayFont].size : bodySize,
         letterSpacing: code ? 1 : big && displayFont === 'grotesk' ? -1 : 0, paddingVertical: big ? 8 : 12, paddingHorizontal: big ? 0 : 16,
         borderBottomWidth: big ? 2 : 0, borderColor: t.text, backgroundColor: big ? 'transparent' : t.surfaceAlt, borderRadius: big ? 0 : radius.m,

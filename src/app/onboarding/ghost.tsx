@@ -14,7 +14,9 @@ import { STEPS } from '@/features/onboarding/draft';
 export default function GhostStep() {
   const { t } = useTheme();
   return (
-    <Screen bg={t.accent} dark={false}>
+    <Screen bg={t.accent} dark={false} footer={
+      <Button label="Stay invisible" icon="chevron" full colors={{ bg: t.onAccent, fg: t.accent }} onPress={() => router.push('/onboarding/theme')} />
+    }>
       <StepHeader step={6} total={STEPS.length} color={t.onAccent} />
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <View style={{ flex: 1 }}>
@@ -35,7 +37,6 @@ export default function GhostStep() {
         ))}
       </View>
       <T v="small" color={t.onAccent} style={{ marginTop: 16, opacity: 0.75 }}>Want a friend to see when you’ve read something? Turn it on for them. They see it only if they turn it on for you too. Nothing changes unless you choose it.</T>
-      <Button label="Stay invisible" icon="chevron" full colors={{ bg: t.onAccent, fg: t.accent }} onPress={() => router.push('/onboarding/theme')} style={{ marginTop: 26 }} />
     </Screen>
   );
 }

@@ -79,12 +79,16 @@ export type Personality = {
   accentText: string;
   /** Quiet lettering on `theirs` (placeholders, icons, hints). */
   quiet: string;
+  /** The composer: a calm surface close to `bg`, so messages stay the loudest thing in the chat. */
+  field: string;
+  onField: string;
+  quietField: string;
   /** Corner radius of the "tail" corner: sharp = editorial cut. */
   tail: number;
   round: number;
 };
 
-const BASE: Omit<Personality, 'onAccent' | 'accentText' | 'quiet'>[] = [
+const BASE: Omit<Personality, 'onAccent' | 'accentText' | 'quiet' | 'field' | 'onField' | 'quietField'>[] = [
   { id: 'nightbloom', name: 'Nightbloom', dark: true, bg: '#1B2328', pattern: 'blooms', patternColor: '#26353B', mine: palette.bloom, onMine: '#FFFFFF', theirs: palette.teal, onTheirs: '#F4EEF1', meta: '#9DB0B1', accent: '#E85AA8', tail: 4, round: 22 },
   { id: 'plum', name: 'Plum', dark: true, bg: palette.charcoal, pattern: 'cherries', patternColor: '#37333B', mine: palette.bloom, onMine: '#FFFFFF', theirs: palette.plum, onTheirs: '#F7E9F0', meta: '#B49CA9', accent: '#4FB3A9', tail: 22, round: 24 },
   { id: 'midnight', name: 'Midnight', dark: true, bg: '#070B1F', pattern: 'moons', patternColor: '#18214A', mine: palette.electric, onMine: '#FFFFFF', theirs: '#18204A', onTheirs: palette.softWhite, meta: '#8C93BD', accent: palette.lime, tail: 4, round: 22 },
@@ -111,12 +115,17 @@ export const mix = (a: string, b: string, amount: number) =>
 export const inkOn = (bg: string) => (contrast(bg, '#FFFFFF') >= contrast(bg, '#0B0D17') ? '#FFFFFF' : '#0B0D17');
 
 /** Lettering colours are worked out, not hand-picked, so no style can end up unreadable. */
-export const PERSONALITIES: Personality[] = BASE.map((p) => ({
-  ...p,
-  onAccent: inkOn(p.accent),
-  accentText: contrast(p.accent, p.bg) >= 4.5 ? p.accent : inkOn(p.bg),
-  quiet: contrast(p.meta, p.theirs) >= 4.5 ? p.meta : mix(p.onTheirs, p.theirs, 0.75),
-}));
+export const PERSONALITIES: Personality[] = BASE.map((p) => {
+  const onField = inkOn(p.bg);
+  const field = mix(onField, p.bg, 0.1);
+  return {
+    ...p,
+    field, onField, quietField: mix(onField, field, 0.68),
+    onAccent: inkOn(p.accent),
+    accentText: contrast(p.accent, p.bg) >= 4.5 ? p.accent : inkOn(p.bg),
+    quiet: contrast(p.meta, p.theirs) >= 4.5 ? p.meta : mix(p.onTheirs, p.theirs, 0.75),
+  };
+});
 
 export const personalityById = (id: string): Personality =>
   PERSONALITIES.find((p) => p.id === id) ?? PERSONALITIES[0]!;

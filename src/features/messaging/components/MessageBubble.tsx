@@ -1,17 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
-import { Text, View } from 'react-native';
+import { Text, View, type ViewStyle } from 'react-native';
 import type { Message } from '@/features/messaging/types';
-import { remainingFraction, remainingMs } from '@/features/messaging/expiry';
+import { useCountdown } from '@/features/messaging/countdown';
+import { expiresAt } from '@/features/messaging/expiry';
 import { StickerArt } from '@/features/stickers/stickers';
 import { SkySelf } from '@/features/avatar/SkySelf';
 import type { AvatarConfig } from '@/features/avatar/config';
 import { VIBE_PATTERNS } from '@/features/vibe/patterns';
-import { formatDuration } from '@/lib/time';
 import { T } from '@/ui/components/T';
 import { Press } from '@/ui/components/Press';
 import { ExpiryRing } from '@/ui/components/ExpiryRing';
-import type { Personality } from '@/ui/theme/themes';
+import { out } from '@/ui/motion';
+import { contrast, type Personality } from '@/ui/theme/themes';
+import { palette } from '@/ui/theme/tokens';
 import { VibeWave } from './VibeWave';
 import { VoiceBubble } from './VoiceBubble';
 import { ImageBubble } from './ImageBubble';
@@ -26,14 +28,12 @@ export type BubbleCtx = {
   fontFamily: string;
   fontSize: number;
   lineHeightFactor: number;
-  now: number;
   isGroup: boolean;
   nameOf: (id: string) => string;
   nameColor: (id: string) => string;
   avatarOf: (id: string) => AvatarConfig | undefined;
   /** Direct chats: the other person's contact id (for duo stickers I sent). */
   chatPeer?: string;
-  findMessage: (id: string) => Message | undefined;
   /** `y`: where the finger was (page Y), so the menu opens next to the message. */
   onLongPress: (m: Message, y: number) => void;
   /** Double-tap: react with a heart (or take it back). */
@@ -66,28 +66,38 @@ export type BubbleCtx = {
 
 const STATUS_TEXT = { sending: 'sending…', sent: 'sent', delivered: 'delivered', read: 'read', failed: 'not sent · tap to retry' } as const;
 
-export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: BubbleCtx; firstInRun: boolean; still?: boolean }) {
+type Props = { m: Message; ctx: BubbleCtx; firstInRun: boolean; still?: boolean; /** The message this one answers, while it still exists. */ quoted?: Message };
+
+export const MessageBubble = memo(function MessageBubble(props: Props) {
+  return props.m.kind === 'event' ? <EventPill m={props.m} ctx={props.ctx} /> : <Bubble {...props} m={props.m} />;
+});
+
+function EventPill({ m, ctx }: { m: Extract<Message, { kind: 'event' }>; ctx: BubbleCtx }) {
+  const { p } = ctx;
+  const pill = (
+    <View style={{ alignSelf: 'center', marginVertical: 10, paddingHorizontal: 12, paddingVertical: 6, borderRadius: m.event === 'keyChange' ? 14 : 999, borderWidth: 1, borderColor: (m.event === 'keyChange' ? p.accent : p.meta) + '66', flexDirection: 'row', gap: 6, alignItems: 'center', maxWidth: '92%' }}>
+      {m.event === 'screenshot' || m.event === 'keyChange' ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.accent }} /> : null}
+      <T v="label" color={p.meta} style={{ letterSpacing: 0.8, flexShrink: 1 }}>{m.event === 'screenshot' ? m.text.replace(/^chaos/, ctx.nameOf(m.from)) : m.text}</T>
+    </View>
+  );
+  if (m.event === 'keyChange' && ctx.onKeyChange) {
+    return <Press onPress={ctx.onKeyChange} accessibilityRole="button" accessibilityHint="Opens the safety number" style={{ alignSelf: 'center' }}>{pill}</Press>;
+  }
+  return pill;
+}
+
+function Bubble({ m, ctx, firstInRun, still, quoted }: Omit<Props, 'm'> & { m: Exclude<Message, { kind: 'event' }> }) {
   const { p } = ctx;
   const mine = m.from === 'me';
   const lastTap = useRef(0);
   const [heart, setHeart] = useState(0);
-
-  if (m.kind === 'event') {
-    const pill = (
-      <View style={{ alignSelf: 'center', marginVertical: 10, paddingHorizontal: 12, paddingVertical: 6, borderRadius: m.event === 'keyChange' ? 14 : 999, borderWidth: 1, borderColor: (m.event === 'keyChange' ? p.accent : p.meta) + '66', flexDirection: 'row', gap: 6, alignItems: 'center', maxWidth: '92%' }}>
-        {m.event === 'screenshot' || m.event === 'keyChange' ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: p.accent }} /> : null}
-        <T v="label" color={p.meta} style={{ letterSpacing: 0.8, flexShrink: 1 }}>{m.event === 'screenshot' ? m.text.replace(/^chaos/, ctx.nameOf(m.from)) : m.text}</T>
-      </View>
-    );
-    if (m.event === 'keyChange' && ctx.onKeyChange) {
-      return <Press onPress={ctx.onKeyChange} accessibilityRole="button" accessibilityHint="Opens the safety number" style={{ alignSelf: 'center' }}>{pill}</Press>;
-    }
-    return pill;
-  }
+  const { label: left, fraction, ending } = useCountdown(m);
+  // Stickers wobble and VIBEs play once, only if they've just arrived.
+  const [fresh] = useState(() => !still && !!ctx.lively && Date.now() - m.sentAt < 4000);
+  const [plays, setPlays] = useState(fresh ? 1 : 0);
 
   const align = mine ? 'flex-end' : 'flex-start';
   const radius = { borderRadius: p.round, [mine ? 'borderBottomRightRadius' : 'borderBottomLeftRadius']: p.tail };
-  const quoted = m.replyTo ? ctx.findMessage(m.replyTo) : undefined;
   const ink = mine ? p.onMine : p.onTheirs;
   const text = { fontFamily: ctx.fontFamily, fontSize: ctx.fontSize, lineHeight: Math.round(ctx.fontSize * ctx.lineHeightFactor), color: ink };
 
@@ -107,20 +117,20 @@ export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: 
       );
       break;
     case 'sticker':
-      body = <Wiggle on={!!ctx.lively && ctx.now - m.sentAt < 4000}><StickerArt id={m.stickerId} size={150} /></Wiggle>;
+      body = <Wiggle on={fresh}><StickerArt id={m.stickerId} size={150} /></Wiggle>;
       break;
     case 'duo': {
       const sender = mine ? ctx.myAvatar : ctx.avatarOf(m.from);
       const other = mine ? ctx.avatarOf(ctx.chatPeer ?? '') : ctx.myAvatar;
       body = (
-        <Wiggle on={!!ctx.lively && ctx.now - m.sentAt < 4000}>
+        <Wiggle on={fresh}>
           <View style={{ alignItems: 'center' }} accessible accessibilityLabel={`Duo sticker: ${m.caption}`}>
             <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
               {sender ? <View style={{ transform: [{ rotate: '-6deg' }], marginRight: -26 }}><SkySelf config={sender} size={112} expressionOverride={m.mine as AvatarConfig['expression']} framing="head" shadow="rgba(0,0,0,0.35)" /></View> : null}
               {other ? <View style={{ transform: [{ rotate: '6deg' }, { scaleX: -1 }] }}><SkySelf config={other} size={112} expressionOverride={m.yours as AvatarConfig['expression']} framing="head" shadow="rgba(0,0,0,0.35)" /></View> : null}
             </View>
             <View style={{ backgroundColor: p.accent, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 8, marginTop: -14, transform: [{ rotate: '3deg' }], borderWidth: 2.5, borderColor: '#0B0D17' }}>
-              <T v="h3" color="#0B0D17" style={{ fontSize: 17 }}>{m.caption}</T>
+              <T v="h3" color={p.onAccent} style={{ fontSize: 17 }}>{m.caption}</T>
             </View>
           </View>
         </Wiggle>
@@ -133,7 +143,7 @@ export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: 
         <View style={{ alignItems: 'center' }}>
           {a ? <SkySelf config={a} size={130} expressionOverride={m.expression as AvatarConfig['expression']} framing="head" shadow="rgba(0,0,0,0.35)" /> : null}
           <View style={{ backgroundColor: p.accent, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 8, marginTop: -14, transform: [{ rotate: '-4deg' }], borderWidth: 2.5, borderColor: '#0B0D17' }}>
-            <T v="h3" color="#0B0D17" style={{ fontSize: 17 }}>{m.caption}</T>
+            <T v="h3" color={p.onAccent} style={{ fontSize: 17 }}>{m.caption}</T>
           </View>
         </View>
       );
@@ -150,18 +160,19 @@ export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: 
       break;
     case 'vibe': {
       const pat = VIBE_PATTERNS.find((v) => v.id === m.pattern);
+      const glow = contrast(p.accent, palette.ink) >= 4.5 ? p.accent : palette.lime;
       body = (
-        <View style={[{ backgroundColor: '#0B0D17', padding: 14, width: 236, gap: 10, borderWidth: 2, borderColor: p.accent }, radius]}>
+        <View style={[{ backgroundColor: '#0B0D17', padding: 14, width: 236, gap: 10, borderWidth: 2, borderColor: glow }, radius]}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <T v="h3" color={p.accent} style={{ letterSpacing: 2 }}>VIBE</T>
+            <T v="h3" color={glow} style={{ letterSpacing: 2 }}>VIBE</T>
             <T v="label" color="#FFFFFF99">{pat?.label ?? 'VIBE'}</T>
           </View>
-          <VibeWave timings={pat?.timings.length ? pat.timings : [0, 120, 120, 200]} color={p.accent} />
+          <VibeWave timings={pat?.timings.length ? pat.timings : [0, 120, 120, 200]} color={glow} play={plays} />
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
             <T v="small" color={m.vibeStatus === 'failed' ? '#FF8FA3' : '#FFFFFFAA'} style={{ flex: 1 }} accessibilityLiveRegion="polite">{vibeStatusText(m)}</T>
-            <T v="label" color={p.accent} accessibilityRole="button" accessibilityLabel="Replay this VIBE on my phone" onPress={() => ctx.onReplayVibe(m.pattern)} style={{ padding: 4 }}>Replay</T>
+            <T v="label" color={glow} accessibilityRole="button" accessibilityLabel="Replay this VIBE on my phone" onPress={() => { setPlays((n) => n + 1); ctx.onReplayVibe(m.pattern); }} style={{ padding: 4 }}>Replay</T>
             {m.vibeStatus === 'received' && ctx.onVibeBack ? (
-              <T v="label" color={p.accent} accessibilityRole="button" accessibilityLabel="Send a VIBE back" onPress={() => ctx.onVibeBack?.(m.pattern)} style={{ padding: 4 }}>VIBE back</T>
+              <T v="label" color={glow} accessibilityRole="button" accessibilityLabel="Send a VIBE back" onPress={() => ctx.onVibeBack?.(m.pattern)} style={{ padding: 4 }}>VIBE back</T>
             ) : null}
           </View>
         </View>
@@ -197,17 +208,17 @@ export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: 
       if (ctx.lively) setHeart((n) => n + 1);
     } else lastTap.current = t;
   };
-  const frac = remainingFraction(m, ctx.now);
+  const ringColor = ending ? (p.dark ? palette.pink : '#B81F60') : p.meta;
 
   return (
-    <View style={{ alignItems: align, marginTop: firstInRun ? 12 : 3, paddingHorizontal: 14 }}>
+    <Fading endsAt={expiresAt(m)} motion={!still && !!ctx.motion} style={{ alignItems: align, marginTop: firstInRun ? 12 : 3, paddingHorizontal: 14 }}>
       {ctx.isGroup && !mine && firstInRun ? <T v="label" color={ctx.nameColor(m.from)} style={{ marginBottom: 4, marginLeft: 6, letterSpacing: 0.6 }}>{ctx.nameOf(m.from)}</T> : null}
-      <Press onPress={still ? undefined : onTap} onLongPress={still ? undefined : (e) => ctx.onLongPress(m, e.nativeEvent.pageY)} delayLongPress={280} scaleTo={0.98} style={{ maxWidth: '82%' }}
+      <Press onPress={still ? undefined : onTap} onLongPress={still ? undefined : (e) => ctx.onLongPress(m, e.nativeEvent.pageY)} delayLongPress={280} scaleTo={0.965} style={{ maxWidth: '82%', transformOrigin: mine ? 'right' : 'left' }}
         accessibilityHint="Double-tap to react with a heart. Long press for reactions and options."
         accessibilityActions={[{ name: 'longpress', label: 'Reactions and options' }, { name: 'magicTap', label: 'Heart' }]}
         onAccessibilityAction={(e) => { if (e.nativeEvent.actionName === 'longpress') ctx.onLongPress(m, 300); else ctx.onDoubleTap(m); }}
         accessibilityRole={m.kind === 'poll' || m.kind === 'vibe' || m.kind === 'voice' || m.kind === 'image' || m.kind === 'gif' || m.kind === 'file' || m.kind === 'video' ? 'none' : 'button'}
-        accessibilityLabel={`${mine ? 'You' : ctx.nameOf(m.from)}: ${m.kind === 'text' ? m.text : m.kind}. ${formatDuration(remainingMs(m, ctx.now))} left. Long press for options.`}>
+        accessibilityLabel={`${mine ? 'You' : ctx.nameOf(m.from)}: ${m.kind === 'text' ? m.text : m.kind}. ${left} left. Long press for options.`}>
         {body}
         {heart ? <HeartPop key={heart} /> : null}
       </Press>
@@ -220,16 +231,32 @@ export function MessageBubble({ m, ctx, firstInRun, still }: { m: Message; ctx: 
         </Press>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, marginHorizontal: 6 }}>
-        <ExpiryRing fraction={frac} size={11} color={p.meta} track={p.meta + '33'} />
-        <T v="mono" color={p.meta} style={{ fontSize: 11 }}>{formatDuration(remainingMs(m, ctx.now))}{m.editedAt ? ' · edited' : ''}</T>
+        <ExpiryRing fraction={fraction} endsAt={expiresAt(m)} ttlMs={m.ttlMs} size={13} color={ringColor} track={p.meta + '40'} />
+        <T v="mono" color={ringColor} style={{ fontSize: 11 }}>{left}{m.editedAt ? ' · edited' : ''}</T>
         {mine && m.status ? (
-          <T v="mono" color={m.status === 'failed' ? p.accent : p.meta} style={{ fontSize: 11 }}
+          <T v="mono" color={m.status === 'failed' ? p.accentText : p.meta} style={{ fontSize: 11 }}
             onPress={m.status === 'failed' && ctx.onRetry ? () => ctx.onRetry!(m) : undefined}
             accessibilityRole={m.status === 'failed' ? 'button' : 'text'}>· {m.readBy?.length && m.status !== 'failed' ? `read by ${m.readBy.length}` : STATUS_TEXT[m.status]}</T>
         ) : null}
       </View>
-    </View>
+    </Fading>
   );
+}
+
+const FADE_MS = 320;
+
+/** In its last moment a message lifts off and fades, so it's already gone when its time is up. */
+function Fading({ endsAt, motion, style, children }: { endsAt: number; motion: boolean; style: ViewStyle; children: React.ReactNode }) {
+  const gone = useSharedValue(0);
+  useEffect(() => {
+    if (!motion) return;
+    const wait = endsAt - FADE_MS - Date.now();
+    if (wait <= 0 || wait > 86_400_000) return;
+    const id = setTimeout(() => gone.set(withTiming(1, { duration: FADE_MS, easing: out })), wait);
+    return () => clearTimeout(id);
+  }, [endsAt, motion, gone]);
+  const st = useAnimatedStyle(() => ({ opacity: 1 - gone.get(), transform: [{ translateY: -14 * gone.get() }] }));
+  return <Animated.View style={[style, st]}>{children}</Animated.View>;
 }
 
 /** The heart that pops over a message when you double-tap it. */

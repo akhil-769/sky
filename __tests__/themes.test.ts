@@ -24,7 +24,7 @@ describe('every look is readable', () => {
   }
   for (const p of PERSONALITIES) {
     it(`chat style ${p.id}`, () => {
-      const pairs: [string, string][] = [[p.onMine, p.mine], [p.onTheirs, p.theirs], [p.meta, p.bg], [p.quiet, p.theirs], [p.onAccent, p.accent], [p.accentText, p.bg]];
+      const pairs: [string, string][] = [[p.onMine, p.mine], [p.onTheirs, p.theirs], [p.meta, p.bg], [p.quiet, p.theirs], [p.onField, p.field], [p.quietField, p.field], [p.onAccent, p.accent], [p.accentText, p.bg]];
       for (const [fg, bg] of pairs) expect([fg, bg, contrast(fg, bg) >= 4.5]).toEqual([fg, bg, true]);
     });
   }

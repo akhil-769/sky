@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useScreenProtection } from '@/features/media/screen';
-import { Image, Modal, Pressable, ScrollView, Share, TextInput, View } from 'react-native';
+import { Image, Modal, Pressable, ScrollView, Share, TextInput, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
+import Animated, { useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import Svg, { Path } from 'react-native-svg';
@@ -10,6 +11,8 @@ import { Button, IconButton } from '@/ui/components/Button';
 import { Press } from '@/ui/components/Press';
 import { useSheet } from '@/ui/components/PhaseSheet';
 import { fonts, palette, radius } from '@/ui/theme/tokens';
+import { useTheme } from '@/ui/theme/ThemeProvider';
+import { inOut, stamp } from '@/ui/motion';
 import { localId, useActions, useAppState } from '@/state/store';
 import { useLock } from '@/features/lock/LockProvider';
 import { UnlockPanel } from '@/features/lock/UnlockPanel';
@@ -33,6 +36,8 @@ export default function Vault() {
   const insets = useSafeAreaInsets();
   const state = useAppState();
   const lock = useLock();
+  // The doors part only when the lock really opens while you're standing here.
+  const [arrivedLocked] = useState(!state.lock.open);
   if (!lock.hasPin || !state.lock.open) {
     return (
       <View style={{ flex: 1, backgroundColor: V.ink, paddingTop: insets.top + 8, paddingHorizontal: 22 }}>
@@ -49,10 +54,36 @@ export default function Vault() {
       </View>
     );
   }
-  return <VaultInside />;
+  return <VaultInside opening={arrivedLocked} />;
 }
 
-function VaultInside() {
+/** Two dark doors that slide apart, once. */
+function Doors() {
+  const { reduceMotion } = useTheme();
+  const { width } = useWindowDimensions();
+  const [gone, setGone] = useState(reduceMotion);
+  const open = useSharedValue(0);
+  useEffect(() => {
+    if (gone) return;
+    open.set(withDelay(60, withTiming(1, { duration: 520, easing: inOut })));
+    const id = setTimeout(() => setGone(true), 640);
+    return () => clearTimeout(id);
+  }, [gone, open]);
+  const left = useAnimatedStyle(() => ({ transform: [{ translateX: -open.get() * (width / 2 + 6) }] }));
+  const right = useAnimatedStyle(() => ({ transform: [{ translateX: open.get() * (width / 2 + 6) }] }));
+  if (gone) return null;
+  const door = { position: 'absolute', top: 0, bottom: 0, width: width / 2 + 1, backgroundColor: V.ink, justifyContent: 'center' } as const;
+  const handle = { width: 8, height: 58, borderRadius: 4, backgroundColor: V.line, marginHorizontal: 14 } as const;
+  return (
+    <View pointerEvents="none" aria-hidden style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10 }}>
+      <Animated.View style={[door, { left: 0, alignItems: 'flex-end' }, left]}><View style={handle} /></Animated.View>
+      <Animated.View style={[door, { right: 0, alignItems: 'flex-start' }, right]}><View style={handle} /></Animated.View>
+    </View>
+  );
+}
+
+function VaultInside({ opening }: { opening: boolean }) {
+  const { reduceMotion } = useTheme();
   const insets = useSafeAreaInsets();
   const { vault } = useAppState();
   const a = useActions();
@@ -126,8 +157,9 @@ function VaultInside() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: V.bg }}>
+    <View style={{ flex: 1, backgroundColor: V.bg, overflow: 'hidden' }}>
       <StatusBar style="dark" />
+      {opening ? <Doors /> : null}
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 8, paddingHorizontal: 22, paddingBottom: insets.bottom + 40 }} keyboardShouldPersistTaps="handled">
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginLeft: -10 }}>
           <IconButton name="back" label="Back" color={V.ink} onPress={() => router.back()} />
@@ -135,24 +167,25 @@ function VaultInside() {
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
           <T v="mega" color={V.ink} style={{ fontSize: 84, lineHeight: 80 }}>Vault.</T>
+          <Animated.View entering={stamp(opening && !reduceMotion, 480)}>
           <View style={{ transform: [{ rotate: '-10deg' }], borderWidth: 2.5, borderColor: V.stamp, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, marginBottom: 14 }}>
             <T v="label" color={V.stamp}>Sealed</T>
           </View>
+          </Animated.View>
         </View>
         <T color={V.muted}>Sealed on this phone. Never sent to SKY. Locks again when you leave SKY.</T>
 
         <TextInput value={q} onChangeText={setQ} placeholder="Search the Vault (on this phone)" placeholderTextColor={V.muted} accessibilityLabel="Search vault"
-          style={{ fontFamily: fonts.hand, fontSize: 20, color: V.ink, borderBottomWidth: 1.5, borderColor: V.ink, paddingVertical: 8, marginTop: 16 }} />
+          style={{ fontFamily: fonts.body, fontSize: 16, color: V.ink, borderBottomWidth: 1.5, borderColor: V.ink, paddingVertical: 8, marginTop: 16 }} />
 
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 16 }}>
-          {SHELVES.map(([k, label], i) => {
+        <View style={{ flexDirection: 'row', marginTop: 20 }}>
+          {SHELVES.map(([k, label]) => {
             const on = k === shelf;
             const n = vault.items.filter((v) => v.kind === k).length;
             return (
               <Press key={k} onPress={() => setShelf(k)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={`${label}, ${n}`}
-                style={{ flexDirection: 'row', gap: 6, alignItems: 'baseline', paddingHorizontal: 12, paddingVertical: 8, borderTopLeftRadius: 10, borderTopRightRadius: 10, backgroundColor: on ? V.paper : 'transparent', borderBottomWidth: on ? 0 : 2, borderColor: V.ink }}>
-                <T v="mono" color={V.muted} style={{ fontSize: 11 }}>{String(i + 1).padStart(2, '0')}</T>
-                <T v="h3" color={V.ink} style={{ fontSize: 16 }}>{label}</T>
+                style={{ flexGrow: 1, flexDirection: 'row', gap: 5, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6, minHeight: 44, borderTopLeftRadius: 10, borderTopRightRadius: 10, backgroundColor: on ? V.paper : 'transparent', borderBottomWidth: on ? 0 : 2, borderColor: V.ink }}>
+                <T v="h3" color={on ? V.ink : V.muted} numberOfLines={1} style={{ fontSize: 15 }}>{label}</T>
                 <T v="mono" color={V.muted} style={{ fontSize: 11 }}>{n}</T>
               </Press>
             );
@@ -163,9 +196,9 @@ function VaultInside() {
           {shelf === 'note' && editing ? (
             <View style={{ gap: 8, marginBottom: 16 }}>
               <TextInput value={editing.title} onChangeText={(title) => setEditing({ ...editing, title })} placeholder="Title" placeholderTextColor={V.muted} autoFocus accessibilityLabel="Note title" maxLength={120}
-                style={{ fontFamily: fonts.script, fontSize: 22, color: V.ink }} />
+                style={{ fontFamily: fonts.display, fontSize: 22, color: V.ink }} />
               <TextInput value={editing.body} onChangeText={(body) => setEditing({ ...editing, body })} placeholder="Write something only you can see" placeholderTextColor={V.muted} multiline accessibilityLabel="Note body" maxLength={20_000}
-                style={{ fontFamily: fonts.hand, fontSize: 20, color: V.ink, minHeight: 100, textAlignVertical: 'top' }} />
+                style={{ fontFamily: fonts.body, fontSize: 16, lineHeight: 23, color: V.ink, minHeight: 100, textAlignVertical: 'top' }} />
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <Button label="Save note" size="s" colors={{ bg: V.ink, fg: V.bg }} disabled={!editing.title.trim() && !editing.body.trim()} onPress={() => {
                   const title = editing.title.trim() || 'Untitled';

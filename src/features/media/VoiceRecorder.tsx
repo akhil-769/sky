@@ -9,6 +9,7 @@ import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, 
 import { formatClock } from '@/lib/time';
 import { IconButton } from '@/ui/components/Button';
 import { T } from '@/ui/components/T';
+import { inkOn } from '@/ui/theme/themes';
 import { extOf } from './packing';
 import { takeRecording } from './voice';
 
@@ -71,7 +72,7 @@ export function VoiceRecorder({ ink, meta, bg, accent, onDone, onCancel, onDenie
         <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: ready ? '#FF3B5C' : meta }} />
         <T v="mono" color={ink}>{ready ? `Recording ${formatClock(st.durationMillis)}` : 'Asking for the microphone…'}</T>
       </View>
-      <IconButton name="send" label="Send voice note" color="#0B0D17" bg={accent} onPress={() => stop(true)} />
+      <IconButton name="send" label="Send voice note" color={inkOn(accent)} bg={accent} onPress={() => stop(true)} />
     </View>
   );
 }

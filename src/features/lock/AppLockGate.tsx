@@ -3,6 +3,7 @@ import { useScreenProtection } from '@/features/media/screen';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import { palette } from '@/ui/theme/tokens';
 import { T } from '@/ui/components/T';
 import { useRawAppState } from '@/state/store';
 import { purgeOpened } from '@/features/media/files';
@@ -26,11 +27,11 @@ export function AppLockGate() {
   return (
     <View style={[cover, { paddingTop: insets.top + 60, paddingHorizontal: 24, alignItems: 'center' }]} accessibilityViewIsModal>
       <StatusBar style="light" />
-      <T v="mega" color="#F4EEF1" style={{ fontSize: 64, lineHeight: 64 }}>SKY</T>
-      <T color="#9DB0B1" style={{ marginBottom: 28 }}>Enter your PIN</T>
-      <UnlockPanel color="#F4EEF1" muted="#9DB0B1" />
+      <T v="mega" color="#F4F2EC" style={{ fontSize: 64, lineHeight: 64 }}>SKY</T>
+      <T color="#A3A9CC" style={{ marginBottom: 28 }}>Enter your PIN</T>
+      <UnlockPanel color="#F4F2EC" muted="#A3A9CC" />
     </View>
   );
 }
 
-const cover = { position: 'absolute' as const, top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#11161A', zIndex: 1000 };
+const cover = { position: 'absolute' as const, top: 0, left: 0, right: 0, bottom: 0, backgroundColor: palette.navy900, zIndex: 1000 };

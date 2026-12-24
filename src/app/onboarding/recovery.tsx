@@ -22,7 +22,15 @@ export default function Recovery() {
   const [ack, setAck] = useState(false);
   const groups = key.split(' ');
   return (
-    <Screen>
+    <Screen bg="transparent" footer={
+      <View style={{ gap: 16 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
+          <T v="bodyStrong" style={{ flex: 1 }}>I wrote it down somewhere safe</T>
+          <Toggle value={ack} onChange={setAck} label="I wrote down my recovery key" />
+        </View>
+        <Button label="Continue" icon="chevron" full disabled={!ack} onPress={() => { set({ recoveryVerifier: recoveryVerifier(key) }); router.push('/onboarding/pin'); }}  />
+      </View>
+    }>
       <StepHeader step={4} total={STEPS.length} />
       <T v="label" muted>Recovery key · {RECOVERY_KEY_ENTROPY_BITS}-bit</T>
       <T v="h1" style={{ marginTop: 8, marginBottom: 12 }}>Write this{'\n'}down. On paper.</T>
@@ -43,12 +51,6 @@ export default function Recovery() {
       </View>
 
       <HowItWorks style={{ marginTop: 18 }}>{`SKY keeps only a one-way fingerprint of this key, so it can recognise the key without being able to recreate it. On a new phone, choose “I already have a SKY”.`}</HowItWorks>
-
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 26, gap: 16 }}>
-        <T v="bodyStrong" style={{ flex: 1 }}>I wrote it down somewhere safe</T>
-        <Toggle value={ack} onChange={setAck} label="I wrote down my recovery key" />
-      </View>
-      <Button label="Continue" icon="chevron" full disabled={!ack} onPress={() => { set({ recoveryVerifier: recoveryVerifier(key) }); router.push('/onboarding/pin'); }} style={{ marginTop: 24 }} />
     </Screen>
   );
 }

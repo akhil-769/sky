@@ -8,7 +8,7 @@ done, and nothing here claims it is.
 ## Summary
 | Area | What runs | Result |
 |---|---|---|
-| App logic (TypeScript) | 345 Jest tests in 37 suites | Pass (5 skipped here; they run in their own CI jobs, below) |
+| App logic (TypeScript) | 369 Jest tests in 37 suites | Pass (5 skipped here; they run in their own CI jobs, below) |
 | Server (Rust, real PostgreSQL 16) | 23 unit + 67 API tests | Pass (1 performance run is opt-in) |
 | Live server, two real clients | Signal integration test over HTTP + WebSocket | Pass |
 | Attacks on the live server (DAST) | 19 object-access, 45 auth and 280 malformed-request probes (OWASP API Top 10) | All refused correctly |

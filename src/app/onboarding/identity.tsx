@@ -7,7 +7,6 @@ import { StepHeader } from '@/ui/components/StepHeader';
 import { T } from '@/ui/components/T';
 import { Button } from '@/ui/components/Button';
 import { Field, HowItWorks } from '@/ui/components/Controls';
-import { useSheet } from '@/ui/components/PhaseSheet';
 import { useTheme } from '@/ui/theme/ThemeProvider';
 import { radius } from '@/ui/theme/tokens';
 import { createDeviceKey } from '@/features/identity/deviceKey';
@@ -17,14 +16,15 @@ import { useDraft, STEPS } from '@/features/onboarding/draft';
 export default function Identity() {
   const { t, reduceMotion } = useTheme();
   const { draft, set } = useDraft();
-  const sheet = useSheet();
   // The device identity key is born here, from the OS random generator. It stays in
   // memory until registration, then moves to the OS keystore. It never leaves the phone.
   useEffect(() => { if (!draft.key) set({ key: createDeviceKey() }); }, [draft.key, set]);
   const skyId = draft.key ? skyIdFromPublicKey(draft.key.publicKey) : '';
 
   return (
-    <Screen>
+    <Screen bg="transparent" footer={
+      <Button label="Continue" icon="chevron" full onPress={() => router.push('/onboarding/self')} />
+    }>
       <StepHeader step={2} total={STEPS.length} />
       <T v="label" muted>Identity</T>
       <T v="h1" style={{ marginTop: 8, marginBottom: 20 }}>This is{'\n'}you, on SKY.</T>
@@ -34,7 +34,7 @@ export default function Identity() {
           <T v="label" color={t.bg}>SKY ID</T>
           <View style={{ backgroundColor: t.accent, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}><T v="label" color={t.onAccent} style={{ fontSize: 9.5 }}>Your key</T></View>
         </View>
-        <T v="code" color={t.bg} selectable style={{ fontSize: 26, lineHeight: 32 }}>{skyId || '…'}</T>
+        <T v="code" color={t.bg} selectable style={{ fontSize: 23, lineHeight: 32, letterSpacing: 0.4 }}>{skyId || '…'}</T>
         <T v="mono" color={t.bg + 'AA'}>@{draft.username}</T>
       </Animated.View>
 
@@ -43,19 +43,6 @@ export default function Identity() {
       <T v="label" muted style={{ marginTop: 32, marginBottom: 6 }}>Display name · optional</T>
       <Field value={draft.displayName} onChangeText={(v) => set({ displayName: v.slice(0, 32) })} placeholder="Anything. Or nothing." accessibilityLabel="Display name" />
       <T v="small" muted style={{ marginTop: 6 }}>Doesn’t have to be your real name. Strangers don’t see it unless you allow it.</T>
-
-      <T v="label" muted style={{ marginTop: 28, marginBottom: 8 }}>Profile picture · optional</T>
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <Button label="Use SKY Self" size="m" variant="ghost" onPress={() => router.push('/onboarding/self')} />
-        <Button label="Choose photo" size="m" variant="outline" onPress={() => sheet.show({
-          title: 'Photo picker', body: 'SKY will open the system photo picker. It needs no permission: you hand over one photo, not your library.',
-          points: ['EXIF data (location, device, time) is removed before upload', 'Encrypted before it leaves your phone'],
-        })} />
-      </View>
-
-      <View style={{ marginTop: 36 }}>
-        <Button label="Continue" icon="chevron" full onPress={() => router.push('/onboarding/self')} />
-      </View>
     </Screen>
   );
 }

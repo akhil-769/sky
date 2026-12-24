@@ -36,7 +36,11 @@ export function Persistence() {
 
   // Load once per sign-in.
   useEffect(() => {
-    if (!active) { loaded.current = false; return; }
+    if (!active) {
+      loaded.current = false;
+      if (status === 'signedIn') a.setRestored(); // nowhere to read from (web preview)
+      return;
+    }
     let live = true;
     (async () => {
       const db = await openEncryptedDb();
@@ -45,9 +49,10 @@ export function Persistence() {
       if (!live) return;
       if (snap) a.hydrate(snap);
       loaded.current = true;
-    })().catch(() => { /* keep running in memory; the next launch tries again */ });
+    })().catch(() => { /* keep running in memory; the next launch tries again */ })
+      .finally(() => { if (live) a.setRestored(); });
     return () => { live = false; };
-  }, [active, a]);
+  }, [active, status, a]);
 
   // Save after changes settle.
   useEffect(() => {

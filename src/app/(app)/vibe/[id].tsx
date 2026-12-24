@@ -29,6 +29,7 @@ export default function VibeComposer() {
   const contact = chat ? state.contacts[chat.members[0]!] : undefined;
   const [pattern, setPattern] = useState<VibePatternId>(isVibePattern(start) ? start : 'heartbeat');
   const [busy, setBusy] = useState(false);
+  const [plays, setPlays] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [demoSent, setDemoSent] = useState(false);
 
@@ -57,6 +58,7 @@ export default function VibeComposer() {
     if (!real) { a.recordVibe(id, contact.id, pattern); setDemoSent(true); setTimeout(() => router.back(), 600); return; }
     setBusy(true);
     setError(null);
+    setPlays((n) => n + 1);
     try {
       await vibes!.send(id, chat.peer!, pattern);
       router.back();
@@ -72,7 +74,7 @@ export default function VibeComposer() {
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 10, paddingHorizontal: 22, paddingBottom: insets.bottom + 30 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginLeft: -10 }}>
           <IconButton name="close" label="Close" color="#FFF" onPress={() => router.back()} />
-          <Tag kind={real ? 'live' : 'prototype'} text={real ? 'Real push' : 'Demo chat'} />
+          {real ? null : <Tag kind="prototype" text="Demo chat" />}
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 10 }}>
@@ -82,15 +84,15 @@ export default function VibeComposer() {
         <T color="#FFFFFFB3" style={{ marginTop: 6 }}>A real buzz on {name}’s phone, even when SKY is closed. Their phone’s Do Not Disturb and silent mode still apply.</T>
 
         <View style={{ marginTop: 26, height: 110, borderRadius: radius.l, backgroundColor: '#11141C', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#FFFFFF14' }}>
-          <VibeWave timings={timings} color={palette.lime} height={64} bars={30} />
+          <VibeWave timings={timings} color={palette.lime} height={76} bars={30} bar={6} play={plays} />
         </View>
 
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 18 }} accessibilityRole="radiogroup">
           {VIBE_PATTERNS.map((p) => {
             const on = p.id === pattern;
             return (
-              <Press key={p.id} onPress={() => setPattern(p.id)} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={`${p.label} pattern`}
-                style={{ paddingHorizontal: 16, height: 44, justifyContent: 'center', borderRadius: 22, backgroundColor: on ? palette.lime : '#1A1F2B' }}>
+              <Press key={p.id} onPress={() => { setPattern(p.id); setPlays((n) => n + 1); }} accessibilityRole="radio" accessibilityState={{ selected: on }} accessibilityLabel={`${p.label} pattern`}
+                style={{ paddingHorizontal: 16, height: 44, justifyContent: 'center', borderRadius: 12, backgroundColor: on ? palette.lime : '#1A1F2B' }}>
                 <T v="h3" color={on ? palette.ink : '#FFF'} style={{ fontSize: 16 }}>{p.label}</T>
               </Press>
             );
@@ -98,7 +100,7 @@ export default function VibeComposer() {
         </View>
 
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 22 }}>
-          <Button label="Preview on my phone" variant="outline" colors={{ bg: 'transparent', fg: '#FFF' }} onPress={() => previewPattern(timings)} style={{ borderColor: '#FFF', borderWidth: 1.5 }} />
+          <Button label="Feel it on my phone" size="m" variant="outline" colors={{ bg: 'transparent', fg: '#FFF' }} onPress={() => { setPlays((n) => n + 1); previewPattern(timings); }} style={{ borderColor: '#FFF', borderWidth: 1.5 }} />
         </View>
 
         <View style={{ marginTop: 26, padding: 16, borderRadius: 16, backgroundColor: '#11141C', gap: 12 }}>
