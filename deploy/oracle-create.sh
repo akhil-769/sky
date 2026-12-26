@@ -63,6 +63,7 @@ if [ -z "$vm" ]; then
   image=$(get 'data[0].id' compute image list -c "$ROOT" --operating-system 'Canonical Ubuntu' --operating-system-version 24.04 \
     --shape "$SHAPE" --sort-by TIMECREATED --sort-order DESC)
   [ -n "$image" ] || die "this region has no Ubuntu 24.04 image for $SHAPE"
+  # shellcheck disable=SC2016 # the backticks are part of the query, not a command
   ads=$(get 'join(`\n`, data[].name)' iam availability-domain list -c "$ROOT")
   for ((i = 1; i <= TRIES && ! ${#vm}; i++)); do
     while IFS= read -r ad; do
