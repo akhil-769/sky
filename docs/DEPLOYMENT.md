@@ -15,6 +15,13 @@ can all be free. Google Play charges a one-time developer registration fee.
 | `sky-release.aab`: upload to Google Play | CI artifact `android-bundle-<commit>` |
 
 ## 1. A server (you)
+**Shortcut for Oracle:** in the Oracle console open **Cloud Shell** (`>_`), switch its
+**Network** menu to **Public Network**, and run the script below. It does steps 1 and 2 and
+prints the server's address. It was tested with Oracle's CLI against a stand-in service.
+```bash
+curl -fsSLO https://raw.githubusercontent.com/akhil-769/sky/main/deploy/oracle-create.sh && bash oracle-create.sh
+```
+
 1. Create a free VM: **Oracle Cloud Always Free**, shape *VM.Standard.A1.Flex* (ARM),
    Ubuntu 24.04, 2 OCPU / 12 GB is plenty. Add your SSH public key.
 2. Open ports 80 and 443 in the VM's subnet *Security List* in the Oracle console
