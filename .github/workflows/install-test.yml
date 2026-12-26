@@ -1,0 +1,40 @@
+# Runs the real server install, twice, on a fresh ARM Ubuntu 24.04 machine: the same system
+# as the Oracle server, minus Oracle's own firewall rules.
+name: install-test
+on:
+  push:
+    branches: [main]
+    paths: ['deploy/**', '.github/workflows/install-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stand in for the new server (an ubuntu user reachable over SSH)
+        run: |
+          id ubuntu >/dev/null 2>&1 || sudo useradd -m -s /bin/bash ubuntu
+          echo 'ubuntu ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/ubuntu >/dev/null
+          mkdir -p ~/.ssh && ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/sky_ed25519
+          sudo install -d -m 700 -o ubuntu -g ubuntu ~ubuntu/.ssh
+          sudo install -m 600 -o ubuntu -g ubuntu ~/.ssh/sky_ed25519.pub ~ubuntu/.ssh/authorized_keys
+          sudo systemctl start ssh
+      - name: Install
+        run: SKY_SERVER_IP=127.0.0.1 SKY_DOMAIN=localhost bash deploy/install-sky.sh | tee first.log
+      - name: Install again (must keep every key)
+        run: |
+          SKY_SERVER_IP=127.0.0.1 SKY_DOMAIN=localhost bash deploy/install-sky.sh > second.log
+          diff <(grep '^SKY_' first.log) <(grep '^SKY_' second.log)
+          test "$(grep -c '^SKY_' first.log)" = 4
+          test "$(sudo grep -c '^SKY_SEALED_SENDER_KEY=' /etc/sky/sky.env)" = 1
+      - name: No private key in the output or left on the server
+        run: |
+          if grep -qE 'PRIVATE|AGE-SECRET' first.log second.log; then exit 1; fi
+          root=$(sed -n 's/^TRUST_ROOT_PRIVATE_KEY=//p' ~/sky-keys/sealed.txt); test -n "$root"
+          if sudo grep -rqsF -e "$root" /etc/sky /opt/sky/bin /home/ubuntu /tmp; then echo "::error::trust root found on the server"; exit 1; fi
+          sudo systemctl is-active sky-server caddy postgresql
