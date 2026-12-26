@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One-time (and safe to re-run) setup of a fresh Ubuntu 24.04 server for SKY.
 #
-#   sudo SKY_DOMAIN=api.example.com SKY_ACME_EMAIL=you@example.com \
-#        AGE_RECIPIENT=age1... ./setup-host.sh
+#   sudo SKY_DOMAIN=api.example.com AGE_RECIPIENT=age1... ./setup-host.sh
+#   (optional: SKY_ACME_EMAIL=you@example.com, given to the certificate authority)
 #
 # Installs PostgreSQL 16, Caddy, ufw, unattended-upgrades and age from Ubuntu's own
 # archive; creates the OS users and database roles; writes /etc/sky; installs the
@@ -10,7 +10,7 @@
 # The binary itself is installed by deploy.sh.
 set -euo pipefail
 : "${SKY_DOMAIN:?set SKY_DOMAIN, e.g. api.example.com (DNS must already point here)}"
-: "${SKY_ACME_EMAIL:?set SKY_ACME_EMAIL (for certificate expiry notices)}"
+SKY_ACME_EMAIL=${SKY_ACME_EMAIL:-}
 : "${AGE_RECIPIENT:?set AGE_RECIPIENT, the age public key for backups (keep the private key off this server)}"
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -133,6 +133,7 @@ setfacl -m u:skymigrate:x /etc/sky 2>/dev/null || chmod 0751 /etc/sky
 
 step "Caddy (TLS 1.3, automatic certificates)"
 sed -e "s/SKY_DOMAIN/$SKY_DOMAIN/" -e "s/SKY_ACME_EMAIL/$SKY_ACME_EMAIL/" "$HERE/Caddyfile.template" > /etc/caddy/Caddyfile
+[ -n "$SKY_ACME_EMAIL" ] || sed -i '/^\temail $/d' /etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || { echo "Caddyfile invalid"; caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; exit 1; }
 
 step "systemd units"

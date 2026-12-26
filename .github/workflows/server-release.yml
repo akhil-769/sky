@@ -1,6 +1,6 @@
 # Builds the sky-server binary for the Ubuntu 24.04 server (deploy/README.md).
-# Run it from the Actions tab ("Run workflow"); download the artifact and check
-# its SHA-256 before deploy.sh installs it.
+# Run it from the Actions tab ("Run workflow"). It publishes the binaries as a release
+# named after the commit; deploy/install-sky.sh pins that name and the SHA-256s.
 name: server-release
 on:
   workflow_dispatch:
@@ -43,3 +43,21 @@ jobs:
           name: sky-server-linux-${{ matrix.arch }}-${{ github.sha }}
           path: dist/
           retention-days: 30
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@ # {"message":"GitHub access to this repository is not enabled for this session. If this is the new name of a repository that this session has, use the old name. For any other repository: If this session has an add_repo tool (it may be a deferred tool that has to be loaded first), use it to request access to the repository you need, then retry. If add_repo answers that read access is already available and you need GitHub API or write access, call add_repo again with access:"push" to attach the repository with credentials. If this session has no add_repo tool, it cannot add a repository itself: use another way your instructions give to reach the repository if there is one, and otherwise say so in your answer and go on with whatever does not need it.","documentation_url":"https://docs.anthropic.com/en/docs/claude-code/github-actions"}
+        with:
+          path: in
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out
+          for a in x86_64 aarch64; do cp "in/sky-server-linux-$a-$GITHUB_SHA/sky-server" "out/sky-server-linux-$a"; done
+          (cd out && sha256sum sky-server-linux-* | tee SHA256SUMS)
+          gh release create "server-${GITHUB_SHA::12}" out/* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "SKY server ${GITHUB_SHA::12}" --notes "Server binaries for Ubuntu 24.04, built by the server-release workflow. This is not the app."
