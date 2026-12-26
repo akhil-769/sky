@@ -35,6 +35,15 @@ curl -fsSLO https://raw.githubusercontent.com/akhil-769/sky/main/deploy/oracle-c
    describes (`age-keygen`).
 
 ## 2. Install the server
+**Shortcut for Oracle**, in the same Cloud Shell (`SKY_DOMAIN=<you>.duckdns.org` in front of
+`bash` uses your own name; without it the address comes from the server's IP through sslip.io,
+and moving to another server then means a new app build):
+```bash
+curl -fsSLO https://raw.githubusercontent.com/akhil-769/sky/main/deploy/install-sky.sh && bash install-sky.sh
+```
+It covers steps 2 and 3 and prints the four public values for step 6. The `install-test`
+workflow runs it on a fresh ARM Ubuntu machine.
+
 1. On GitHub: **Actions → server-release → Run workflow**. When it finishes, download
    `sky-server-linux-aarch64-<commit>` (ARM, for Oracle) or `…-x86_64-…` (other VMs).
 2. On the VM, run `setup-host.sh` with your DuckDNS name, then `deploy.sh` with the
