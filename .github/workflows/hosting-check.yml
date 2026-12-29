@@ -38,13 +38,15 @@ jobs:
           echo "a44a567445e0f33f4ad9e20e2fa376264933a079dd15515e714a4aacc79222cd  sky-server" | sha256sum -c -
           chmod +x sky-server
           r() { head -c32 /dev/urandom | basenc --base64url | tr -d '='; }
+          printf 'FROM ubuntu:24.04\nRUN apt-get update -qq && apt-get install -y -qq ca-certificates >/dev/null\n' | docker build -q -t small -
           t0=$(date +%s%N)
           docker run -d --name sky --network host --memory 512m --memory-swap 512m --cpus 0.1 -v "$PWD/sky-server:/sky-server:ro" \
             -e SKY_SERVER_SECRET=$(r) -e SKY_KT_SIGNING_KEY=$(r) -e SKY_KT_VRF_KEY=$(r) \
             -e DATABASE_URL=postgres://sky_app:ci-app@127.0.0.1:5432/sky -e MIGRATE_DATABASE_URL=postgres://sky_owner:ci-owner@127.0.0.1:5432/sky \
-            ubuntu:24.04 /sky-server
+            small /sky-server
           for _ in $(seq 240); do curl -fsS http://127.0.0.1:8787/healthz >/dev/null 2>&1 && break; sleep 0.25; done
-          echo "RESULT ready after $(( ($(date +%s%N)-t0)/1000000 )) ms (includes pulling the base image)"
+          echo "RESULT ready after $(( ($(date +%s%N)-t0)/1000000 )) ms"
+          docker inspect sky -f 'RESULT state {{.State.Status}} exit {{.State.ExitCode}} oom {{.State.OOMKilled}}'; docker logs sky 2>&1 | tail -15 | sed 's/^/RESULT log /'
           docker restart sky >/dev/null; t0=$(date +%s%N)
           for _ in $(seq 240); do curl -fsS http://127.0.0.1:8787/healthz >/dev/null 2>&1 && break; sleep 0.1; done
           echo "RESULT restart to ready: $(( ($(date +%s%N)-t0)/1000000 )) ms"
